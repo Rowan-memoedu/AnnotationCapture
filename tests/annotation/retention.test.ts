@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rename, symlink, writeFile } from "node:fs/promises";
+import {
+    mkdir,
+    mkdtemp,
+    realpath,
+    rename,
+    symlink,
+    writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +19,7 @@ import {
 const now = Date.parse("2026-10-30T08:00:00Z");
 const day = 86400000;
 async function fixture() {
-    const base = await mkdtemp(join(tmpdir(), "ac-retention-"));
+    const base = await mkdtemp(join(await realpath(tmpdir()), "ac-retention-"));
     const root = join(base, "Archive"),
         bin = join(base, "Recycle");
     await mkdir(root);

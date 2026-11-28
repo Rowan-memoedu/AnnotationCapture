@@ -34,7 +34,15 @@ async function academyEndpoint(exe: string) {
         const pipe = join(directory, `ac-ma-${randomUUID().slice(0, 12)}.sock`);
         return {
             pipe,
-            pointer: join(directory, "annotationcapture-ma.endpoint"),
+            pointer: join(
+                directory,
+                "annotationcapture-ma-" +
+                    createHash("sha256")
+                        .update(resolve(exe))
+                        .digest("hex")
+                        .slice(0, 16) +
+                    ".endpoint",
+            ),
         };
     }
     const identity =
@@ -60,7 +68,15 @@ export class AcademyBridge {
         { peer: Socket; finish: (result: unknown, error?: string) => void }
     >();
     private problem = "";
-    async start(exe: string, data: string, register: boolean) {
+    async start(
+        exe: string,
+        data: string,
+        register: boolean,
+        chromeRoot = join(
+            homedir(),
+            "Library/Application Support/Google/Chrome",
+        ),
+    ) {
         try {
             if (!existsSync(exe))
                 throw Error("找不到 Math Academy 浏览器连接程序");
@@ -79,10 +95,7 @@ export class AcademyBridge {
                 let manifest = join(data, "math-academy-host.json");
                 if (pointer) {
                     chmodSync(pipe, 0o600);
-                    const directory = join(
-                        homedir(),
-                        "Library/Application Support/Google/Chrome/NativeMessagingHosts",
-                    );
+                    const directory = join(chromeRoot, "NativeMessagingHosts");
                     mkdirSync(directory, { recursive: true });
                     manifest = join(directory, hostName + ".json");
                     writeFileSync(pipe + ".endpoint", basename(pipe) + "\n", {

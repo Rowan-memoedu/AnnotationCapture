@@ -14,10 +14,16 @@ import {
 import { open } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { app, net } from "electron";
+import { app, autoUpdater, net } from "electron";
+import {
+    channelBase,
+    channelUrl,
+    parseChannel,
+    repository,
+} from "../../docs/release-channel.mjs";
 import type { UpdateState } from "../../lib/annotation";
 
-export const releaseRepository = "Rowan-memoedu/AnnotationCapture";
+export const releaseRepository = repository;
 export const updateInterval = 24 * 60 * 60 * 1000;
 export function updaterHandoff(
     powershell: string,
@@ -102,6 +108,7 @@ type Options = {
     quit: () => void;
     testFeed?: string;
     disabled?: boolean;
+    publicMac?: boolean;
 };
 export class AnnotationUpdater {
     private prefs: Preferences = { enabled: true };
@@ -127,6 +134,9 @@ export class AnnotationUpdater {
             } catch {}
         }
         this.state.enabled = this.prefs.enabled;
+        if (process.platform === "darwin" && !options.publicMac)
+            this.state.message =
+                "Mac 本机验收版，使用已验证的发布清单检查版本。";
         this.state.lastCheckedAt = this.prefs.lastCheckedAt;
         if (
             this.prefs.pending?.startsWith(resolve(this.root) + sep) &&
@@ -185,7 +195,7 @@ export class AnnotationUpdater {
         if (
             this.options.disabled ||
             !app.isPackaged ||
-            process.platform !== "win32"
+            (process.platform !== "win32" && process.platform !== "darwin")
         )
             return;
         const tick = () => {
@@ -211,11 +221,10 @@ export class AnnotationUpdater {
         this.publish("checking", "正在检查发布页…");
         try {
             const response = await net.fetch(
-                this.options.testFeed ??
-                    `https://api.github.com/repos/${releaseRepository}/releases?per_page=20`,
+                this.options.testFeed ?? channelUrl,
                 {
                     headers: {
-                        Accept: "application/vnd.github+json",
+                        Accept: "application/json",
                         "User-Agent": "AnnotationCapture",
                     },
                     credentials: "omit",
@@ -226,8 +235,36 @@ export class AnnotationUpdater {
             const text = await response.text();
             if (text.length > 2 * 1024 * 1024)
                 throw new Error("发布页数据过大");
-            const releases = JSON.parse(text);
+            const value = JSON.parse(text);
+            // Legacy feeds are confined to the isolated Windows installation tests.
+            const channel =
+                this.options.testFeed && Array.isArray(value)
+                    ? undefined
+                    : parseChannel(value);
+            const releases = channel ? [channel.desktop] : value;
             if (!Array.isArray(releases)) throw new Error("发布页数据无效");
+            if (process.platform === "darwin" && channel) {
+                const version = channel.desktop.tag_name.slice(1);
+                const mac = channel.desktop.assets.find(
+                    (a) =>
+                        a.name ===
+                        `AnnotationCapture-${version}-macos-arm64.zip`,
+                );
+                if (
+                    !mac ||
+                    !newerVersion(version, app.getVersion()) ||
+                    !this.options.publicMac
+                ) {
+                    const status = this.options.publicMac
+                        ? "当前已是最新版本。"
+                        : `Mac 本机验收版 ${app.getVersion()}，当前产品发布版本 ${channel.version}。`;
+                    this.publish("current", status);
+                } else {
+                    this.state.version = version;
+                    await this.downloadMac(version);
+                }
+                return this.public();
+            }
             const release = selectRelease(releases, app.getVersion());
             if (!release) {
                 if (
@@ -336,6 +373,45 @@ export class AnnotationUpdater {
         }
         return this.public();
     }
+    private async downloadMac(version: string) {
+        this.publish("downloading", `正在下载 ${version}…`);
+        const feed = channelBase + "/mac/" + version + ".json";
+        autoUpdater.setFeedURL({ url: feed, serverType: "json" });
+        await new Promise<void>((ok, fail) => {
+            const cleanup = () => {
+                clearTimeout(timeout);
+                autoUpdater.off("error", failed);
+                autoUpdater.off("update-downloaded", ready);
+                autoUpdater.off("update-not-available", unavailable);
+            };
+            const failed = (error: Error) => {
+                cleanup();
+                fail(error);
+            };
+            const ready = () => {
+                cleanup();
+                this.publish("ready", "新版已下载，批注与识别结束后安装。");
+                ok();
+            };
+            const unavailable = () => {
+                cleanup();
+                this.publish("current", "当前已是最新版本。");
+                ok();
+            };
+            const timeout = setTimeout(
+                () => failed(Error("下载 Mac 更新超时")),
+                10 * 60_000,
+            );
+            autoUpdater.once("error", failed);
+            autoUpdater.once("update-downloaded", ready);
+            autoUpdater.once("update-not-available", unavailable);
+            try {
+                autoUpdater.checkForUpdates();
+            } catch (error) {
+                failed(error as Error);
+            }
+        });
+    }
     private powershell() {
         return join(
             process.env.SystemRoot || "C:\\Windows",
@@ -346,7 +422,8 @@ export class AnnotationUpdater {
         if (
             this.installing ||
             this.state.phase !== "ready" ||
-            !this.prefs.pending
+            (!this.prefs.pending &&
+                !(process.platform === "darwin" && this.options.publicMac))
         )
             return this.public();
         if (this.options.busy(manual)) {
@@ -355,7 +432,11 @@ export class AnnotationUpdater {
         }
         this.publish("installing", "正在安装更新，软件将自动重新启动…");
         try {
-            const requestPath = this.prefs.pending;
+            if (process.platform === "darwin") {
+                autoUpdater.quitAndInstall();
+                return this.public();
+            }
+            const requestPath = this.prefs.pending!;
             const request = JSON.parse(readFileSync(requestPath, "utf8"));
             request.parentPid = process.pid;
             writeFileSync(requestPath, JSON.stringify(request, null, 2));

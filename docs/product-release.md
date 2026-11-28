@@ -1,0 +1,32 @@
+# 多平台发布
+
+每个产品版本对应一个 AnnotationCapture 源提交。Windows 和 Mac 读取同一份桌面源码，网站读取同一次构建导出的独立白板。产品版本与各组件的实际版本分别保存在[公开清单](https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/current.json)。维护者可在 `release-channel` 分支的 Git 历史中查到每次切换。
+
+## 合并后发生什么
+
+- 产品发布工作流比较上一次晋升的提交与当前 `main`。桌面、白板或扩展改动会构建 Windows x64、Mac arm64 和网站的沙箱白板。当前 Mac 通道做本机验收，公开构建任务只交付 Mac 验证回执。共享白板的脚本、样式和许可来自同一提交。
+- 只改识别网关时，维护机同步主分支，使用已有私有 SSH 配置部署一次。公开工作流验证运行中网关报告的代码摘要，再推进产品版本。桌面安装包和独立白板继续沿用清单中的已验证版本。网站整题识别由 GraspMemoEdu 发布。
+- 产品版本优先采用源码中的新版本号；版本号已使用时，在上次公开产品版本上增加一个补丁号。构建通过 `ANNOTATION_PRODUCT_VERSION` 将它写入安装包。工作流串行晋升，重试时核对原提交；已晋升的同一提交直接复用。
+- Windows 安装包、对应源码、验收信息与校验文件先进入与源提交绑定的草稿。相关构建及网关验收通过后公开。发布程序以匿名请求重新下载每一个文件，比较完整字节数、GitHub 摘要与 SHA256SUMS，再将新清单和同版网页白板一次推入发布分支。推送冲突或验证失败时，下载页与新版更新器继续读取之前的有效记录。原有 Windows 客户端直接查询公开 Release，因此发布程序也在公开草稿前核验候选附件。
+- GraspMemoEdu 在创建新画布时读取清单，再核对编辑器来源、协议、大小和 SHA-256。已打开的画布持续使用原编辑器。离线或加载失败时，网站保留已经加载的版本，初次离线打开使用随 PWA 缓存的编辑器。
+
+## Mac 本机验收
+
+在配好 Node 24 与项目指定 pnpm 的 Mac 上运行以下命令。安装包生成在 `ANNOTATION_ARTIFACTS/release`；默认构建目录在用户的 `Library/Caches/AnnotationCapture/build`。
+
+```sh
+npm exec --yes --package=pnpm@10.17.0 -- pnpm install --frozen-lockfile
+npm run release:mac
+```
+
+`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。升级前核对原应用标识，保留上一个程序包以及用户数据。应用正在使用时先完成当前批注并退出，再运行同一命令。
+
+首次在系统设置允许 AnnotationCapture 录制屏幕后，使用 `scripts/mac-screen-acceptance.cjs` 对实际安装程序验收，只记录显示器和截图尺寸。`scripts/mac-academy-acceptance.cjs` 使用隔离的 Chromium、真实扩展与本机消息连接，在合成题面验证多空读写。两项验收分别接受 `ANNOTATION_EXE` 和 `ANNOTATION_RESOURCES`，`PLAYWRIGHT_MODULE` 指向已有 Playwright 模块。
+
+Mac 正式分发使用 `ANNOTATION_MAC_DISTRIBUTION=public` 构建，签名与公证凭据留在 Mac 钥匙串。使用 `scripts/verify-mac-package.py --public` 检查 Developer ID、Gatekeeper、公证票据及安装包摘要。把通过的 ZIP 与回执一并交给发布工具后，下载页才显示 Mac 按钮，正式版更新器读取对应版本的 Squirrel.Mac 更新记录。本机验收包单独保留。
+
+## 维护机与恢复
+
+GitHub 构建使用仓库自带的工作流，只读取公开输入。生产网关的部署凭据继续留在已授权的 Windows 维护机。该机可将 `scripts/maintenance-post-merge` 安装为本仓库的 Git `post-merge` 钩子；已有钩子时保留原行为并衔接。用 `git config --local annotationcapture.macHost <已有的SSH别名>` 接入 Mac mini。日常合并并快进同步本机 `main` 时，钩子调用 `scripts/after-main-sync.ps1` 对齐私有部署。维护机离线或正在使用应用时，可在恢复后重新运行这个入口。站点源码和公开下载页无需逐版本修改链接。
+
+可用 `python scripts/product_release.py plan` 查看本次发布的产品版本和受影响目标。公开工作流受运行器、网络或仓库权限阻塞时，在同一提交上执行工作流中的构建、打包、匿名验证和晋升命令。首次启用渠道时，从已有的公开 Release 初始化，需通过与后续版本相同的匿名文件验证。

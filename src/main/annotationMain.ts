@@ -585,6 +585,20 @@ handle("screenshots", async () => {
     const height = Math.max(
         ...displays.map((d) => Math.round(d.size.height * d.scaleFactor)),
     );
+    // Request the first frame so macOS can present its system consent dialog.
+    const sources = await desktopCapturer
+        .getSources({
+            types: ["screen"],
+            thumbnailSize: { width, height },
+        })
+        .catch((error) => {
+            if (
+                process.platform === "darwin" &&
+                systemPreferences.getMediaAccessStatus("screen") === "denied"
+            )
+                return [];
+            throw error;
+        });
     if (
         process.platform === "darwin" &&
         systemPreferences.getMediaAccessStatus("screen") === "denied"
@@ -592,10 +606,6 @@ handle("screenshots", async () => {
         throw Error(
             "请在 macOS 系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 AnnotationCapture 录制屏幕，然后重新打开应用。",
         );
-    const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width, height },
-    });
     return displays.map((d) => {
         const source = screenshotSource(d.id, displays.length, sources);
         if (!source || source.thumbnail.isEmpty())
@@ -864,6 +874,15 @@ else {
         );
         updater = new AnnotationUpdater({
             dataRoot,
+            publicMac:
+                process.platform === "darwin" &&
+                app.isPackaged &&
+                JSON.parse(
+                    readFileSync(
+                        join(app.getAppPath(), "package.json"),
+                        "utf8",
+                    ),
+                ).publicMac === true,
             archiveRoot: () => config.public().archiveRoot,
             worker: app.isPackaged
                 ? join(process.resourcesPath, "update-worker.ps1")

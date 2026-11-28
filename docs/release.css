@@ -101,3 +101,4 @@ figcaption { padding-top: var(--space-sm); }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+[data-file][hidden] { display: none; }

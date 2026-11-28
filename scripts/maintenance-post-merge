@@ -1,0 +1,5 @@
+#!/bin/sh
+# Install on the Windows maintenance checkout that holds the existing gateway SSH configuration.
+set -eu
+test "$(git branch --show-current)" = main || exit 0
+exec pwsh -NoLogo -NoProfile -NonInteractive -File "$(git rev-parse --show-toplevel)/scripts/after-main-sync.ps1"
