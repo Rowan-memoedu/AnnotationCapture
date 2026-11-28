@@ -13,6 +13,7 @@
     <link rel="canonical" href="https://rowan-memoedu.github.io/AnnotationCapture/">
     <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="release.css">
+    <script type="module" src="downloads.mjs"></script>
     <title>AnnotationCapture · 截图批注与公式识别</title>
   </head>
   <body>
@@ -25,12 +26,13 @@
     <main id="main" class="shell">
       <section class="intro" aria-labelledby="headline">
         <div class="intro-copy">
-          <p class="release-meta">v0.9.7 · Windows x64 · 预览版</p>
+          <p class="release-meta" data-product>桌面版 · 公开发行</p>
           <h1 id="headline">截图批注，<br>退出就归档。</h1>
           <p class="lead">在截图上写下思路，按 Esc 即刻收起、后台归档。点击“快速白板”获得书写空间；白板上的公式框选后可后台识别。</p>
           <div class="download-actions">
-            <a class="download-button" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.9.7/AnnotationCapture-0.9.7-windows-x64.zip">下载 Windows 版 <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases/tag/v0.9.7">发行说明 <span aria-hidden="true">↗</span></a>
+            <a class="download-button" data-file="windows" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases">下载 Windows 版 <span aria-hidden="true">↓</span></a>
+            <a class="download-button" data-file="mac" hidden>下载 Mac 版（M 系列） <span aria-hidden="true">↓</span></a>
+            <a class="text-link" data-file="release" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases">发行说明 <span aria-hidden="true">↗</span></a>
           </div>
           <p class="file-meta">ZIP · 内含本地公式字体 · 解压即用</p>
           <p class="intro-note">运行新版后，默认在 Windows 用户登录约 10 秒后后台启动。右键托盘可开关“开机自启动”；升级保留已关闭的选择。</p>
@@ -107,18 +109,18 @@
           <p class="limit-emphasis">识别后，请核对字母大小写和上下标。</p>
           <p>公式画笔单独验收双击、撤销重做、编辑字体、失败重试和取消；真实 API 的转写准确性另行记录。原笔迹随归档保留，识别结果可编辑。</p>
           <ul class="limits-list">
-            <li>当前提供 Windows x64 版本，未做代码签名；Windows 可能提示发布者未验证。</li>
+            <li>Windows x64 版为便携 ZIP，首次运行可能提示发布者未验证。Mac 版面向 Apple Silicon，公开安装包通过签名与公证验证后在本页提供。</li>
             <li>真实压感取决于笔、数位板和驱动是否提供压力数据；不支持压感的设备保持等宽。</li>
             <li>Math Academy 填答支持 Lesson 中可识别的公式框、文本框和单项选择。已有内容会保留，换题后需重新开始批注。公式画笔支持两种内置字体，暂不支持任意系统字体。</li>
             <li>托盘“退出”立即关停，不等待保存；请先按 Esc 保存需要保留的批注。</li>
           </ul>
-          <a class="text-link" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.9.7/build-info.json">查看验收范围 <span aria-hidden="true">↗</span></a>
+          <a class="text-link" data-file="build" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases">查看验收范围 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="release-files" aria-labelledby="files-title">
-          <h3 id="files-title">v0.9.7 发行文件</h3>
-          <a href="https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.9.7/AnnotationCapture-0.9.7-windows-x64.zip"><span>Windows 独立版</span><span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.9.7/AnnotationCapture-0.9.7-source.zip"><span>对应版本源码</span><span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.9.7/SHA256SUMS.txt"><span>SHA-256 校验文件</span><span aria-hidden="true">↓</span></a>
+          <h3 id="files-title">发行文件</h3>
+          <a data-file="windows" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases"><span>Windows 独立版</span><span aria-hidden="true">↓</span></a>
+          <a data-file="source" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases"><span>对应版本源码</span><span aria-hidden="true">↓</span></a>
+          <a data-file="checksums" href="https://github.com/Rowan-memoedu/AnnotationCapture/releases"><span>SHA-256 校验文件</span><span aria-hidden="true">↓</span></a>
           <p class="muted">源码与程序一同发布，采用 GPL-3.0 授权。</p>
         </div>
       </section>
