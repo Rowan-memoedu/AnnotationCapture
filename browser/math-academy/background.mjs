@@ -59,7 +59,7 @@ async function execute(message) {
         target,
         world: "MAIN",
         func: academyQuestion,
-        args: [binding.snapshot, message.answers],
+        args: [binding.snapshot, message.answers, message.detailed === true],
     });
     if (!frame?.result?.filled)
         throw Error(frame?.result?.error || "未能回读网页中的答案");

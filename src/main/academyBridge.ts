@@ -9,6 +9,7 @@ import type {
     AcademyAnswer,
     AcademyContext,
     AcademyFieldBox,
+    AcademyPageReceipt,
 } from "../../lib/annotation";
 
 const hostName = "edu.memo.annotationcapture.mathacademy";
@@ -195,13 +196,36 @@ export class AcademyBridge {
         return ready[0];
     }
     async fill(target: AcademyTarget, answers: AcademyAnswer[]) {
-        const result = await this.send<{ filled: number }>(
+        const result = await this.send<AcademyPageReceipt>(
             target.peer,
-            { action: "fill", token: target.token, answers },
+            { action: "fill", token: target.token, answers, detailed: true },
             6500,
         );
         if (!result || result.filled !== answers.length)
             throw Error("网页回读的答题框数量不一致");
-        return result.filled;
+        // Older extensions return only the confirmed count.
+        if (result.readback === undefined && result.timings === undefined)
+            return { filled: result.filled };
+        const ids = new Set(answers.map((a) => a.id));
+        if (
+            !Array.isArray(result.readback) ||
+            result.readback.length !== ids.size ||
+            !result.readback.every(
+                (a) =>
+                    typeof a?.value === "string" &&
+                    a.value.length > 0 &&
+                    ids.delete(a.id),
+            )
+        )
+            throw Error("网页回读的控件标识或内容不完整");
+        const timings = result.timings;
+        if (
+            !timings ||
+            ![timings.prepareMs, timings.writeMs, timings.confirmMs].every(
+                (t) => Number.isFinite(t) && t >= 0,
+            )
+        )
+            throw Error("网页填答时间回执无效");
+        return { filled: result.filled, readback: result.readback, timings };
     }
 }
