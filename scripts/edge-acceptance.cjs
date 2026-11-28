@@ -37,6 +37,13 @@ async function archivedInk(){const f=files()[0];return app.evaluate(({nativeImag
     const closed=page.waitForEvent('close');await page.mouse.up();await closed;
     const last=await archivedInk();assert.ok(last.ink>100);assert.deepEqual(last.size,{width:1200,height:800});report.push({case:'last-stroke-deferred-until-mouseup',...last,passed:true});await stop();
 
+    await launch('png-encoder');
+    await stroke([[330,250],[520,310]]);
+    await page.evaluate(()=>{HTMLCanvasElement.prototype.toBlob=function(callback){queueMicrotask(()=>callback(null));};});
+    await finish();
+    const recovered=await archivedInk();assert.ok(recovered.ink>100);assert.deepEqual(recovered.size,{width:1200,height:800});
+    report.push({case:'archive-retains-ink-after-null-blob',...recovered,passed:true});await stop();
+
     await launch('undo-erase');
     await stroke([[330,250],[520,250]]);const first=await waitInk(n=>n>100);
     await stroke([[600,350],[740,350]]);const second=await waitInk(n=>n>first+100);
