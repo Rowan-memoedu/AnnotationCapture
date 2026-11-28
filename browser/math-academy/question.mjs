@@ -1,6 +1,7 @@
 // chrome.scripting runs this function in the bound Lesson or Review document.
-export async function academyQuestion(expected = null, answers = []) {
+export async function academyQuestion(expected = null, answers = [], detailed = false) {
     try {
+        const started = performance.now();
         const lessonPage =
             typeof studentLesson === "undefined"
                 ? window.studentLesson
@@ -255,11 +256,13 @@ export async function academyQuestion(expected = null, answers = []) {
             })
         )
             throw Error("题目、控件或已有答案发生了变化，请重新进入批注");
-        const blank = controls.filter((c) => !c.read());
+        const blank = new Map(
+            controls.filter((_, i) => !fields[i].current).map(c => [c.id, c]),
+        );
         if (
             !Array.isArray(answers) ||
-            !blank.length ||
-            blank.length !== answers.length
+            !blank.size ||
+            blank.size !== answers.length
         )
             throw Error("待填答案不完整");
         const planned = new Map();
@@ -268,64 +271,122 @@ export async function academyQuestion(expected = null, answers = []) {
                 .replace(/\\(?:left|right)\s*(?=[()[\]|.\\])/g, "")
                 .replace(/\s+/g, "")
                 .replace(/([\^_])\{([0-9A-Za-z])\}/g, "$1$2");
-        for (const entry of answers) {
-            const c = blank.find((f) => f.id === entry?.id);
-            const v = entry?.value;
-            if (
-                !c ||
-                planned.has(c) ||
-                typeof v !== "string" ||
-                !v.trim() ||
-                v.length > 2048 ||
-                Array.from(v).some((char) => char.charCodeAt(0) < 32)
-            )
-                throw Error("识别结果的控件标识或内容无效");
-            let value = v;
-            if (c.format === "choice" && !c.options.includes(v))
-                throw Error("识别结果没有对应选项");
-            if (c.format === "latex") {
-                const probe = MQ.MathField(document.createElement("span"));
-                try {
-                    probe.latex(v);
-                    value = probe.latex();
-                } finally {
-                    probe.revert();
+        const parsedLatex = new Map();
+        let probe;
+        try {
+            for (const entry of answers) {
+                const c = blank.get(entry?.id);
+                const v = entry?.value;
+                if (
+                    !c ||
+                    planned.has(c) ||
+                    typeof v !== "string" ||
+                    !v.trim() ||
+                    v.length > 2048 ||
+                    Array.from(v).some((char) => char.charCodeAt(0) < 32)
+                )
+                    throw Error("识别结果的控件标识或内容无效");
+                if (c.format === "choice" && !c.options.includes(v))
+                    throw Error("识别结果没有对应选项");
+                let value = v;
+                if (c.format === "latex") {
+                    if (!parsedLatex.has(v)) {
+                        probe ??= MQ.MathField(document.createElement("span"));
+                        probe.latex(v);
+                        const parsed = probe.latex();
+                        if (!parsed || canonical(parsed) !== canonical(v))
+                            throw Error(`网页公式框无法完整保留 ${c.id} 的表达式`);
+                        parsedLatex.set(v, parsed);
+                    }
+                    value = parsedLatex.get(v);
                 }
-                if (!value || canonical(value) !== canonical(v))
-                    throw Error(`网页公式框无法完整保留 ${c.id} 的表达式`);
+                planned.set(c, value);
             }
-            planned.set(c, value);
+        } finally {
+            probe?.revert();
         }
         const written = [];
+        const writeStarted = performance.now();
         try {
             for (const [c, value] of planned) {
-                c.write(value);
                 written.push([c, value]);
+                c.write(value);
                 if (c.read() !== value) throw Error("控件写入后回读不一致");
             }
+            const writeEnded = performance.now();
+            let readback;
             const verify = () => {
                 if (
                     activity.step !== step ||
+                    (part && step.question !== part) ||
                     widget.answerSubmitted ||
                     !root.isConnected
                 )
                     throw Error("填写期间网页已换题");
+                const enabled = part
+                    ? multistep.submitButtonEnabled === true &&
+                      !widget.submitButton.classList.contains("disabledButton")
+                    : !widget.submitButton.disabled;
+                if (!enabled) return false;
                 const values = answer().freeResponseAnswers;
-                const matches = controls.every((c, i) => {
+                if (Array.isArray(pending.freeResponseAnswers) &&
+                    (!Array.isArray(values) || values.length > controls.length))
+                    return false;
+                const confirmed = [];
+                for (const [i, c] of controls.entries()) {
                     const value = planned.get(c) ?? fields[i].current;
-                    return (
-                        c.read() === value &&
-                        (!Array.isArray(values) ||
-                            String(values[i] ?? "") === (part ? part.freeResponseEditors[i].cleanLatex(value) : value))
-                    );
-                });
-                return matches && (part ? multistep.submitButtonEnabled === true && !widget.submitButton.classList.contains("disabledButton") : !widget.submitButton.disabled);
+                    const actual = c.read();
+                    if (actual !== value) return false;
+                    if (Array.isArray(values)) {
+                        const expectedValue = part ? part.freeResponseEditors[i].cleanLatex(value) : value;
+                        if (String(values[i] ?? "") !== expectedValue) return false;
+                    }
+                    if (detailed && planned.has(c)) confirmed.push({ id: c.id, value: actual });
+                }
+                readback = confirmed;
+                return true;
             };
-            for (let i = 0; i < 50; i++) {
-                if (verify()) return { filled: written.length };
-                await new Promise((resolve) => setTimeout(resolve, 60));
+            if (!verify()) {
+                await new Promise((resolve, reject) => {
+                    // Native controls signal readiness by enabling the button.
+                    // Also recheck widgets that update only JavaScript state.
+                    const observer = new MutationObserver(() => check());
+                    const poll = setInterval(check, 60);
+                    const deadline = setTimeout(() => check(true), 3000);
+                    function check(expired = false) {
+                        let error;
+                        try {
+                            if (!verify()) {
+                                if (!expired) return;
+                                throw Error("网页未确认全部答案，请检查答题框");
+                            }
+                        } catch (e) {
+                            error = e;
+                        }
+                        observer.disconnect();
+                        clearInterval(poll);
+                        clearTimeout(deadline);
+                        if (error) reject(error);
+                        else resolve();
+                    }
+                    observer.observe(widget.submitButton, {
+                        attributes: true,
+                        attributeFilter: ["disabled", "class", "aria-disabled"],
+                    });
+                    check();
+                });
             }
-            throw Error("网页未确认全部答案，请检查答题框");
+            const filled = written.length;
+            if (!detailed) return { filled };
+            return {
+                filled,
+                readback,
+                timings: {
+                    prepareMs: writeStarted - started,
+                    writeMs: writeEnded - writeStarted,
+                    confirmMs: performance.now() - writeEnded,
+                },
+            };
         } catch (error) {
             if (
                 activity.step === step &&

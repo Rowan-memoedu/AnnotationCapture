@@ -664,7 +664,7 @@ handle("openAcademyExtension", async () => {
     const error = await shell.openPath(directory);
     if (error) throw Error(error);
 });
-handle("academyFill", async (png, byPosition) => {
+handle("academyFill", async (png, byPosition, detailed) => {
     const target = academyTarget;
     if (!activeCapture || !target)
         throw Error(academyReason || "请重新进入题目批注");
@@ -684,6 +684,7 @@ handle("academyFill", async (png, byPosition) => {
                 context.question.length + labels.length > 16000)
         )
             throw Error("无法按空位核对本题，请选择完整答案方式");
+        const started = performance.now();
         const answers = await auth.recognizeFields(
             png,
             byPosition
@@ -697,7 +698,15 @@ handle("academyFill", async (png, byPosition) => {
             !activeCapture
         )
             throw Error("批注已结束，请重新进入原题");
-        return await academy.fill(target, answers);
+        const recognized = performance.now();
+        const receipt = await academy.fill(target, answers);
+        return detailed
+            ? {
+                  ...receipt,
+                  recognitionMs: recognized - started,
+                  browserMs: performance.now() - recognized,
+              }
+            : receipt.filled;
     } finally {
         clearTimeout(timer);
         if (academyRequest === request) academyRequest = undefined;

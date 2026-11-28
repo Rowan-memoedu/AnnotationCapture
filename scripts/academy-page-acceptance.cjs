@@ -58,10 +58,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             page
                 .locator("input")
                 .evaluateAll((els) => els.map((el) => el.value));
-        const fill = (answers, snapshot = initial.snapshot) =>
+        const fill = (answers, snapshot = initial.snapshot, detailed = false) =>
             page.evaluate(
-                ([s, a]) => window.academyQuestion(s, a),
-                [snapshot, answers],
+                ([s, a, receipt]) => window.academyQuestion(s, a, receipt),
+                [snapshot, answers, detailed],
             );
         for (const ids of [["s1"], ["s1", "s1"], ["s2", "s3"], ["s1", "s4"]]) {
             assert.ok(
@@ -79,7 +79,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         await page.locator("#step-current input").first().fill("");
         const other = { ...initial.snapshot, step: "other" };
         assert.ok((await fill(answers, other)).error);
-        assert.deepEqual(await fill(answers), { filled: 2 });
+        const receipt = await fill(answers, initial.snapshot, true);
+        assert.equal(receipt.filled, 2);
+        assert.deepEqual(receipt.readback, [{id:"s1",value:"7"},{id:"s3",value:"cm"}]);
+        for (const part of ["prepareMs","writeMs","confirmMs"]) assert.ok(Number.isFinite(receipt.timings[part]) && receipt.timings[part]>=0);
         assert.deepEqual(await read(), ["old", "7", "0", "cm"]);
         assert.ok((await fill(answers)).error);
         await page.evaluate(() => {
@@ -139,7 +142,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             for (const el of document.querySelectorAll(".questionWidget-choiceLetterCircle")) {
                 el.onclick = () => {
                     selectedChoice = codes[el.textContent];
-                    submitButton.disabled = false;
+                    queueMicrotask(() => { submitButton.disabled = false; });
                 };
             }
             window.reviewGraded = 0;
@@ -173,15 +176,16 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
                 });
                 return fields.get(el);
             }
-            field.MathField = field;
+            window.probes = 0;
+            field.MathField = el => { window.probes++; return field(el); };
             window.MathQuill = { getInterface: () => field };
             const editors = nodes.map(el => ({
                 mathField: field(el), getLatex: () => el.textContent, cleanLatex: s => s,
                 setLatex: s => field(el).latex(s),
                 checkForChange() {
                     const ready = nodes.every(n => n.textContent);
-                    window.studentMultistep.submitButtonEnabled = ready;
                     document.querySelector(".submitButton").classList.toggle("disabledButton", !ready);
+                    setTimeout(() => { window.studentMultistep.submitButtonEnabled = ready; }, 10);
                 },
             }));
             window.studentMultistep = {
@@ -196,8 +200,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.ok(centers[0][1] > centers[1][1] && centers[0][2] > centers[1][2]);
         assert.deepEqual(multi.fieldBoxes.map(b=>b.id), ["s1","s2","s3"]);
         assert.ok(multi.fieldBoxes.every(b=>b.width>0 && b.height>0));
-        assert.deepEqual(await fill([{ id:"s1", value:"8" },{ id:"s2", value:"5" },{ id:"s3", value:"2" }], multi.snapshot), {filled:3});
-        assert.deepEqual(await page.evaluate(() => studentMultistep.getFreeResponseAnswers(studentMultistep.step.question)), ["8","5","2"]);
+        const multiAnswers = [{ id:"s1", value:"8" },{ id:"s2", value:"5" },{ id:"s3", value:"8" }];
+        const multiReceipt = await fill([...multiAnswers].reverse(), multi.snapshot, true);
+        assert.equal(multiReceipt.filled, 3);
+        assert.deepEqual(multiReceipt.readback, multiAnswers);
+        assert.equal(await page.evaluate(() => window.probes), 1);
+        assert.deepEqual(await page.evaluate(() => studentMultistep.getFreeResponseAnswers(studentMultistep.step.question)), ["8","5","8"]);
         console.log(
             "Verified empty and occupied fields, stale questions, Review choices, readback and no grading",
         );

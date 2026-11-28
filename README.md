@@ -64,13 +64,15 @@
 
 0.9.6 在确定笔迹后立即回到原网页，后台归档、识别并填写答案。多空题可以直接在原题各空位写下答案。点击「提交」，选「按原题空位填写」并框选这些笔迹。画布上只有最终答案时，按住 Shift 点击「提交」可直接填写，跳过再次框选。每格笔迹会和对应的控件编号一起识别。支持 Math Academy 多步骤题的公式框。
 
+0.9.7 按控件编号一次写入整批答案。公式框使用 MathQuill 的 LaTeX 接口，选择题使用原生选项。网页启用提交按钮后，扩展立即核对控件和网页记录的答案。填答回执中的 `readback` 逐项返回实际读出的 `id` 和 `value`。诊断模式单独计量识别、浏览器往返、网页检查、写入和确认用时。
+
 0.8.16 在截图开启超时时自动重新打开一次，并给 Windows 截屏进程的第一帧留出更多启动时间。
 
 ## 下载与使用
 
 访问 [静态下载页](https://rowan-memoedu.github.io/AnnotationCapture/) 查看下载、快捷键和使用边界。
 
-从 [Releases](https://github.com/Rowan-memoedu/AnnotationCapture/releases) 下载 `AnnotationCapture-0.9.6-windows-x64.zip`，解压到可写目录，运行 `AnnotationCapture.exe`。运行时已随包提供，无需安装 Node.js、Python、pnpm 或 OCR 模型。当前发行目标是 Windows x64；包未做商业代码签名。
+从 [Releases](https://github.com/Rowan-memoedu/AnnotationCapture/releases) 下载 `AnnotationCapture-0.9.7-windows-x64.zip`，解压到可写目录，运行 `AnnotationCapture.exe`。运行时已随包提供，无需安装 Node.js、Python、pnpm 或 OCR 模型。当前发行目标是 Windows x64；包未做商业代码签名。
 
 从 0.8.4 起，运行新版后自动配置当前用户的 Windows 登录任务，在登录约 10 秒后后台启动，避免普通启动项队列造成的长时间等待。截图快捷键可直接使用，单击托盘图标打开设置；右键托盘的“开机自启动”可开启或关闭。
 
@@ -132,10 +134,12 @@
 
 首次使用，在设置中点「打开 Math Academy 扩展目录」。打开 Chrome 的 `chrome://extensions`，启用开发者模式，点「加载已解压的扩展程序」，选择刚打开的目录。扩展只连接 Math Academy 和这台电脑上的批注工具。
 
-1. 在 Chrome 打开一道待作答的 Math Academy Lesson 或 Review 题，将鼠标放在题目窗口，按自己的截图批注快捷键。此时读取题干、已印出的公式和空位或选项。
+1. 在 Chrome 打开一道待作答的 Math Academy Lesson、Review 或 Multistep 题，将鼠标放在题目窗口，按自己的截图批注快捷键。此时读取题干、已印出的公式和空位或选项。
 2. 写下最终答案，点「文字识别」与「复制」之间的「提交」。已经圈选笔迹时直接使用选区，否则拖框选出最终答案。
 3. 确定笔迹后，批注窗口立即隐藏，原网页可以继续使用。识别服务结合题面、各空的屏幕相对位置和笔迹，返回逐框答案。填写并回读后，可在网页点击 Submit 判题。
 4. 多空题可以写出完整公式，也可以在网页对应的空位上分别写值，再一起圈选。换题、已有答案变动或识别失败时，笔迹留在批注工具。点击托盘中的「查看填答问题并返回批注」或再按批注快捷键，即可查看原因并重试。
+
+题面以 `[[s1]]` 等标记引用控件。控件描述提供 `id`、`format`（`latex`、`text` 或 `choice`）、已有值 `current` 和可用选项。模型按编号返回各空的值，桌面端将其规范化为一批 `{id, value}`。扩展按编号写入，核对控件实际值和网站记录的待提交答案，再把本次写入的各项作为 `readback` 返回。
 
 ### 复制单条公式
 

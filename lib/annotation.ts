@@ -17,6 +17,15 @@ export type AcademyContext = {
     }[];
 };
 export type AcademyAnswer = { id: string; value: string };
+export type AcademyPageReceipt = {
+    filled: number;
+    readback?: AcademyAnswer[];
+    timings?: { prepareMs: number; writeMs: number; confirmMs: number };
+};
+export type AcademyFillReceipt = AcademyPageReceipt & {
+    recognitionMs: number;
+    browserMs: number;
+};
 export type AcademyFieldBox = PixelRect & { id: string };
 export type FormulaFont = "stix2" | "newcm";
 export type LassoRule = "intersect" | "contain";
@@ -213,7 +222,11 @@ export function inkBounds(
 export type AnnotationMessages = {
     academyTarget: () => string;
     academyLayout: () => AcademyFieldBox[];
-    academyFill: (png: string, byPosition?: boolean) => number;
+    academyFill: (
+        png: string,
+        byPosition?: boolean,
+        detailed?: boolean,
+    ) => number | AcademyFillReceipt;
     academyRetryAvailable: () => void;
     openAcademyExtension: () => void;
     setAutoStart: (enabled: boolean) => StartupState;
