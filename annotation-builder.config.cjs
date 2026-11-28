@@ -1,6 +1,7 @@
 const path = require("node:path");
 const artifacts = require("./scripts/artifacts.cjs");
 const publicMac = process.env.ANNOTATION_MAC_DISTRIBUTION === "public";
+const sourceCommit = require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"], { cwd: __dirname, encoding: "utf8" }).trim();
 
 module.exports = {
     appId: "edu.memo.annotationcapture",
@@ -32,7 +33,7 @@ module.exports = {
         artifactName: "AnnotationCapture-${version}-macos-${arch}.${ext}",
         category: "public.app-category.education",
         extraResources: [{ from: "out/native/math-academy-host", to: "math-academy-host" }],
-        extendInfo: { NSScreenCaptureUsageDescription: "为你选中的屏幕生成批注画布。" },
+        extendInfo: { NSScreenCaptureUsageDescription: "为你选中的屏幕生成批注画布。", ACLocalUpdateProtocol: 1, ACSourceCommit: sourceCommit },
         ...(publicMac ? { forceCodeSigning: true, notarize: true } : { identity: "-", hardenedRuntime: false, notarize: false }),
     },
 };

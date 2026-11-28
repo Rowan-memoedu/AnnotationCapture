@@ -782,10 +782,31 @@ handle("openArchive", async () => {
     if (error) throw new Error(error);
 });
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (
+    !app.requestSingleInstanceLock() ||
+    (process.platform === "darwin" && args.quitForLocalUpdate)
+)
+    app.quit();
 else {
     app.on("second-instance", (_event, argv) => {
-        if (!minimist(argv.slice(1)).background) showPanel();
+        const incoming = minimist(argv.slice(1));
+        if (process.platform === "darwin" && incoming.quitForLocalUpdate) {
+            const busy =
+                activeCapture ||
+                captureStarting ||
+                captureSaving ||
+                academyRequest ||
+                academyRetry ||
+                inkRequests.size ||
+                updater?.installing ||
+                [...(jobs?.jobs.values() ?? [])].some(
+                    (job) => job.status === "recognizing",
+                ) ||
+                BrowserWindow.getAllWindows().some((win) => win.isVisible());
+            if (!busy) quitImmediately();
+            return;
+        }
+        if (!incoming.background) showPanel();
     });
     app.on("window-all-closed", () => {});
     app.on("before-quit", (event) => {

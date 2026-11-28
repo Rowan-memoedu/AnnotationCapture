@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory(prefix="ac-mac-verify-") as temp:
     app = Path(temp, "AnnotationCapture.app")
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     check(info["CFBundleIdentifier"] == "edu.memo.annotationcapture" and
-          info["CFBundleShortVersionString"] == a.version, "Unexpected app identity")
+          info["CFBundleShortVersionString"] == a.version and info.get("ACSourceCommit") == a.source,
+          "Unexpected app version or source commit")
     binary = app / "Contents/MacOS" / info["CFBundleExecutable"]
     check(subprocess.check_output(["/usr/bin/lipo", "-archs", str(binary)]).strip() == b"arm64", "Invalid architecture")
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--deep", str(app)], check=True)

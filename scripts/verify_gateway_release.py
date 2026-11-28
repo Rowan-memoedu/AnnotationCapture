@@ -1,18 +1,17 @@
 """Wait for the existing private deployment to report the running gateway implementation."""
-import hashlib
-import json
 import sys
 import time
 
-from product_release import SHA, check, read_public, run
+from product_release import SHA, check, gateway_ready
 
 source = sys.argv[1]
 check(SHA.fullmatch(source), "Pass the exact candidate commit")
-expected = hashlib.sha256(run("git", "show", source + ":gateway/server.py")).hexdigest()
+if "--state" in sys.argv[2:]:
+    print("ready" if gateway_ready(source) else "pending")
+    sys.exit(0)
 for attempt in range(12):
     try:
-        state = json.loads(read_public("https://124.221.144.155/annotationcapture/api/health"))
-        if state.get("status") == "ok" and state.get("implementationSha256") == expected:
+        if gateway_ready(source):
             print("The live gateway matches " + source)
             break
     except (OSError, ValueError):

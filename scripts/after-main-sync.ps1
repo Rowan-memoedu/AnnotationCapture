@@ -8,22 +8,18 @@ $revision = git rev-parse HEAD
 if ($revision -ne (git rev-parse origin/main)) { throw 'Sync main to origin/main before deploying.' }
 $plan = python scripts/product_release.py plan | ConvertFrom-Json
 if ($plan.gateway) {
-$inputs = @('gateway', 'scripts/gateway-deploy.cjs', 'scripts/gateway-connection.cjs')
-if (git status --porcelain -- @inputs) { throw 'The gateway source or its deployment scripts have local changes.' }
-$healthUri = 'https://124.221.144.155/annotationcapture/api/health'
-$health = Invoke-RestMethod -Uri $healthUri -TimeoutSec 20
-$bytes = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText((Resolve-Path gateway/server.py)).Replace("`r`n", "`n"))
-$expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-if ($health.implementationSha256 -ne $expected) {
-    npm run test:gateway
-    node scripts/gateway-deploy.cjs
-}
-python scripts/verify_gateway_release.py $revision
-# A host returning after CI's readiness window resumes the release for exactly this main.
-$runs = @(gh run list -R Rowan-memoedu/AnnotationCapture --workflow product-release.yml --commit $revision --limit 1 --json databaseId,status,conclusion | ConvertFrom-Json)
-if ($runs.Count -and $runs[0].status -eq 'completed' -and $runs[0].conclusion -eq 'failure') {
-    gh run rerun -R Rowan-memoedu/AnnotationCapture $runs[0].databaseId --failed
-}
+    $inputs = @('gateway', 'scripts/gateway-deploy.cjs', 'scripts/gateway-connection.cjs')
+    if (git status --porcelain -- @inputs) { throw 'The gateway source or its deployment scripts have local changes.' }
+    if ((python scripts/verify_gateway_release.py $revision --state) -ne 'ready') {
+        npm run test:gateway
+        node scripts/gateway-deploy.cjs
+    }
+    python scripts/verify_gateway_release.py $revision
+    # A host returning after CI's readiness window resumes the release for exactly this main.
+    $runs = @(gh run list -R Rowan-memoedu/AnnotationCapture --workflow product-release.yml --commit $revision --limit 1 --json databaseId,status,conclusion | ConvertFrom-Json)
+    if ($runs.Count -and $runs[0].status -eq 'completed' -and $runs[0].conclusion -eq 'failure') {
+        gh run rerun -R Rowan-memoedu/AnnotationCapture $runs[0].databaseId --failed
+    }
 }
 $macHost = $env:ANNOTATION_MAC_HOST
 if (!$macHost) { $macHost = git config --default '' --get annotationcapture.macHost }
@@ -38,5 +34,16 @@ if (!$plan.desktop) {
 }
 if ($source -cnotmatch '^[a-f0-9]{40}$' -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Mac candidate.' }
 # The destination is the established, clean maintenance checkout. Restore main after a service-only release.
-$remote = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; test -z "$(git status --porcelain)"; git fetch origin main; git merge --ff-only origin/main; git merge-base --is-ancestor {0} HEAD; if test "$(git rev-parse HEAD)" != {0}; then git switch --detach {0}; trap ''git switch main'' EXIT; fi; sh scripts/sync-mac-candidate.sh {0} {1}' -f $source,$version
+$mode = if ($plan.publicMac) { 'public' } else { 'local' }
+$remote = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; test -z "$(git status --porcelain)"; git fetch origin main; git merge --ff-only origin/main; git merge-base --is-ancestor {0} HEAD; if test "$(git rev-parse HEAD)" != {0}; then git switch --detach {0}; trap ''git switch main'' EXIT; fi; ANNOTATION_MAC_DISTRIBUTION={2} sh scripts/sync-mac-candidate.sh {0} {1}' -f $source,$version,$mode
+if ($plan.desktop -and $plan.publicMac) {
+    ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost "$remote prepare-only"
+    $staged = Join-Path 'D:/Artifacts/AnnotationCapture/mac-public' $source
+    $null = New-Item -ItemType Directory -Path $staged -Force
+    foreach ($file in @("AnnotationCapture-$version-macos-arm64.zip", 'mac-local-receipt.json')) {
+        scp -o BatchMode=yes -o StrictHostKeyChecking=yes "${macHost}:Agent/Artifacts/AnnotationCapture/release/$file" $staged
+    }
+    python scripts/publish_candidate.py $version $source $staged --stage-signed-mac
+    gh workflow run product-release.yml -R Rowan-memoedu/AnnotationCapture --ref main -f "source=$source"
+}
 ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost $remote

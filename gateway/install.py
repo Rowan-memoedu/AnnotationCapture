@@ -73,12 +73,25 @@ def main():
     original_nginx = nginx.read_bytes()
     destinations = {app / "gateway/server.py": stage / "gateway/server.py", unit: stage / "gateway/annotationcapture.service", snippet: stage / "gateway/nginx-location.conf"}
     previous = {str(target): target.read_bytes() if target.exists() else None for target in destinations}
+    stamp = app / "gateway/deployment.sha256"
+    if stamp.is_symlink():
+        raise RuntimeError("Managed deployment receipt must not be a symlink")
+    old_stamp = stamp.read_bytes() if stamp.exists() else None
     try:
         for target, source in destinations.items():
             if target.is_symlink():
                 raise RuntimeError("Managed file must not be a symlink")
             shutil.copyfile(source, target)
             target.chmod(0o644)
+        # Record the installed files and the installer that applied them before restarting the service.
+        deployed = {source.relative_to(stage).as_posix(): target for target, source in destinations.items()}
+        deployed["gateway/install.py"] = Path(__file__)
+        digest = hashlib.sha256()
+        for name, target in sorted(deployed.items()):
+            content = target.read_bytes().replace(b"\r\n", b"\n")
+            digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
+        stamp.write_text(digest.hexdigest() + "\n", encoding="ascii")
+        stamp.chmod(0o644)
         text = original_nginx.decode()
         include = "include /etc/nginx/snippets/annotationcapture.conf;"
         if include not in text:
@@ -113,6 +126,10 @@ def main():
         if not marker.exists():
             subprocess.run(["systemctl", "disable", "--now", "annotationcapture"], capture_output=True)
         nginx.write_bytes(original_nginx)
+        if old_stamp is None:
+            stamp.unlink(missing_ok=True)
+        else:
+            stamp.write_bytes(old_stamp)
         for target in destinations:
             content = previous[str(target)]
             if content is None:

@@ -19,11 +19,11 @@ npm exec --yes --package=pnpm@10.17.0 -- pnpm install --frozen-lockfile
 npm run release:mac
 ```
 
-`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。升级前核对原应用标识，保留上一个程序包以及用户数据。应用正在使用时先完成当前批注并退出，再运行同一命令。
+`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。安装器只请求空闲的旧版本退出，保留上一个程序包以及用户数据。新程序在后台启动并返回当前版本与运行进程的健康回执后，安装器才登记成功。应用正在使用时先完成当前批注并退出，再运行同一命令。
 
 首次在系统设置允许 AnnotationCapture 录制屏幕后，使用 `scripts/mac-screen-acceptance.cjs` 对实际安装程序验收，只记录显示器和截图尺寸。`scripts/mac-academy-acceptance.cjs` 使用隔离的 Chromium、真实扩展与本机消息连接，在合成题面验证多空读写。两项验收分别接受 `ANNOTATION_EXE` 和 `ANNOTATION_RESOURCES`，`PLAYWRIGHT_MODULE` 指向已有 Playwright 模块。
 
-Mac 正式分发使用 `ANNOTATION_MAC_DISTRIBUTION=public` 构建，签名与公证凭据留在 Mac 钥匙串。使用 `scripts/verify-mac-package.py --public` 检查 Developer ID、Gatekeeper、公证票据及安装包摘要。把通过的 ZIP 与回执一并交给发布工具后，下载页才显示 Mac 按钮，正式版更新器读取对应版本的 Squirrel.Mac 更新记录。本机验收包单独保留。
+Mac 正式分发启用时，在 Mac mini 配好 Developer ID 和公证凭据，将 `package.json` 中的 `macDistribution` 从 `local` 改为 `public`。此后维护机同步 `main` 会自动触发 Mac mini 签名和公证，将已验证的 ZIP 放进同版草稿。GitHub 的独立 Mac 运行器复核包内源提交、版本、架构、Developer ID、Gatekeeper 和公证票据。Windows、网页和 Mac 随后一起晋升，下载页显示 Mac 按钮，正式版更新器读取对应版本的 Squirrel.Mac 记录。证书和公证凭据始终留在 Mac mini。
 
 ## 维护机与恢复
 
