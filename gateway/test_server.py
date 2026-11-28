@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, Provider, PROMPTS, normalize_latex, normalize_output, blank_rectangles, calculator_notation
+from server import AccessStore, Gateway, Provider, PROMPTS, fill_result, normalize_latex, normalize_output, blank_rectangles, calculator_notation
 
 
 def png():
@@ -90,6 +90,8 @@ class GatewayTests(unittest.TestCase):
         text, image = body["messages"][1]["content"]
         self.assertEqual(json.loads(text["text"]), context)
         self.assertEqual(image["image_url"]["url"], payload["png"])
+        self.upstream.content = json.dumps({"s3": "cm", "s1": r"\frac{1}{2}"})
+        self.assertEqual(self.request("/answer-fields", payload, token), (200, result))
         for ids in (["s1"], ["s1", "s1"], ["s1", "s2"], ["s1", "surprise"]):
             self.upstream.content = json.dumps({"status":"ready", "answers":[{"id":i, "value":"1"} for i in ids]})
             self.assertNotEqual(self.request("/answer-fields", payload, token)[0], 200)
@@ -97,6 +99,13 @@ class GatewayTests(unittest.TestCase):
         self.upstream.content = json.dumps(clarify)
         self.assertEqual(self.request("/answer-fields", payload, token), (200, clarify))
         self.assertIn(self.request("/answer-fields", payload)[0], (401, 403))
+
+    def test_compact_map_rejects_missing_occupied_duplicate_and_invalid_values(self):
+        context = {"fields": [{"id": "s1", "current": "", "format": "choice", "options": ["a", "b"]},
+                              {"id": "s2", "current": "0", "format": "latex"}]}
+        for content in ['{}', '{"s1":"a","s2":"1"}', '{"s1":"a","s1":"b"}', '{"s1":"c"}', '{"s1":2}']:
+            with self.subTest(content=content), self.assertRaises(ValueError):
+                fill_result(content, context)
 
     def test_answer_fields_validate_question_shape_before_model_call(self):
         token = self.login()
