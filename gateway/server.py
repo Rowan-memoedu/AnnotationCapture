@@ -39,7 +39,7 @@ FILL_PROMPT = (
     "absent work, or correct a student's wrong answer. Preserve signs, case, exponents and orientation. "
     "For latex fields return MathQuill-compatible LaTeX without delimiters; use braces for powers and "
     "fractions. For text fields return plain text; for choice fields return one allowed option identifier. "
-    "Return only JSON: {\"status\":\"ready\",\"answers\":[{\"id\":\"s1\",\"value\":\"...\"}]}. "
+    'Return only a compact JSON object mapping each empty field ID directly to its string value, e.g. {"s1":"...","s3":"..."}. '
     "Provide exactly one value for every currently empty field and none for existing values. "
     "If the writing is illegible, contradictory, incompatible with the fixed entries, or cannot uniquely "
     "supply every blank, return {\"status\":\"clarify\",\"message\":\"简短说明需要圈选或澄清哪一项\"}."
@@ -71,12 +71,19 @@ def fill_context(value):
 
 
 def fill_result(content, context):
-    result = json.loads(content)
+    def unique_fields(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError("Duplicate mapped field")
+        return values
+    result = json.loads(content, object_pairs_hook=unique_fields)
     if not isinstance(result, dict):
         raise ValueError("Invalid model result")
     if result.get("status") == "clarify" and set(result) == {"status", "message"} and isinstance(result["message"], str) and 0 < len(result["message"].strip()) <= 400:
         return result
     fields = {f["id"]: f for f in context["fields"] if not f["current"]}
+    if fields and result.keys() == fields.keys():
+        result = {"status": "ready", "answers": [{"id": field, "value": value} for field, value in result.items()]}
     answers = result.get("answers")
     if set(result) != {"status", "answers"} or result["status"] != "ready" or not isinstance(answers, list) or len(answers) != len(fields):
         raise ValueError("Incomplete field mapping")
