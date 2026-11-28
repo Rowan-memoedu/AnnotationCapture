@@ -40,6 +40,14 @@ def encoded(obj):
     return (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode()
 
 
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def gateway_identity(source):
     digest = hashlib.sha256()
     for name in GATEWAY_FILES:

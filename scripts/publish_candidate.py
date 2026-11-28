@@ -1,16 +1,14 @@
 """Publish or resume the draft for one tested commit after every required target is ready."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 
-from product_release import REPO, SHA, VERSION, check, check_tag, gateway_ready, git, previous, run, verified_desktop
+from product_release import REPO, SHA, VERSION, check, check_tag, file_sha256, gateway_ready, git, previous, run, verified_desktop
 
 
 def digest(path):
-    with path.open("rb") as file:
-        return "sha256:" + hashlib.file_digest(file, "sha256").hexdigest()
+    return "sha256:" + file_sha256(path)
 
 
 def ensure_draft(version, source):

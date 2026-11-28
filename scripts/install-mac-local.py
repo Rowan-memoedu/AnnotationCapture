@@ -1,5 +1,4 @@
 """Install the exact locally verified ZIP into the current macOS user's Applications folder."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,16 +9,12 @@ import tempfile
 import time
 import uuid
 
-from product_release import check
+from product_release import check, file_sha256
 
 archive, receipt = map(Path, sys.argv[1:3])
 meta = json.loads(receipt.read_text(encoding="utf-8"))
 check(sys.platform == "darwin" and meta["name"] == archive.name, "Incorrect archive or platform")
-digest = hashlib.sha256()
-with archive.open("rb") as stream:
-    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-        digest.update(chunk)
-check(digest.hexdigest() == meta["sha256"], "The verified package has changed")
+check(file_sha256(archive) == meta["sha256"], "The verified package has changed")
 apps = Path.home() / "Applications"
 apps.mkdir(exist_ok=True)
 target = apps / "AnnotationCapture.app"

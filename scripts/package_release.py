@@ -1,6 +1,5 @@
 """Prepare release assets from the tested desktop and standalone editor builds."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -8,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from product_release import ROOT, SHA, VERSION, check, encoded, read_public
+from product_release import ROOT, SHA, VERSION, check, encoded, file_sha256, read_public
 
 BUNDLER = "https://raw.githubusercontent.com/memoedu/GraspMemoEdu/40d7ee0d692e1f0355e308c74a6d83e02bc875c2/scripts/bundle_whiteboard.py"
 
@@ -61,10 +60,7 @@ def main():
     subprocess.run(["git", "archive", "--format=zip", "--prefix=" + prefix + "/",
                     "-o", str(dest / name), args.source], cwd=ROOT, check=True)
     names.append(name)
-    sums = {}
-    for name in names:
-        with (dest / name).open("rb") as file:
-            sums[name] = hashlib.file_digest(file, "sha256").hexdigest()
+    sums = {name: file_sha256(dest / name) for name in names}
     (dest / "SHA256SUMS.txt").write_bytes("".join(f"{value}  {name}\n" for name, value in sums.items()).encode())
     info = dict(version=args.version, sourceCommit=args.source, sha256=sums,
                 macDistribution="developer-id" if args.signed_mac else "local-arm64",
