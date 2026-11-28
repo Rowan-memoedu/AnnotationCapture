@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import type { StartupState } from "../../lib/annotation";
 
 export function quoteStartupArgument(value: string) {
@@ -13,9 +13,9 @@ export function startupArguments(dataRoot: string, archiveRoot: string) {
     return [
         "--background",
         "--userData",
-        quoteStartupArgument(resolve(dataRoot)),
+        quoteStartupArgument(win32.resolve(dataRoot)),
         "--archiveRoot",
-        quoteStartupArgument(resolve(archiveRoot)),
+        quoteStartupArgument(win32.resolve(archiveRoot)),
     ].join(" ");
 }
 
@@ -26,6 +26,7 @@ type Options = {
     worker: string;
     testName?: string;
     disabled: boolean;
+    loginItem?: (enabled?: boolean) => boolean;
     changed: () => void;
 };
 
@@ -51,6 +52,17 @@ export class AnnotationStartup {
     }
     private apply(enabled?: boolean): Promise<StartupState> {
         if (!this.state.supported) return Promise.resolve({ ...this.state });
+        if (this.options.loginItem) {
+            try {
+                this.state.enabled = this.options.loginItem(enabled);
+                this.state.method = "loginItem";
+                this.state.message = "";
+            } catch (error) {
+                this.state.message = String(error);
+            }
+            this.options.changed();
+            return Promise.resolve({ ...this.state });
+        }
         if (this.pending) return this.pending.then(() => this.apply(enabled));
         this.pending = this.run(enabled).finally(() => {
             this.pending = null;

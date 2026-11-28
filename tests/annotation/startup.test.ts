@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -39,9 +40,7 @@ import {
 
 const fixtures: string[] = [];
 function startup(disabled = false) {
-    const root = "D:/Quarantine/AnnotationCapture/startup-unit";
-    mkdirSync(root, { recursive: true });
-    const dataRoot = mkdtempSync(join(root, "case-"));
+    const dataRoot = mkdtempSync(join(tmpdir(), "ac-startup-"));
     fixtures.push(dataRoot);
     return new AnnotationStartup({
         dataRoot,
