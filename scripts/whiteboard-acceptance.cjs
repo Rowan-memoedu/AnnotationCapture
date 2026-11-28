@@ -215,11 +215,11 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     const xy=async (x,y)=>point(page,x*dims[0],y*dims[1]);
     const alpha=async (x,y)=>page.locator('#draw_photo').evaluate((c,p)=>c.getContext('2d').getImageData(Math.floor(p[0]*c.width),Math.floor(p[1]*c.height),1,1).data[3],[x,y]);
     // Fabric repaints on its next frame after both a pointer edit and undo.
-    const waitForMask=()=>page.waitForFunction(() => {
+    const waitForMask=kind=>page.waitForFunction(kind => {
         const c = document.querySelector('#draw_photo');
         const pixel = (x,y) => c.getContext('2d').getImageData(Math.floor(x*c.width),Math.floor(y*c.height),1,1).data[3];
-        return pixel(.32,.3) === 0 && pixel(.71,.5) === 255;
-    }, undefined, {timeout: 3000});
+        return pixel(.32,.3) === 0 && pixel(.71,.5) === 255 && pixel(.56,.49) === (kind === 'rect' ? 0 : 255);
+    }, kind, {timeout: 3000});
     for (const kind of ['rect','free']) {
         await option(page,kind);
         const vertices=kind==='rect'?[[.28,.21],[.64,.58]]:[[.28,.21],[.66,.21],[.66,.37],[.46,.37],[.46,.58],[.28,.58]];
@@ -227,14 +227,14 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
         for (const v of vertices.slice(1)) await page.mouse.move(...await xy(...v),{steps:4});
         await page.mouse.up(); await page.waitForSelector('#ac-whiteboard-lasso',{state:'detached'});
         assert.equal(await page.locator('#ac-whiteboard-adjust').isVisible(),false);
-        await waitForMask();
+        await waitForMask(kind);
         assert.equal(await alpha(.32,.3),0); assert.equal(await alpha(.71,.5),255);
         assert.equal(await alpha(.56,.49),kind==='rect'?0:255,'concave notch follows actual freehand path');
         const objects=boards(await checkpoint(page));
         assert.equal(objects.length,1); assert.ok(objects[0].acFixed && objects[0].acHole.length>=4);
         await page.locator('#ac-whiteboard-remove').click(); await page.keyboard.press('Control+z');
         await page.waitForSelector('#ac-whiteboard-remove');
-        await waitForMask();
+        await waitForMask(kind);
         assert.equal(await alpha(.32,.3),0); assert.equal(await alpha(.71,.5),255);
     }
     for(const [x,y] of [[.33,.3],[.55,.49],[.72,.52]]) await stroke(page,await xy(x,y),await xy(x+.022,y+.016));
