@@ -11,7 +11,7 @@ Android 11 及以上可安装调试 APK。应用使用产品版本号，调试�
 
 ## Math Academy
 
-使用支持相应 WebExtension API 的移动浏览器。构建生成 Chromium 和 Firefox 两套扩展包。Chromium 包用于可安装开发扩展的 Edge 测试环境。Firefox 开发包需要相应的临时安装或签名渠道。浏览器商店上架与签名独立于本地 APK 测试。
+构建生成 Chromium 和 Firefox 两套扩展。支持本地安装的 Android Edge 测试通道使用 CRX3 包；Chromium ZIP 用于开发或上传商店。准备设备时先核对当前浏览器通道是否有「Extension install by crx」入口。Firefox 开发包可通过 Mozilla 的 `web-ext run -t firefox-android` 临时加载。详见[微软项目的 Android 测试说明](https://github.com/microsoft/amplifier-browser-bridge/blob/main/docs/ANDROID.md)和[Mozilla 的移动扩展开发说明](https://extensionworkshop.com/documentation/develop/developing-extensions-for-firefox-for-android/)。
 
 1. 在首页使用「配对浏览器」复制本机配对码，在浏览器扩展中粘贴并保存。添加「原题批注」图块。
 2. 在 Math Academy 的 Lesson 或 Review 原题上打开扩展并点「选择此题」。两分钟内从快捷设置打开「原题批注」。编辑器显示扩展选定的题面截图。
@@ -26,6 +26,7 @@ Android 11 及以上可安装调试 APK。应用使用产品版本号，调试�
 gradle -p android :app:assembleDebug :app:lintDebug
 node android/extension/build.mjs /absolute/path/to/extensions
 node android/tests/extension.cjs /absolute/path/to/extensions
+node android/extension/pack-edge.mjs /absolute/path/to/extensions/chromium /path/to/edge /private/path/to/dev-key.pem /absolute/path/to/mobile.crx
 ```
 
 本地默认 APK 在 `android/app/build/outputs/apk/debug/app-debug.apk`。指定输出根后位于其 `gradle/outputs/apk/debug/` 下。产品工作流将同一 `ANNOTATION_PRODUCT_VERSION` 传入 APK 和扩展，APK 的 `versionCode` 由主、次、补丁号计算。`ANNOTATION_SOURCE_SHA` 或 Actions 的 `GITHUB_SHA` 记录来源提交。调试签名属于本机，更新已装的测试包须使用同一签名。

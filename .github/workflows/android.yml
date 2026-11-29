@@ -39,6 +39,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '9.3.1' }
       - uses: android-actions/setup-android@v3
+        with: { packages: platform-tools }
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: gradle -p android :app:assembleDebug :app:lintDebug

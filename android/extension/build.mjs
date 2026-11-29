@@ -50,7 +50,6 @@ for (const platform of ["chromium", "firefox"]) {
         },
         ...(platform === "chromium"
             ? {
-                  key: desktop.key,
                   background: { service_worker: "background.js" },
               }
             : {
