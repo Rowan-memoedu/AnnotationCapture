@@ -108,35 +108,9 @@ jobs:
   android:
     needs: plan
     if: needs.plan.outputs.desktop == 'true'
-    runs-on: ubuntu-latest
-    env:
-      ANNOTATION_PRODUCT_VERSION: ${{ needs.plan.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: '24', cache: pnpm }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '9.3.1' }
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: gradle -p android :app:assembleDebug :app:lintDebug
-      - run: node android/extension/build.mjs "$RUNNER_TEMP/academy-extension"
-      - run: node android/tests/extension.cjs "$RUNNER_TEMP/academy-extension"
-      - name: Exercise touch input in the packaged shared renderer
-        run: |
-          npm install --prefix "$RUNNER_TEMP/capture-tests" --no-save --ignore-scripts playwright@1.62.1
-          "$RUNNER_TEMP/capture-tests/node_modules/.bin/playwright" install --with-deps chromium
-          PLAYWRIGHT_MODULE="$RUNNER_TEMP/capture-tests/node_modules/playwright" node android/tests/capture.cjs android/app/build/generated/captureAssets
-      - name: Verify candidate package and product version
-        run: |
-          set -euo pipefail
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
-          test "$(apkanalyzer manifest version-name "$apk")" = "$ANNOTATION_PRODUCT_VERSION"
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
 
   signed-mac:
     needs: plan
