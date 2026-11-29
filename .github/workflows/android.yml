@@ -61,8 +61,13 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
-          avd_dir="$RUNNER_TEMP/capture-test.avd"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/capture-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_EMULATOR_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd_dir="$ANDROID_AVD_HOME/capture-test.avd"
           echo no | avdmanager create avd -n capture-test -p "$avd_dir" -k 'system-images;android-35;google_apis;x86_64' -d pixel
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx capture-test
           sed -i -E '/^(disk.dataPartition.size|hw.sdCard)[[:space:]]*=/d' "$avd_dir/config.ini"
           printf '%s\n' 'disk.dataPartition.size=2048M' 'hw.sdCard=no' >> "$avd_dir/config.ini"
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
