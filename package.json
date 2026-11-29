@@ -1,7 +1,8 @@
 {
     "name": "annotation-capture",
     "productName": "AnnotationCapture",
-    "version": "0.9.7",
+    "version": "0.10.0",
+    "macDistribution": "local",
     "description": "截图批注归档与选定公式识别",
     "main": "./out/main/main.js",
     "scripts": {
@@ -14,6 +15,7 @@
         "test": "vitest run --config vitest.annotation.config.ts",
         "test:gateway": "python -m unittest discover -s gateway -p test_*.py -v",
         "release:win": "npm run build && node scripts/prepare-package.cjs && electron-builder --win zip --x64 -c annotation-builder.config.cjs --publish never",
+        "release:mac": "npm run build && node scripts/prepare-package.cjs && electron-builder --mac zip --arm64 -c annotation-builder.config.cjs --publish never",
         "ana": "electron-vite --ignoreConfigWarning preview --mode analyze",
         "uitest": "electron-vite -c electron.vite.config_test.ts",
         "typecheck": "tsc -p tsconfig.annotation.json",

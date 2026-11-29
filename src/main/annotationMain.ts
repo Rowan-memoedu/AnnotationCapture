@@ -14,6 +14,7 @@ import {
     nativeImage,
     screen,
     shell,
+    systemPreferences,
     Tray,
 } from "electron";
 import minimist from "minimist";
@@ -43,7 +44,11 @@ const portableDataRoot = join(portableRoot, "AnnotationCapture-data");
 const dataRoot =
     args.userData ||
     process.env.ANNOTATION_DATA_DIR ||
-    (app.isPackaged ? portableDataRoot : "D:\\AppData\\AnnotationCapture");
+    (process.platform === "darwin"
+        ? join(app.getPath("appData"), "AnnotationCapture")
+        : app.isPackaged
+          ? portableDataRoot
+          : "D:\\AppData\\AnnotationCapture");
 mkdirSync(dataRoot, { recursive: true });
 app.setPath("userData", dataRoot);
 app.setPath("sessionData", join(dataRoot, "browser"));
@@ -580,10 +585,27 @@ handle("screenshots", async () => {
     const height = Math.max(
         ...displays.map((d) => Math.round(d.size.height * d.scaleFactor)),
     );
-    const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width, height },
-    });
+    // Request the first frame so macOS can present its system consent dialog.
+    const sources = await desktopCapturer
+        .getSources({
+            types: ["screen"],
+            thumbnailSize: { width, height },
+        })
+        .catch((error) => {
+            if (
+                process.platform === "darwin" &&
+                systemPreferences.getMediaAccessStatus("screen") === "denied"
+            )
+                return [];
+            throw error;
+        });
+    if (
+        process.platform === "darwin" &&
+        systemPreferences.getMediaAccessStatus("screen") === "denied"
+    )
+        throw Error(
+            "请在 macOS 系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 AnnotationCapture 录制屏幕，然后重新打开应用。",
+        );
     return displays.map((d) => {
         const source = screenshotSource(d.id, displays.length, sources);
         if (!source || source.thumbnail.isEmpty())
@@ -760,10 +782,31 @@ handle("openArchive", async () => {
     if (error) throw new Error(error);
 });
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (
+    !app.requestSingleInstanceLock() ||
+    (process.platform === "darwin" && args.quitForLocalUpdate)
+)
+    app.quit();
 else {
     app.on("second-instance", (_event, argv) => {
-        if (!minimist(argv.slice(1)).background) showPanel();
+        const incoming = minimist(argv.slice(1));
+        if (process.platform === "darwin" && incoming.quitForLocalUpdate) {
+            const busy =
+                activeCapture ||
+                captureStarting ||
+                captureSaving ||
+                academyRequest ||
+                academyRetry ||
+                inkRequests.size ||
+                updater?.installing ||
+                [...(jobs?.jobs.values() ?? [])].some(
+                    (job) => job.status === "recognizing",
+                ) ||
+                BrowserWindow.getAllWindows().some((win) => win.isVisible());
+            if (!busy) quitImmediately();
+            return;
+        }
+        if (!incoming.background) showPanel();
     });
     app.on("window-all-closed", () => {});
     app.on("before-quit", (event) => {
@@ -783,11 +826,16 @@ else {
     });
     app.whenReady().then(() => {
         if (
-            process.platform === "win32" &&
+            (process.platform === "win32" || process.platform === "darwin") &&
             (app.isPackaged || !args.testMode || args.academyTest)
         )
             void academy.start(
-                join(dirname(frameHelper), "MathAcademyHost.exe"),
+                join(
+                    dirname(frameHelper),
+                    process.platform === "darwin"
+                        ? "math-academy-host"
+                        : "MathAcademyHost.exe",
+                ),
                 dataRoot,
                 app.isPackaged && !args.testMode,
             );
@@ -795,7 +843,8 @@ else {
             dataRoot,
             args.archiveRoot || join(dataRoot, "Archive"),
         );
-        app.setAppUserModelId("AnnotationCapture");
+        if (process.platform === "win32")
+            app.setAppUserModelId("AnnotationCapture");
         const startupTestName =
             args.testMode &&
             typeof args.startupTestName === "string" &&
@@ -811,9 +860,20 @@ else {
                 ? join(process.resourcesPath, "startup-worker.ps1")
                 : join(runPath, "src/main/startup-worker.ps1"),
             disabled:
-                process.platform !== "win32" ||
+                (process.platform !== "win32" &&
+                    process.platform !== "darwin") ||
                 !app.isPackaged ||
                 (!!args.testMode && !startupTestName),
+            loginItem:
+                process.platform === "darwin"
+                    ? (enabled) => {
+                          if (enabled !== undefined)
+                              app.setLoginItemSettings({
+                                  openAtLogin: enabled,
+                              });
+                          return app.getLoginItemSettings().openAtLogin;
+                      }
+                    : undefined,
             changed: () => {
                 refreshTray();
                 changed();
@@ -835,6 +895,15 @@ else {
         );
         updater = new AnnotationUpdater({
             dataRoot,
+            publicMac:
+                process.platform === "darwin" &&
+                app.isPackaged &&
+                JSON.parse(
+                    readFileSync(
+                        join(app.getAppPath(), "package.json"),
+                        "utf8",
+                    ),
+                ).publicMac === true,
             archiveRoot: () => config.public().archiveRoot,
             worker: app.isPackaged
                 ? join(process.resourcesPath, "update-worker.ps1")
@@ -901,7 +970,15 @@ else {
         if (args.input) void capture(args.input, args.ocr ? "ocr" : "region");
         else if (args.full) void capture(undefined, "full");
         else if (args.capture) void capture();
-        else if (!args.updateReceipt && !args.background) showPanel();
+        else if (
+            !args.updateReceipt &&
+            !args.background &&
+            !(
+                process.platform === "darwin" &&
+                app.getLoginItemSettings().wasOpenedAtLogin
+            )
+        )
+            showPanel();
         acknowledgeUpdate(args.updateReceipt, dataRoot);
         updater.start();
         retention.start();

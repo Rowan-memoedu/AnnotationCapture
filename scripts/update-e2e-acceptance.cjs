@@ -36,7 +36,9 @@ async function install(panel){const request=pending(),receipt=path.join(path.dir
 (async()=>{
  fs.cpSync(base,appRoot,{recursive:true});
  if(process.env.ANNOTATION_UPDATE_OVERLAY_OUT){
-  const source=root+'/base-asar-source';asar.extractAll(appRoot+'/resources/app.asar',source);fs.cpSync('out',source+'/out',{recursive:true});await asar.createPackage(source,appRoot+'/resources/app.asar');fs.copyFileSync('src/main/update-worker.ps1',appRoot+'/resources/update-worker.ps1');await manifest({appOutDir:appRoot});
+  const source=root+'/base-asar-source';asar.extractAll(appRoot+'/resources/app.asar',source);fs.cpSync('out',source+'/out',{recursive:true});await asar.createPackage(source,appRoot+'/resources/app.asar');fs.copyFileSync('src/main/update-worker.ps1',appRoot+'/resources/update-worker.ps1');
+  const baselineVersion=JSON.parse(fs.readFileSync(source+'/package.json','utf8')).version;
+  await manifest({appOutDir:appRoot,electronPlatformName:'win32',packager:{appInfo:{version:baselineVersion}}});
  }
  prepareProfile(data);fs.mkdirSync(data+'/Archive',{recursive:true});fs.writeFileSync(data+'/Archive/existing.txt','existing archive sentinel');fs.writeFileSync(appRoot+'/my-note.txt','unmanaged user file');
  const archiveHash=hash(data+'/Archive/existing.txt'),userHash=hash(appRoot+'/my-note.txt');

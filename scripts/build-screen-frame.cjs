@@ -1,5 +1,5 @@
 const { execFileSync } = require('node:child_process');
-const { mkdirSync } = require('node:fs');
+const { chmodSync, copyFileSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
 
 if (process.platform === 'win32') {
@@ -10,4 +10,9 @@ if (process.platform === 'win32') {
         '/reference:System.Drawing.dll', '/out:' + target, path.resolve('native/ScreenFrame.cs')], {stdio:'inherit', windowsHide:true});
     execFileSync(compiler, ['/nologo', '/target:exe', '/optimize+', '/platform:x64',
         '/out:' + path.resolve('out/native/MathAcademyHost.exe'), path.resolve('native/MathAcademyHost.cs')], {stdio:'inherit', windowsHide:true});
+} else if (process.platform === 'darwin') {
+    const target = path.resolve('out/native/math-academy-host');
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.resolve('native/math-academy-host.sh'), target);
+    chmodSync(target, 0o755);
 }

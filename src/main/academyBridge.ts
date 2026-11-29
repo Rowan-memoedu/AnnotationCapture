@@ -1,9 +1,15 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    renameSync,
+    writeFileSync,
+} from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type {
     AcademyAnswer,
@@ -15,6 +21,38 @@ import type {
 const hostName = "edu.memo.annotationcapture.mathacademy";
 const origin = "chrome-extension://gdejildelbenfhefjohighebigmnmame/";
 const limit = 128 * 1024;
+const run = promisify(execFile);
+
+async function academyEndpoint(exe: string) {
+    if (process.platform === "darwin") {
+        const { stdout } = await run("/usr/bin/getconf", [
+            "DARWIN_USER_TEMP_DIR",
+        ]);
+        const directory = stdout.trim();
+        if (!directory.startsWith("/"))
+            throw Error("无法取得 macOS 用户临时目录");
+        const pipe = join(directory, `ac-ma-${randomUUID().slice(0, 12)}.sock`);
+        return {
+            pipe,
+            pointer: join(
+                directory,
+                "annotationcapture-ma-" +
+                    createHash("sha256")
+                        .update(resolve(exe))
+                        .digest("hex")
+                        .slice(0, 16) +
+                    ".endpoint",
+            ),
+        };
+    }
+    const identity =
+        `${process.env.USERDOMAIN || ""}\\${userInfo().username}|${resolve(exe)}`.toLowerCase();
+    const hash = createHash("sha256")
+        .update(identity)
+        .digest("hex")
+        .slice(0, 32);
+    return { pipe: "\\\\.\\pipe\\AnnotationCapture.MathAcademy." + hash };
+}
 export type AcademyTarget = {
     peer: Socket;
     token: string;
@@ -30,23 +68,19 @@ export class AcademyBridge {
         { peer: Socket; finish: (result: unknown, error?: string) => void }
     >();
     private problem = "";
-    async start(exe: string, data: string, register: boolean) {
+    async start(
+        exe: string,
+        data: string,
+        register: boolean,
+        chromeRoot = join(
+            homedir(),
+            "Library/Application Support/Google/Chrome",
+        ),
+    ) {
         try {
             if (!existsSync(exe))
                 throw Error("找不到 Math Academy 浏览器连接程序");
-            const identity = (
-                (process.env.USERDOMAIN || "") +
-                "\\" +
-                userInfo().username +
-                "|" +
-                resolve(exe)
-            ).toLowerCase();
-            const pipe =
-                "\\\\.\\pipe\\AnnotationCapture.MathAcademy." +
-                createHash("sha256")
-                    .update(identity)
-                    .digest("hex")
-                    .slice(0, 32);
+            const { pipe, pointer } = await academyEndpoint(exe);
             await new Promise<void>((ok, fail) => {
                 this.server.once("error", fail);
                 this.server.listen(pipe, () => {
@@ -58,9 +92,21 @@ export class AcademyBridge {
                 this.problem = error.message;
             });
             if (register) {
-                const manifest = join(data, "math-academy-host.json");
+                let manifest = join(data, "math-academy-host.json");
+                if (pointer) {
+                    chmodSync(pipe, 0o600);
+                    const directory = join(chromeRoot, "NativeMessagingHosts");
+                    mkdirSync(directory, { recursive: true });
+                    manifest = join(directory, hostName + ".json");
+                    writeFileSync(pipe + ".endpoint", basename(pipe) + "\n", {
+                        mode: 0o600,
+                        flag: "wx",
+                    });
+                    renameSync(pipe + ".endpoint", pointer);
+                }
+                const temporary = manifest + "." + randomUUID();
                 writeFileSync(
-                    manifest,
+                    temporary,
                     JSON.stringify({
                         name: hostName,
                         description: "AnnotationCapture Math Academy",
@@ -69,21 +115,23 @@ export class AcademyBridge {
                         allowed_origins: [origin],
                     }),
                 );
-                await promisify(execFile)(
-                    "reg.exe",
-                    [
-                        "ADD",
-                        "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\" +
-                            hostName,
-                        "/ve",
-                        "/t",
-                        "REG_SZ",
-                        "/d",
-                        manifest,
-                        "/f",
-                    ],
-                    { windowsHide: true },
-                );
+                renameSync(temporary, manifest);
+                if (!pointer)
+                    await run(
+                        "reg.exe",
+                        [
+                            "ADD",
+                            "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\" +
+                                hostName,
+                            "/ve",
+                            "/t",
+                            "REG_SZ",
+                            "/d",
+                            manifest,
+                            "/f",
+                        ],
+                        { windowsHide: true },
+                    );
             }
         } catch (error) {
             this.problem = `Math Academy 浏览器连接初始化失败：${String(error)}`;

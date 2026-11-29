@@ -7,7 +7,7 @@
 - 当前能力：全屏/区域截图批注、完成时按日归档、独立公式框选、纯笔迹导出、邀请码登录及统一识别网关与剪贴板。
 - 修改画笔、笔迹编辑、选择、删除或撤销等画布功能时，先核对[截图批注（含快速白板）](src/renderer/clip/clip_window.ts)和[独立共享白板](src/renderer/annotation/whiteboardEditor.ts)的实际入口。可共享的能力须在同一任务内覆盖两种画布，优先复用共同逻辑，并验证两边的一致行为。涉及独立共享白板编辑器时，同时核验桌面入口和网站嵌入构建。确属单一画布的功能，或有明确依赖阻塞时，在任务或 PR 中说明原因及尚未覆盖的入口。
 - `pnpm run typecheck`、`pnpm test`、`pnpm run lint` 验证当前应用；`pnpm run typecheck:upstream` 仅审计完整上游源码。后者存在上游 xtimelog 类型错误，不能冒充已通过。
-- `pnpm run build` 后可 `pnpm start`；`pnpm run release:win` 生成含运行时的独立 Windows x64 ZIP。构建、使用和验收以 README 为准。
+- `pnpm run release:win` 生成 Windows x64 ZIP，`pnpm run release:mac` 在 Apple Silicon 上生成 macOS arm64 ZIP。下载入口和更新器读取同一份已验证的产品清单。版本提升、网站白板和 Mac 本机验收按 [多平台发布](docs/product-release.md) 执行。
 - 上游 API Key 只在网关环境中配置；客户端只保存由 Windows 加密的个人会话。发行包、源码与公开验收记录不得含真实密钥、邀请码、用户截图或用户运行配置。旧 DeepSeek 配置不作为新版回退。
 - 截图归档成功后才能销毁画布；公式裁剪不能改变归档范围；测试要分别报告功能链路通过与 OCR 精确匹配结果。
 - 存档保留默认 7 天、0 表示关闭；清理只处理当前归档根目录中结构完整的应用存档，使用系统回收站，跳过链接、不明文件及正在批注或识别的时段。

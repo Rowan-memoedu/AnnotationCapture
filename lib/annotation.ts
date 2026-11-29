@@ -153,7 +153,7 @@ export type StartupState = {
     supported: boolean;
     enabled: boolean;
     busy: boolean;
-    method: "task" | "run" | "unavailable";
+    method: "task" | "run" | "loginItem" | "unavailable";
     message: string;
 };
 export type UpdateState = {

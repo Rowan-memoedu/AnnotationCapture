@@ -72,7 +72,11 @@
 
 访问 [静态下载页](https://rowan-memoedu.github.io/AnnotationCapture/) 查看下载、快捷键和使用边界。
 
-从 [Releases](https://github.com/Rowan-memoedu/AnnotationCapture/releases) 下载 `AnnotationCapture-0.9.7-windows-x64.zip`，解压到可写目录，运行 `AnnotationCapture.exe`。运行时已随包提供，无需安装 Node.js、Python、pnpm 或 OCR 模型。当前发行目标是 Windows x64；包未做商业代码签名。
+从[下载页](https://rowan-memoedu.github.io/AnnotationCapture/)领取当前已验证的 Windows x64 ZIP，解压到可写目录后运行 `AnnotationCapture.exe`。运行时已随包提供。Windows 包沿用便携目录与原有登录、设置和归档。
+
+Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验收包，解压后将 `AnnotationCapture.app` 放入用户的「应用程序」。首次截图按 macOS 提示允许屏幕录制。设置、登录与默认归档位于 `~/Library/Application Support/AnnotationCapture/`，登录凭据使用系统钥匙串保护。Chrome 用户从设置打开 Math Academy 扩展目录，在 Chrome 扩展管理页加载一次，重新打开题目页即可绑定。Windows 和 Mac 共用同一份扩展，填答后由用户点击原站 Submit。
+
+桌面安装包、网站白板、公式网关的版本记录及维护步骤见[多平台发布](docs/product-release.md)。
 
 从 0.8.4 起，运行新版后自动配置当前用户的 Windows 登录任务，在登录约 10 秒后后台启动，避免普通启动项队列造成的长时间等待。截图快捷键可直接使用，单击托盘图标打开设置；右键托盘的“开机自启动”可开启或关闭。
 

@@ -1,0 +1,188 @@
+name: Product release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Expected main commit when resuming a private build"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: annotation-product-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && (!inputs.source || inputs.source == github.sha)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      gateway: ${{ steps.plan.outputs.gateway }}
+      changed: ${{ steps.plan.outputs.changed }}
+      publicMac: ${{ steps.plan.outputs.publicMac }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python3 scripts/test_product_release.py
+      - id: plan
+        run: python3 scripts/product_release.py plan
+
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, target: win }
+          - { os: macos-15, target: mac }
+    runs-on: ${{ matrix.os }}
+    env:
+      ANNOTATION_PRODUCT_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: pnpm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pnpm install --frozen-lockfile
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run lint
+      - run: npm run release:${{ matrix.target }}
+        env:
+          ANNOTATION_ARTIFACTS: ${{ runner.temp }}/annotation
+      - if: matrix.target == 'win'
+        run: node scripts/release-audit.cjs
+        env:
+          ANNOTATION_ARTIFACTS: ${{ runner.temp }}/annotation
+      - if: matrix.target == 'win'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ runner.temp }}/annotation/release/*-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - if: matrix.target == 'mac'
+        run: |
+          python3 scripts/verify-mac-package.py "$RUNNER_TEMP/annotation/release/AnnotationCapture-$ANNOTATION_PRODUCT_VERSION-macos-arm64.zip" "$ANNOTATION_PRODUCT_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/mac-receipt.json"
+      - if: matrix.target == 'mac'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-validation
+          path: ${{ runner.temp }}/mac-receipt.json
+          if-no-files-found: error
+          retention-days: 3
+
+  editor:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: pnpm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npm run build:whiteboard
+        env:
+          ANNOTATION_WHITEBOARD_OUTPUT: ${{ runner.temp }}/editor-build
+      - run: python3 scripts/package_release.py "${{ needs.plan.outputs.version }}" "$GITHUB_SHA" "$RUNNER_TEMP/web" --web-build "$RUNNER_TEMP/editor-build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/web
+          if-no-files-found: error
+          retention-days: 3
+
+  signed-mac:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true' && needs.plan.outputs.publicMac == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the package signed by the Mac mini
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          file="AnnotationCapture-$VERSION-macos-arm64.zip"
+          mkdir signed
+          gh release download "v$VERSION" -R Rowan-memoedu/AnnotationCapture --pattern "$file" --dir signed
+          python3 scripts/verify-mac-package.py "signed/$file" "$VERSION" "$GITHUB_SHA" signed/mac-receipt.json --public
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-mac
+          path: signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  gateway:
+    needs: plan
+    if: needs.plan.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run test:gateway
+      - name: Verify the deployed gateway
+        run: python3 scripts/verify_gateway_release.py "$GITHUB_SHA"
+
+  publish:
+    needs: [plan, desktop, editor, gateway, signed-mac]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' &&
+      (needs.plan.outputs.desktop == 'true' && needs.desktop.result == 'success' && needs.editor.result == 'success' ||
+       needs.plan.outputs.desktop == 'false') &&
+      (needs.plan.outputs.gateway == 'false' || needs.gateway.result == 'success') &&
+      (needs.plan.outputs.desktop == 'false' || needs.plan.outputs.publicMac == 'false' || needs.signed-mac.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      DESKTOP: ${{ needs.plan.outputs.desktop }}
+      GATEWAY: ${{ needs.plan.outputs.gateway }}
+      PUBLIC_MAC: ${{ needs.plan.outputs.publicMac }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - if: needs.plan.outputs.desktop == 'true'
+        uses: actions/download-artifact@v4
+        with: { path: candidate }
+      - run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          gateway=()
+          if [[ "$GATEWAY" == true ]]; then gateway=(--gateway); fi
+          if [[ "$DESKTOP" == true ]]; then
+            receipt=candidate/mac-validation/mac-receipt.json
+            signed=()
+            public=()
+            if [[ "$PUBLIC_MAC" == true ]]; then
+              receipt=candidate/signed-mac/mac-receipt.json
+              cp "candidate/signed-mac/AnnotationCapture-$VERSION-macos-arm64.zip" candidate/windows/
+              signed=(--signed-mac)
+              public=(--public-mac)
+            fi
+            python3 scripts/package_release.py "$VERSION" "$GITHUB_SHA" deliver --desktop-dir candidate/windows --mac-receipt "$receipt" "${signed[@]}"
+            python3 scripts/publish_candidate.py "$VERSION" "$GITHUB_SHA" deliver "${gateway[@]}" "${public[@]}"
+            python3 scripts/product_release.py promote "$VERSION" "$GITHUB_SHA" --web candidate/web "${gateway[@]}" "${public[@]}"
+          else
+            python3 scripts/product_release.py promote "$VERSION" "$GITHUB_SHA" --service-only --gateway
+          fi

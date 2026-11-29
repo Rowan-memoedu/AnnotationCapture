@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
@@ -70,12 +71,7 @@ function png(width = 4, height = 4) {
     return `data:image/png;base64,${Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(data)), chunk("IEND", Buffer.alloc(0))]).toString("base64")}`;
 }
 async function fixture() {
-    const root = await mkdtemp(
-        join(
-            process.env.TEMP || "D:/Caches/AnnotationCapture/tmp",
-            "archive-test-",
-        ),
-    );
+    const root = await mkdtemp(join(tmpdir(), "archive-test-"));
     const archive = new ArchiveStore(() => root);
     const input: CaptureInput = {
         id: randomUUID(),
