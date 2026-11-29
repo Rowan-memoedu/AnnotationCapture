@@ -12,6 +12,8 @@ import android.os.*;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 import java.io.*;
@@ -21,7 +23,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-public class EditorActivity extends Activity {
+public class EditorActivity extends ComponentActivity {
     static final String ORIGIN = "https://appassets.androidplatform.net";
     private WebView web;
     private File frame;
@@ -40,6 +42,9 @@ public class EditorActivity extends Activity {
         mode = getIntent().getStringExtra("mode");
         editor = !home();
         if (editor) {
+            getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                @Override public void handleOnBackPressed() { back(); }
+            });
             getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
             getWindow().getInsetsController().setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
@@ -118,8 +123,6 @@ public class EditorActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "AndroidCapture");
         web.loadUrl(ORIGIN + "/" + page);
-        if (editor && Build.VERSION.SDK_INT >= 33)
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
     }
     private WebResourceResponse denied() {
         return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Map.of(),new ByteArrayInputStream(new byte[0]));
@@ -130,7 +133,6 @@ public class EditorActivity extends Activity {
             .setPositiveButton("归档并退出", (d,w) -> web.evaluateJavascript("dispatchEvent(new Event('ac-android-finish'))", null))
             .setNeutralButton("继续批注", null).setNegativeButton("放弃本次", (d,w) -> finish()).show();
     }
-    @Override public void onBackPressed() { back(); }
 
     public final class Bridge {
         @JavascriptInterface public String loadSession() {
