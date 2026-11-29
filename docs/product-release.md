@@ -1,5 +1,7 @@
 # 多平台发布
 
+Android 设备测试包和 Math Academy 移动扩展由同一构建计划传入 `ANNOTATION_PRODUCT_VERSION`。产品工作流校验 APK 签名和版本名后才允许晋升。调试包只用于设备测试；公开下载清单继续使用经过匿名下载与摘要校验的正式资产。安卓构建与真机验收入口见 [Android](../android/README.md)。
+
 每个产品版本对应一个 AnnotationCapture 源提交。Windows 和 Mac 读取同一份桌面源码，网站读取同一次构建导出的独立白板。产品版本与各组件的实际版本分别保存在[公开清单](https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/current.json)。维护者可在 `release-channel` 分支的 Git 历史中查到每次切换。
 
 ## 合并后发生什么

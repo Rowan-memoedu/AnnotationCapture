@@ -20,6 +20,7 @@ import {
     ocrProviders,
     outputFormats,
 } from "../../lib/annotation";
+import { capturePreferences } from "../../lib/capturePreferences";
 import {
     type WhiteboardSettings,
     whiteboardSettings,
@@ -52,21 +53,9 @@ export class AnnotationConfig {
     constructor(dataRoot: string, archiveRoot: string) {
         this.file = join(dataRoot, "annotation-settings.json");
         this.config = {
-            whiteboard: whiteboardSettings(),
+            ...capturePreferences(),
             whiteboardAutoOpenReset: true,
             archiveRoot,
-            shortcut: "Control+Alt+S",
-            fullShortcut: "Alt+W",
-            ocrShortcut: "Control+Alt+O",
-            penColor: "#ff0000",
-            penWidth: 2,
-            pressureEnabled: true,
-            pressureSensitivity: 50,
-            scribbleEnabled: true,
-            showMagnifier: false,
-            outputFormat: "latex",
-            formulaFont: "stix2",
-            lassoRule: "intersect",
             archiveRetentionDays: 7,
         };
         if (existsSync(this.file)) {

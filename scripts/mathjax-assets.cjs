@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const target = path.resolve('out/renderer/mathjax');
+const target = path.resolve(process.argv[2] || 'out/renderer/mathjax');
 fs.mkdirSync(target, {recursive:true});
 fs.copyFileSync('src/renderer/annotation/mathjax.html', path.join(target,'index.html'));
 for (const file of ['startup.js','core.js','input/tex-base.js','input/tex/extensions/ams.js','input/tex/extensions/newcommand.js','output/svg.js']) {

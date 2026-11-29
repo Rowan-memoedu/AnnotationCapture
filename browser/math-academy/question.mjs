@@ -1,6 +1,11 @@
 // chrome.scripting runs this function in the bound Lesson or Review document.
-export async function academyQuestion(expected = null, answers = [], detailed = false) {
+export async function academyQuestion(expected = null, answers = [], detailed = false, bindDocument = false) {
     try {
+        const docKey = Symbol.for("edu.memo.annotationcapture.mathacademy.document");
+        if (expected?.document && expected.document !== document[docKey])
+            throw Error("原题文档已变化，请重新进入批注");
+        if (bindDocument && !document[docKey])
+            Object.defineProperty(document, docKey, { value: crypto.randomUUID() });
         const started = performance.now();
         const lessonPage =
             typeof studentLesson === "undefined"
@@ -214,6 +219,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         )
             throw Error("题干或控件布局未能完整读取");
         const snapshot = {
+            ...(bindDocument ? {document: document[docKey]} : {}),
             step: part ? String(questionId) + "/" + part.id : String(questionId),
             context: { question, fields },
         };

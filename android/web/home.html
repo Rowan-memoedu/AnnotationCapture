@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批注工具</title><style>
+:root{font:16px/1.5 Roboto,system-ui,sans-serif;color:#182936;background:#fafaf7}body{max-width:32rem;margin:0 auto;padding:24px 20px 36px}h1{font-size:30px;margin:0 0 12px}h2{font-size:19px;margin:26px 0 8px}p{margin:6px 0;color:#435562}button,input{font:inherit;border:1px solid #9aa9ae;background:white;color:inherit;border-radius:6px;padding:8px 12px;min-height:44px}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #1d6880}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.primary{background:#194e62;color:white;border-color:#194e62}input{min-width:0;flex:1}output{display:block;margin-top:10px;white-space:pre-wrap}small{color:#52636b}a{color:#194e62}
+</style></head><body><main>
+<h1>批注工具</h1><p>在目标应用下拉快捷设置，点「全屏批注」或「区域批注」。首次使用请先添加对应图块。</p>
+<div class="row"><button data-action="tile" data-mode="full">添加全屏批注</button><button data-action="tile" data-mode="region">添加区域批注</button></div>
+<div class="row"><button data-action="blank" class="primary">打开空白画布</button><button data-action="import">打开图片批注</button><button data-action="archives">查看归档</button></div>
+<h2>识别服务</h2><p id="account"></p><form id="login" class="row"><input id="code" type="password" placeholder="邀请码" aria-label="邀请码" autocomplete="off" maxlength="256" required><button>登录</button></form><button id="logout" hidden>退出登录</button>
+<h2>Math Academy</h2><p>在原题中点扩展的「选择此题」，再下拉快捷设置打开「原题批注」。填写后回到网页核对并提交。</p><div class="row"><button data-action="pair">配对浏览器</button><button data-action="tile" data-mode="academy">添加原题批注</button><button data-action="academy">打开已选原题</button></div>
+<output id="status" role="status" aria-live="polite"></output><p><small id="version"></small></p>
+</main><script type="module" src="./home.ts"></script></body></html>
