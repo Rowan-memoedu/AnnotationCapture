@@ -12,7 +12,7 @@ module.exports = {
     files: ["out/**/*", "!out/native/**/*", "assets/logo/**/*", "lib/translate/*.json", "package.json", "LICENSE", "README.md", "README.eSearch.md", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt", "!node_modules/**/*"],
     asar: true,
     extraResources: [
-        { from: "browser/math-academy", to: "math-academy-extension" },
+        { from: "browser", to: "math-academy-extension" },
         { from: path.join(artifacts, "package/calculator"), to: "calculator" },
     ],
     afterPack: "./scripts/update-manifest.cjs",

@@ -3522,16 +3522,14 @@ const toolBarEl = view().attr({ id: "tool_bar" }).class(Class.glassBar);
 for (const [id, { el }] of Object.entries(toolsX)) {
     toolBarEl.add(el.attr({ id: `tool_${id}` }));
 }
-const academySubmit = button(t("提交"))
+const webAnswerSubmit = button(t("提交"))
     .attr({
-        id: "tool_academy_submit",
-        title: t(
-            "填写 Math Academy 原题（仅有答案笔迹时，Shift + 点击直接填写）",
-        ),
+        id: "tool_web_answer_submit",
+        title: t("填写网页原题（仅有答案笔迹时，Shift + 点击直接填写）"),
         ariaLabel: t("提交"),
     })
     .on("click", (event) => void completion.submitAnswer(event.shiftKey));
-toolsX.ocr.el.el.after(academySubmit.el);
+toolsX.ocr.el.el.after(webAnswerSubmit.el);
 
 toolsX.long.el.sv(store.get("广截屏.方向"));
 toolsX.long.el.on("change", () => {
@@ -3566,7 +3564,7 @@ for (const g of tools) {
     else el.style({ display: "none" });
 }
 const ocrOrder = toolsOrder.indexOf("ocr");
-academySubmit.style({
+webAnswerSubmit.style({
     order: String(
         ocrOrder >= 0 ? 2 * ocrOrder + 1 : 2 * toolsOrder.indexOf("copy") - 1,
     ),

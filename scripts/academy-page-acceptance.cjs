@@ -7,7 +7,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         "../browser/math-academy/question.mjs"
     );
     const browser = await chromium.launch({
-        channel: "chromium",
+        ...(process.env.ANNOTATION_BROWSER_EXE
+            ? { executablePath: process.env.ANNOTATION_BROWSER_EXE }
+            : { channel: "chromium" }),
         headless: true,
     });
     try {

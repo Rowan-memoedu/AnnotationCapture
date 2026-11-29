@@ -6,7 +6,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
     assert.equal(process.platform, "darwin");
-    const { AcademyBridge } = await import("../src/main/academyBridge.ts");
+    const { WebAnswerBridge } = await import("../src/main/webAnswerBridge.ts");
     const resources = process.env.ANNOTATION_RESOURCES;
     assert.ok(resources && path.isAbsolute(resources));
     const temporary = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ac-chrome-"));
@@ -15,11 +15,13 @@ async function main() {
     fs.chmodSync(host, 0o755);
     const profile = path.join(temporary, "profile");
     const extension = path.join(resources, "math-academy-extension");
-    const bridge = new AcademyBridge();
-    await bridge.start(host, temporary, true, profile);
+    const bridge = new WebAnswerBridge();
+    const edgeProfile = path.join(temporary, "edge-profile");
+    await bridge.start(host, temporary, true, [profile, edgeProfile]);
     const manifest = "edu.memo.annotationcapture.mathacademy.json";
     const registered = path.join(profile, "NativeMessagingHosts", manifest);
     assert.equal(JSON.parse(fs.readFileSync(registered)).path, host);
+    assert.deepEqual(fs.readFileSync(path.join(edgeProfile, "NativeMessagingHosts", manifest)), fs.readFileSync(registered));
     const browser = await chromium.launchPersistentContext(profile, {
         channel: "chromium", headless: true,
         args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
@@ -53,6 +55,7 @@ async function main() {
             catch (error) { failure = error; await new Promise(ok => setTimeout(ok, 350)); }
         }
         assert.ok(binding, failure?.message);
+        assert.equal(binding.siteId, "math-academy");
         const receipt = await bridge.fill(binding, [{id: "s1", value:"2"}, {id:"s3", value:"5"}]);
         assert.equal(receipt.filled, 2);
         assert.deepEqual(receipt.readback.map(a => a.value), ["2","5"]);

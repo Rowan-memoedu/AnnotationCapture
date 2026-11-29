@@ -1,6 +1,5 @@
 import { button, ele, p, view } from "dkh-ui";
 import {
-    type AcademyFieldBox,
     type ArchiveRecord,
     inkBounds,
     type OutputFormat,
@@ -8,6 +7,7 @@ import {
     outputFormats,
     type PixelRect,
     selectedRect,
+    type WebAnswerFieldBox,
 } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
@@ -296,9 +296,9 @@ export function installCompletion(
         busy = true;
         let hidden = false;
         try {
-            const reason = await invoke("academyTarget");
+            const reason = await invoke("webAnswerTarget");
             if (reason) throw Error(reason);
-            const fields = await invoke("academyLayout");
+            const fields = await invoke("webAnswerLayout");
             let byPosition = direct && fields.length > 1;
             const frozen = await snapshot(true, true);
             if (!frozen.ink) throw Error("请先写下最终答案");
@@ -341,7 +341,7 @@ export function installCompletion(
             await invoke("captureVisibility", false);
             hidden = true;
             await saveSnapshot(frozen, await archiveImage);
-            await invoke("academyFill", png, byPosition);
+            await invoke("webAnswerFill", png, byPosition);
             rawClose();
         } catch (error) {
             status.class("ac-error");
@@ -352,7 +352,7 @@ export function installCompletion(
                           "",
                       )
                     : String(error);
-            if (hidden) await invoke("academyRetryAvailable");
+            if (hidden) await invoke("webAnswerRetryAvailable");
         } finally {
             busy = false;
         }
@@ -361,7 +361,7 @@ export function installCompletion(
         composite: HTMLCanvasElement,
         ink: HTMLCanvasElement,
         forSubmit = false,
-        fields: AcademyFieldBox[] = [],
+        fields: WebAnswerFieldBox[] = [],
         byPosition = false,
     ) {
         const format = forSubmit

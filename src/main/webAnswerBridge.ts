@@ -12,18 +12,19 @@ import { homedir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type {
-    AcademyAnswer,
-    AcademyContext,
-    AcademyFieldBox,
-    AcademyPageReceipt,
+    WebAnswer,
+    WebAnswerFieldBox,
+    WebAnswerPageReceipt,
+    WebQuestionContext,
 } from "../../lib/annotation";
 
+// Existing unpacked Chrome extensions and bundled native hosts use this ID.
 const hostName = "edu.memo.annotationcapture.mathacademy";
 const origin = "chrome-extension://gdejildelbenfhefjohighebigmnmame/";
 const limit = 128 * 1024;
 const run = promisify(execFile);
 
-async function academyEndpoint(exe: string) {
+async function browserEndpoint(exe: string) {
     if (process.platform === "darwin") {
         const { stdout } = await run("/usr/bin/getconf", [
             "DARWIN_USER_TEMP_DIR",
@@ -32,17 +33,13 @@ async function academyEndpoint(exe: string) {
         if (!directory.startsWith("/"))
             throw Error("无法取得 macOS 用户临时目录");
         const pipe = join(directory, `ac-ma-${randomUUID().slice(0, 12)}.sock`);
+        const hash = createHash("sha256")
+            .update(resolve(exe))
+            .digest("hex")
+            .slice(0, 16);
         return {
             pipe,
-            pointer: join(
-                directory,
-                "annotationcapture-ma-" +
-                    createHash("sha256")
-                        .update(resolve(exe))
-                        .digest("hex")
-                        .slice(0, 16) +
-                    ".endpoint",
-            ),
+            pointer: join(directory, `annotationcapture-ma-${hash}.endpoint`),
         };
     }
     const identity =
@@ -51,16 +48,33 @@ async function academyEndpoint(exe: string) {
         .update(identity)
         .digest("hex")
         .slice(0, 32);
-    return { pipe: "\\\\.\\pipe\\AnnotationCapture.MathAcademy." + hash };
+    return { pipe: `\\\\.\\pipe\\AnnotationCapture.MathAcademy.${hash}` };
 }
-export type AcademyTarget = {
+
+function writeHostManifest(manifest: string, exe: string) {
+    const temporary = `${manifest}.${randomUUID()}`;
+    writeFileSync(
+        temporary,
+        JSON.stringify({
+            name: hostName,
+            description: "AnnotationCapture web answers",
+            path: resolve(exe),
+            type: "stdio",
+            allowed_origins: [origin],
+        }),
+    );
+    renameSync(temporary, manifest);
+}
+
+export type WebAnswerTarget = {
     peer: Socket;
     token: string;
-    context: AcademyContext;
-    fieldBoxes?: AcademyFieldBox[];
+    siteId: string;
+    context: WebQuestionContext;
+    fieldBoxes?: WebAnswerFieldBox[];
 };
 
-export class AcademyBridge {
+export class WebAnswerBridge {
     private server = createServer((socket) => this.attach(socket));
     private peers = new Set<Socket>();
     private requests = new Map<
@@ -72,15 +86,14 @@ export class AcademyBridge {
         exe: string,
         data: string,
         register: boolean,
-        chromeRoot = join(
-            homedir(),
-            "Library/Application Support/Google/Chrome",
-        ),
+        macBrowserRoots = [
+            join(homedir(), "Library/Application Support/Google/Chrome"),
+            join(homedir(), "Library/Application Support/Microsoft Edge"),
+        ],
     ) {
         try {
-            if (!existsSync(exe))
-                throw Error("找不到 Math Academy 浏览器连接程序");
-            const { pipe, pointer } = await academyEndpoint(exe);
+            if (!existsSync(exe)) throw Error("找不到网页填答连接程序");
+            const { pipe, pointer } = await browserEndpoint(exe);
             await new Promise<void>((ok, fail) => {
                 this.server.once("error", fail);
                 this.server.listen(pipe, () => {
@@ -91,50 +104,59 @@ export class AcademyBridge {
             this.server.on("error", (error) => {
                 this.problem = error.message;
             });
-            if (register) {
-                let manifest = join(data, "math-academy-host.json");
-                if (pointer) {
-                    chmodSync(pipe, 0o600);
-                    const directory = join(chromeRoot, "NativeMessagingHosts");
-                    mkdirSync(directory, { recursive: true });
-                    manifest = join(directory, hostName + ".json");
-                    writeFileSync(pipe + ".endpoint", basename(pipe) + "\n", {
-                        mode: 0o600,
-                        flag: "wx",
-                    });
-                    renameSync(pipe + ".endpoint", pointer);
+            if (!register) return;
+            if (pointer) {
+                chmodSync(pipe, 0o600);
+                writeFileSync(`${pipe}.endpoint`, `${basename(pipe)}\n`, {
+                    mode: 0o600,
+                    flag: "wx",
+                });
+                renameSync(`${pipe}.endpoint`, pointer);
+                const problems = [];
+                for (const root of macBrowserRoots) {
+                    try {
+                        const directory = join(root, "NativeMessagingHosts");
+                        mkdirSync(directory, { recursive: true });
+                        writeHostManifest(
+                            join(directory, `${hostName}.json`),
+                            exe,
+                        );
+                    } catch (error) {
+                        problems.push(`${basename(root)}：${String(error)}`);
+                    }
                 }
-                const temporary = manifest + "." + randomUUID();
-                writeFileSync(
-                    temporary,
-                    JSON.stringify({
-                        name: hostName,
-                        description: "AnnotationCapture Math Academy",
-                        path: resolve(exe),
-                        type: "stdio",
-                        allowed_origins: [origin],
-                    }),
+                if (problems.length) this.problem = problems.join("；");
+            } else {
+                const manifest = join(data, "math-academy-host.json");
+                writeHostManifest(manifest, exe);
+                const results = await Promise.allSettled(
+                    ["Google\\Chrome", "Microsoft\\Edge"].map((browser) =>
+                        run(
+                            "reg.exe",
+                            [
+                                "ADD",
+                                `HKCU\\Software\\${browser}\\NativeMessagingHosts\\${hostName}`,
+                                "/ve",
+                                "/t",
+                                "REG_SZ",
+                                "/d",
+                                manifest,
+                                "/f",
+                            ],
+                            { windowsHide: true },
+                        ),
+                    ),
                 );
-                renameSync(temporary, manifest);
-                if (!pointer)
-                    await run(
-                        "reg.exe",
-                        [
-                            "ADD",
-                            "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\" +
-                                hostName,
-                            "/ve",
-                            "/t",
-                            "REG_SZ",
-                            "/d",
-                            manifest,
-                            "/f",
-                        ],
-                        { windowsHide: true },
-                    );
+                this.problem = results
+                    .flatMap((result) =>
+                        result.status === "rejected"
+                            ? [String(result.reason)]
+                            : [],
+                    )
+                    .join("；");
             }
         } catch (error) {
-            this.problem = `Math Academy 浏览器连接初始化失败：${String(error)}`;
+            this.problem = `网页填答连接初始化失败：${String(error)}`;
         }
     }
     close() {
@@ -149,7 +171,7 @@ export class AcademyBridge {
             this.peers.delete(socket);
             for (const req of this.requests.values())
                 if (req.peer === socket)
-                    req.finish(null, "Chrome 已断开连接，请重新进入批注");
+                    req.finish(null, "浏览器已断开连接，请重新进入批注");
         });
         socket.on("data", (chunk: Buffer) => {
             buffer = Buffer.concat([buffer, chunk]);
@@ -190,7 +212,7 @@ export class AcademyBridge {
                 else ok(result as T);
             };
             const timer = setTimeout(
-                () => finish(null, "Chrome 读取题目超时，请重新进入批注"),
+                () => finish(null, "浏览器响应超时，请重新进入批注"),
                 ms,
             );
             this.requests.set(id, { peer, finish });
@@ -200,28 +222,31 @@ export class AcademyBridge {
             );
             const header = Buffer.alloc(4);
             header.writeUInt32LE(body.length);
-            if (peer.destroyed) finish(null, "原题所在的 Chrome 已断开连接");
+            if (peer.destroyed) finish(null, "原题所在的浏览器已断开连接");
             else
                 peer.write(Buffer.concat([header, body]), (error) => {
-                    if (error) finish(null, "无法连接原题所在的 Chrome");
+                    if (error) finish(null, "无法连接原题所在的浏览器");
                 });
         });
     }
-    async bind(point: { x: number; y: number }): Promise<AcademyTarget> {
+    async bind(point: { x: number; y: number }): Promise<WebAnswerTarget> {
         if (!this.peers.size)
             throw Error(
                 this.problem ||
-                    "请启用 AnnotationCapture 的 Chrome 扩展，将 Math Academy 题目置于前台，再开始批注",
+                    "请在 Chrome 或 Edge 启用 AnnotationCapture 扩展，将受支持的题目置于前台，再开始批注",
             );
         const responses = await Promise.allSettled(
             [...this.peers].map(async (peer) => {
-                const r = await this.send<Omit<AcademyTarget, "peer">>(
+                const r = await this.send<Omit<WebAnswerTarget, "peer">>(
                     peer,
                     { action: "bind", point },
                     1400,
                 );
                 if (
                     typeof r?.token !== "string" ||
+                    (r.siteId !== undefined &&
+                        (typeof r.siteId !== "string" ||
+                            !/^[a-z][a-z0-9-]{0,63}$/.test(r.siteId))) ||
                     typeof r.context?.question !== "string" ||
                     !Array.isArray(r.context.fields)
                 )
@@ -229,6 +254,7 @@ export class AcademyBridge {
                 return {
                     peer,
                     token: r.token,
+                    siteId: r.siteId ?? "math-academy",
                     context: r.context,
                     fieldBoxes: r.fieldBoxes,
                 };
@@ -239,12 +265,11 @@ export class AcademyBridge {
         );
         if (!ready.length && responses[0].status === "rejected")
             throw responses[0].reason;
-        if (ready.length !== 1)
-            throw Error("无法确定唯一的 Math Academy 活动题目");
+        if (ready.length !== 1) throw Error("无法确定唯一的活动题目");
         return ready[0];
     }
-    async fill(target: AcademyTarget, answers: AcademyAnswer[]) {
-        const result = await this.send<AcademyPageReceipt>(
+    async fill(target: WebAnswerTarget, answers: WebAnswer[]) {
+        const result = await this.send<WebAnswerPageReceipt>(
             target.peer,
             { action: "fill", token: target.token, answers, detailed: true },
             6500,

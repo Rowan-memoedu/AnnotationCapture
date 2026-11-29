@@ -10,7 +10,7 @@ internal static class MathAcademyHost
 {
     private const string Origin = "chrome-extension://gdejildelbenfhefjohighebigmnmame/";
 
-    // Chrome's native messaging framing is carried unchanged over the local pipe.
+    // Chromium native messaging framing is carried unchanged over the local pipe.
     private static async Task Relay(Stream source, Stream destination)
     {
         byte[] buffer = new byte[8192];

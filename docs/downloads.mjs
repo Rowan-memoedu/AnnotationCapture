@@ -7,7 +7,8 @@ async function showDownloads() {
     const tag = desktop.tag_name;
     const prefix = "AnnotationCapture-" + tag.slice(1);
     const names = { windows: prefix + "-windows-x64.zip", mac: prefix + "-macos-arm64.zip",
-        source: prefix + "-source.zip", checksums: "SHA256SUMS.txt", build: "build-info.json" };
+        extension: prefix + "-chrome-edge-extension.zip", source: prefix + "-source.zip",
+        checksums: "SHA256SUMS.txt", build: "build-info.json" };
     const assets = new Map(desktop.assets.map(a => [a.name, a.browser_download_url]));
     for (const link of document.querySelectorAll("[data-file]")) {
         const key = link.dataset.file;

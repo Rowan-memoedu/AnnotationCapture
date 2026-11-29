@@ -29,8 +29,8 @@ async function run() {
                 const png = nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 255), { width, height }).toDataURL();
                 return { id:d.id, bounds:d.bounds, scaleFactor:d.scaleFactor, png };
             }));
-            replace("academyTarget", () => "");
-            replace("academyFill", () => new Promise((resolve, reject) => { globalThis.pendingTestFill = { resolve, reject }; }));
+            replace("webAnswerTarget", () => "");
+            replace("webAnswerFill", () => new Promise((resolve, reject) => { globalThis.pendingTestFill = { resolve, reject }; }));
         });
         const opened = app.waitForEvent("window");
         const capture = () => panel.evaluate(() => require("electron").ipcRenderer.invoke("annotation:capture", "full"));
@@ -43,7 +43,7 @@ async function run() {
         await canvas.mouse.move(280, 220, { steps:8 }); await canvas.mouse.up();
         const win = await app.browserWindow(canvas);
         const attempt = async (direct = false) => {
-            await canvas.locator("#tool_academy_submit").click(direct ? {modifiers:["Shift"]} : {});
+            await canvas.locator("#tool_web_answer_submit").click(direct ? {modifiers:["Shift"]} : {});
             const selection = canvas.locator("#ac-selection");
             if (!direct) {
                 await selection.waitFor();
