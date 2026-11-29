@@ -13,7 +13,7 @@ async function run() {
     prepareProfile(profile, { archiveRoot: path.join(profile, "archives"), whiteboardAutoOpen: false });
     const exe = process.env.ANNOTATION_EXE;
     const app = await _electron.launch({
-        executablePath: exe || path.resolve("node_modules/electron/dist/electron.exe"),
+        executablePath: exe || require("electron"),
         args: [...(exe ? [] : ["."]), "--userData", profile, "--testMode"],
     });
     try {
@@ -52,15 +52,84 @@ async function run() {
         await canvas.waitForFunction(() => document.body.dataset.acReady === "true");
         await isolateWindow(app, canvas, true);
         await canvas.waitForFunction(() => document.querySelector("#draw_free_pencil")?.classList.contains("select"));
+        const submit = canvas.locator("#draw_main > #tool_web_answer_submit.ac-tool-icon");
+        const region = canvas.locator("#draw_side > #draw_submit_i.draw_items > #draw_submit_region.ac-tool-icon");
+        const decimal = canvas.locator("#draw_submit_decimal.ac-tool-icon");
+        const drawBar = canvas.locator("#draw_bar");
+        const sideBar = canvas.locator("#draw_side");
+        const waitExpanded = expanded => canvas.waitForFunction(
+            value => document.querySelector("#tool_web_answer_submit").getAttribute("aria-expanded") === String(value), expanded,
+        );
+
+        await submit.hover();
+        await canvas.mouse.move(230, 260);
+        await delay(160);
+        assert.equal(await sideBar.evaluate(el => el.inert), true);
+        await submit.hover();
+        await waitExpanded(true);
+        await canvas.waitForFunction(() => {
+            const side = document.querySelector("#draw_side");
+            const parent = side.parentElement.getBoundingClientRect();
+            const rect = side.getBoundingClientRect();
+            return Math.abs(rect.left - parent.left - Number.parseFloat(side.style.left)) < 1 &&
+                Math.abs(rect.top - parent.top - Number.parseFloat(side.style.top)) < 1;
+        });
+        const triggerBox = await submit.boundingBox();
+        const regionBox = await region.boundingBox();
+        assert.equal(regionBox.width, triggerBox.width);
+        assert.equal(regionBox.height, triggerBox.height);
+        const decimalBox = await decimal.boundingBox();
+        assert.ok(Math.abs(decimalBox.x - regionBox.x) < 1);
+        assert.ok(Math.abs(decimalBox.y - regionBox.y - regionBox.height) < 1);
+        await canvas.mouse.move(regionBox.x + regionBox.width / 2, regionBox.y + regionBox.height / 2, {steps: 8});
+        await delay(160);
+        assert.equal(await submit.getAttribute("aria-expanded"), "true");
+        assert.equal(await canvas.getByText("区域选择", {exact: true}).evaluate(tip =>
+            Number(getComputedStyle(tip).zIndex) > Number(getComputedStyle(document.querySelector("#draw_bar")).zIndex)
+        ), true);
+        await canvas.screenshot({path: path.join(profile, "native-submit-sidebar.png")});
+        await canvas.locator("#ac-whiteboard").hover();
+        await canvas.waitForFunction(() => document.querySelector("#ac-whiteboard").getAttribute("aria-expanded") === "true");
+        await waitExpanded(false);
+        await canvas.mouse.move(230, 260);
+        await canvas.waitForFunction(() => document.querySelector("#draw_side").inert);
+
+        await submit.focus();
+        await submit.press("ArrowRight");
+        await waitExpanded(true);
+        assert.equal(await region.evaluate(el => el === document.activeElement), true);
+        await canvas.locator("#ac-whiteboard").focus();
+        await canvas.locator("#ac-collapse-tools").focus();
+        await canvas.waitForFunction(() => document.querySelector("#draw_side").inert);
+
+        const left = await drawBar.evaluate(el => {
+            const original = el.style.left;
+            el.style.left = `${innerWidth - el.offsetWidth - 2}px`;
+            return original;
+        });
+        await submit.hover();
+        await waitExpanded(true);
+        const edgeTrigger = await submit.boundingBox();
+        await canvas.waitForFunction(
+            x => document.querySelector("#draw_side").getBoundingClientRect().right <= x + 1, edgeTrigger.x,
+        );
+        await canvas.screenshot({path: path.join(profile, "native-submit-sidebar-edge.png")});
+        await canvas.locator("#ac-collapse-tools").click();
+        assert.equal(await sideBar.evaluate(el => el.inert), true);
+        await canvas.locator("#ac-toolbar-ball").click();
+        await waitExpanded(false);
+        await drawBar.evaluate((el, original) => { el.style.left = original; }, left);
+
         await canvas.mouse.move(220, 180); await canvas.mouse.down();
         await canvas.mouse.move(280, 220, { steps:8 }); await canvas.mouse.up();
         const win = await app.browserWindow(canvas);
         const attempt = async (mode) => {
-            const submit = canvas.locator("#tool_web_answer_submit");
             if (mode === "latex") await submit.click();
             else {
+                await canvas.mouse.move(230, 260);
                 await submit.hover();
-                await canvas.locator(mode === "calculatorDecimal" ? "#ac-submit-decimal" : "#ac-submit-region").click();
+                await waitExpanded(true);
+                await (mode === "calculatorDecimal" ? decimal : region).click();
             }
             const selection = canvas.locator("#ac-selection");
             if (mode === "calculatorCas") {
