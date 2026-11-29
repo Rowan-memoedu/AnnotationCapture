@@ -74,7 +74,7 @@
 
 从[下载页](https://rowan-memoedu.github.io/AnnotationCapture/)领取当前已验证的 Windows x64 ZIP，解压到可写目录后运行 `AnnotationCapture.exe`。运行时已随包提供。Windows 包沿用便携目录与原有登录、设置和归档。
 
-Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验收包，解压后将 `AnnotationCapture.app` 放入用户的「应用程序」。首次截图按 macOS 提示允许屏幕录制。设置、登录与默认归档位于 `~/Library/Application Support/AnnotationCapture/`，登录凭据使用系统钥匙串保护。Chrome 用户从设置打开 Math Academy 扩展目录，在 Chrome 扩展管理页加载一次，重新打开题目页即可绑定。Windows 和 Mac 共用同一份扩展，填答后由用户点击原站 Submit。
+Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验收包，解压后将 `AnnotationCapture.app` 放入用户的「应用程序」。首次截图按 macOS 提示允许屏幕录制。更换临时签名的本机验收包后，若截屏再次提示授权，请按[本机验收说明](docs/product-release.md#mac-本机验收)重新添加当前安装的应用。设置、登录与默认归档位于 `~/Library/Application Support/AnnotationCapture/`，登录凭据使用系统钥匙串保护。Chrome 用户从设置打开 Math Academy 扩展目录，在 Chrome 扩展管理页加载一次，重新打开题目页即可绑定。Windows 和 Mac 共用同一份扩展，填答后由用户点击原站 Submit。
 
 桌面安装包、网站白板、公式网关的版本记录及维护步骤见[多平台发布](docs/product-release.md)。
 
