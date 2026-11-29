@@ -221,7 +221,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             if (fields.every((f) => f.current))
                 throw Error("这道题的答题框已经填好");
             const empty = controls.filter(c => c.format !== "choice" && !c.read());
-            if (empty.length > 1) {
+            if (empty.length > 0) {
                 const boxes = empty.map(c => c.el.getBoundingClientRect());
                 const left = Math.min(...boxes.map(b => b.left));
                 const top = Math.min(...boxes.map(b => b.top));
@@ -235,7 +235,12 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     const layout = "\nVisible empty control centers [id,x,y], measured right and down at a common scale: " + JSON.stringify(positions) +
                         ". Separate handwritten entries may be written directly at these positions. Match their relative positions to the controls. A complete handwritten expression can also be mapped using the template.";
                     const fieldBoxes = boxes.map((b,i) => ({id: empty[i].id, x: b.left, y: b.top, width: b.width, height: b.height}));
-                    return {snapshot, fieldBoxes, fillContext: {question: question.length + layout.length <= 16000 ? question + layout : question, fields}};
+                    return {
+                        snapshot,
+                        fieldBoxes,
+                        viewport: {width: window.innerWidth, height: window.innerHeight},
+                        fillContext: {question: question.length + layout.length <= 16000 ? question + layout : question, fields},
+                    };
                 }
             }
             return { snapshot };

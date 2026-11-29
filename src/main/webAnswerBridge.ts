@@ -72,6 +72,7 @@ export type WebAnswerTarget = {
     siteId: string;
     context: WebQuestionContext;
     fieldBoxes?: WebAnswerFieldBox[];
+    fieldBoxSpace?: "screen";
 };
 
 export class WebAnswerBridge {
@@ -256,7 +257,8 @@ export class WebAnswerBridge {
                     token: r.token,
                     siteId: r.siteId ?? "math-academy",
                     context: r.context,
-                    fieldBoxes: r.fieldBoxes,
+                    fieldBoxes:
+                        r.fieldBoxSpace === "screen" ? r.fieldBoxes : undefined,
                 };
             }),
         );

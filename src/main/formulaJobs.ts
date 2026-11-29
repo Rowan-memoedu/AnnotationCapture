@@ -27,6 +27,7 @@ export class FormulaJobs {
         private provider: () => FormulaProvider | null,
         private clipboard: ClipboardPort,
         private changed: () => void,
+        private decimalPlaces = () => 3,
     ) {}
 
     async create(
@@ -89,10 +90,14 @@ export class FormulaJobs {
             const revision = this.clipboard.revision().catch(() => null);
             const useCalculator =
                 result.outputFormat === "calculator" ||
-                result.outputFormat === "calculatorCas";
-            const cas = result.outputFormat === "calculatorCas";
-            if (useCalculator)
-                void warmWhiteboardCalculator(cas).catch(() => {});
+                result.outputFormat === "calculatorCas" ||
+                result.outputFormat === "calculatorDecimal";
+            const cas = result.outputFormat !== "calculator";
+            const decimalPlaces =
+                result.outputFormat === "calculatorDecimal"
+                    ? this.decimalPlaces()
+                    : undefined;
+            if (useCalculator) void warmWhiteboardCalculator().catch(() => {});
             const image = png ?? (await this.archives.readFormula(result));
             const recognized = await provider.recognize(
                 image,
@@ -117,6 +122,7 @@ export class FormulaJobs {
                     result.latex = await calculateWhiteboardFormula(
                         recognized.latex,
                         cas,
+                        decimalPlaces,
                     );
                 } catch (error) {
                     result.status = "review";

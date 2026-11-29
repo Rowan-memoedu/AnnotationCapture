@@ -107,6 +107,25 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 fill_result(content, context)
 
+    def test_answer_calculator_input_is_derived_locally_and_only_for_mathematical_fields(self):
+        token = self.login()
+        context = {"question": "[[s1]]x^2 + [[s2]]x in [[s3]]",
+                   "fields": [{"id": "s1", "format": "latex", "current": ""},
+                              {"id": "s2", "format": "latex", "current": ""},
+                              {"id": "s3", "format": "text", "current": ""}]}
+        boxes = [["s1", 50, 125, 100, 250], ["s2", 300, 125, 370, 250]]
+        self.upstream.content = json.dumps({"s2": r"\frac{1}{3}", "s1": "5", "s3": "cm"})
+        payload = {"context": context, "png": png(), "fieldBoxes": boxes, "includeCalculation": True}
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual(status, 200)
+        self.assertEqual({a["id"]: a.get("calculation") for a in result["answers"]},
+                         {"s1": "5", "s2": "((1)/(3))", "s3": None})
+        sent = self.upstream.requests[-1]["body"]["messages"][1]["content"][0]
+        self.assertEqual(json.loads(sent["text"]), {**context, "fieldBoxes": boxes})
+        for invalid in [boxes + [boxes[0]], [["s2", -1, 0, 100, 100]], [["s9", 0, 0, 100, 100]]]:
+            self.assertEqual(self.request("/answer-fields", {**payload, "fieldBoxes": invalid}, token)[0], 400)
+        self.assertEqual(len(self.upstream.requests), 1)
+
     def test_answer_fields_validate_question_shape_before_model_call(self):
         token = self.login()
         for q, f in (("Choose [[s1]]", {"id":"s1","format":"choice","options":["a","a"],"current":""}),

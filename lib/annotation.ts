@@ -17,16 +17,79 @@ export type WebQuestionContext = {
     }[];
 };
 export type WebAnswer = { id: string; value: string };
+export type RecognizedWebAnswer = WebAnswer & { calculation?: string };
 export type WebAnswerPageReceipt = {
     filled: number;
     readback?: WebAnswer[];
     timings?: { prepareMs: number; writeMs: number; confirmMs: number };
 };
-export type WebAnswerFillReceipt = WebAnswerPageReceipt & {
-    recognitionMs: number;
-    browserMs: number;
-};
 export type WebAnswerFieldBox = PixelRect & { id: string };
+export type WebAnswerImageBox = [
+    id: string,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+];
+export type WebAnswerLayout = {
+    reason?: string;
+    boxes?: WebAnswerFieldBox[];
+    displays?: Pick<ScreenFrame, "id" | "bounds" | "scaleFactor">[];
+};
+
+export function webAnswerImageBoxes(
+    boxes: WebAnswerFieldBox[] | undefined,
+    display: { bounds: PixelRect; scaleFactor: number },
+    rect: PixelRect,
+): WebAnswerImageBox[] {
+    const scale = display.scaleFactor;
+    const normalize = (
+        point: number,
+        displayOrigin: number,
+        imageOrigin: number,
+        size: number,
+    ) =>
+        Math.round(
+            Math.max(
+                0,
+                Math.min(
+                    1,
+                    ((point - displayOrigin) * scale - imageOrigin) / size,
+                ),
+            ) * 1000,
+        );
+    return (boxes ?? []).flatMap((box) => {
+        const left = normalize(box.x, display.bounds.x, rect.x, rect.width);
+        const top = normalize(box.y, display.bounds.y, rect.y, rect.height);
+        const right = normalize(
+            box.x + box.width,
+            display.bounds.x,
+            rect.x,
+            rect.width,
+        );
+        const bottom = normalize(
+            box.y + box.height,
+            display.bounds.y,
+            rect.y,
+            rect.height,
+        );
+        return left < right && top < bottom
+            ? [[box.id, left, top, right, bottom]]
+            : [];
+    });
+}
+export const webAnswerModes = [
+    "latex",
+    "calculatorCas",
+    "calculatorDecimal",
+] as const;
+export type WebAnswerMode = (typeof webAnswerModes)[number];
+export type WebAnswerRecognition = {
+    png: string;
+    rect: PixelRect;
+    screenId: number;
+    mode: WebAnswerMode;
+};
 export type FormulaFont = "stix2" | "newcm";
 export type LassoRule = "intersect" | "contain";
 export const outputFormats = [
@@ -36,6 +99,7 @@ export const outputFormats = [
     "inlineMath",
     "calculator",
     "calculatorCas",
+    "calculatorDecimal",
     "latex",
     "mathAcademy",
     "markdown",
@@ -49,6 +113,7 @@ export const outputFormatLabels = {
     inlineMath: "公式（$…$）",
     calculator: "Calculator",
     calculatorCas: "Calculator（含 CAS）",
+    calculatorDecimal: "Calculate（保留小数）",
     latex: "原始 LaTeX",
     mathAcademy: "Math Academy 公式",
     markdown: "Markdown 公式（RemNote / Obsidian）",
@@ -107,6 +172,7 @@ export type PublicConfig = {
     scribbleEnabled: boolean;
     showMagnifier: boolean;
     outputFormat: OutputFormat;
+    calculatorDecimalPlaces: number;
     ocrProvider?: OcrProvider;
     formulaFont: FormulaFont;
     lassoRule: LassoRule;
@@ -135,6 +201,7 @@ export type ConfigInput = {
     scribbleEnabled?: boolean;
     showMagnifier?: boolean;
     outputFormat?: OutputFormat;
+    calculatorDecimalPlaces?: number;
     ocrProvider?: OcrProvider;
     formulaFont?: FormulaFont;
     lassoRule?: LassoRule;
@@ -220,13 +287,9 @@ export function inkBounds(
 }
 
 export type AnnotationMessages = {
-    webAnswerTarget: () => string;
-    webAnswerLayout: () => WebAnswerFieldBox[];
-    webAnswerFill: (
-        png: string,
-        byPosition?: boolean,
-        detailed?: boolean,
-    ) => number | WebAnswerFillReceipt;
+    webAnswerTarget: () => WebAnswerLayout;
+    webAnswerRecognize: (input: WebAnswerRecognition) => string;
+    webAnswerFill: (recognitionId: string) => WebAnswerPageReceipt;
     webAnswerRetryAvailable: () => void;
     openWebAnswerExtension: () => void;
     setAutoStart: (enabled: boolean) => StartupState;

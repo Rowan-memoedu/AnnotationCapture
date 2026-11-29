@@ -7,18 +7,20 @@ import {
     outputFormats,
     type PixelRect,
     selectedRect,
-    type WebAnswerFieldBox,
+    type WebAnswerImageBox,
+    type WebAnswerMode,
+    webAnswerImageBoxes,
+    webAnswerModes,
 } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
-import { positionedInkPng } from "./positionedInk";
 import { annotationStyles } from "./styles";
 
 export type CaptureSnapshot = {
     composite: HTMLCanvasElement;
     ink?: HTMLCanvasElement;
-    selectedInk?: HTMLCanvasElement;
     rect: PixelRect;
+    inkOrigin?: Pick<PixelRect, "x" | "y">;
     screenId: number;
     annotations?: object;
 };
@@ -52,10 +54,15 @@ type FormulaSelection = {
     png: string;
     rect: PixelRect;
     outputFormat: OutputFormat;
-    byPosition?: boolean;
+    imageRect: PixelRect;
 };
 
-function inkPng(ink: HTMLCanvasElement, rect: PixelRect, trim = false) {
+function inkPng(
+    ink: HTMLCanvasElement,
+    rect: PixelRect,
+    trim = false,
+    guides?: (rect: PixelRect) => WebAnswerImageBox[],
+) {
     const pixels = ink
         .getContext("2d")!
         .getImageData(rect.x, rect.y, rect.width, rect.height);
@@ -69,7 +76,7 @@ function inkPng(ink: HTMLCanvasElement, rect: PixelRect, trim = false) {
               height: bounds.height,
           }
         : rect;
-    const padding = trim ? 12 : 0;
+    const padding = trim ? 20 : 0;
     const crop = ele("canvas").attr({
         width: source.width + 2 * padding,
         height: source.height + 2 * padding,
@@ -77,6 +84,30 @@ function inkPng(ink: HTMLCanvasElement, rect: PixelRect, trim = false) {
     const ctx = crop.getContext("2d")!;
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, crop.width, crop.height);
+    const imageRect = {
+        x: source.x - padding,
+        y: source.y - padding,
+        width: crop.width,
+        height: crop.height,
+    };
+    if (guides) {
+        const boxes = guides(imageRect);
+        ctx.strokeStyle = "#245db2";
+        ctx.fillStyle = "#245db2";
+        ctx.lineWidth = 2;
+        ctx.font = "bold 17px sans-serif";
+        ctx.textBaseline = "bottom";
+        for (const [id, left, top, right, bottom] of boxes) {
+            const x = (left * crop.width) / 1000;
+            const y = (top * crop.height) / 1000;
+            const width = ((right - left) * crop.width) / 1000;
+            const height = ((bottom - top) * crop.height) / 1000;
+            ctx.strokeRect(x, y, width, height);
+            const labelY =
+                y >= 20 ? y - 1 : Math.min(crop.height, y + height + 17);
+            ctx.fillText(id, x, labelY);
+        }
+    }
     ctx.drawImage(
         ink,
         source.x,
@@ -88,13 +119,10 @@ function inkPng(ink: HTMLCanvasElement, rect: PixelRect, trim = false) {
         source.width,
         source.height,
     );
-    return crop.toDataURL();
+    return { png: crop.toDataURL(), imageRect };
 }
 export function installCompletion(
-    snapshot: (
-        formula: boolean,
-        selected?: boolean,
-    ) => Promise<CaptureSnapshot>,
+    snapshot: (formula: boolean, fullInk?: boolean) => Promise<CaptureSnapshot>,
     rawClose: () => void,
     drawingElement: HTMLElement,
     hasStroke: () => boolean,
@@ -104,7 +132,7 @@ export function installCompletion(
     const capturedAt = new Date().toISOString();
     let busy = false;
     let pointerDown: number | undefined;
-    let queued: boolean | "submit" | "position" | null = null;
+    let queued: boolean | WebAnswerMode | "region" | null = null;
     let saved:
         | { png: string; metadata: string; record: ArchiveRecord }
         | undefined;
@@ -179,7 +207,7 @@ export function installCompletion(
         setTimeout(
             () =>
                 void (typeof formula === "string"
-                    ? submitAnswer(formula === "position")
+                    ? submitAnswer(formula)
                     : finish(formula)),
             0,
         );
@@ -264,14 +292,16 @@ export function installCompletion(
             }
             const record = await archived;
             if (directFormat) {
+                const rect = {
+                    x: 0,
+                    y: 0,
+                    width: frozen.rect.width,
+                    height: frozen.rect.height,
+                };
                 selection = {
                     png: await png,
-                    rect: {
-                        x: 0,
-                        y: 0,
-                        width: frozen.rect.width,
-                        height: frozen.rect.height,
-                    },
+                    rect,
+                    imageRect: rect,
                     outputFormat: directFormat,
                 };
             }
@@ -287,61 +317,87 @@ export function installCompletion(
         }
     }
 
-    async function submitAnswer(direct = false) {
+    async function submitAnswer(input: WebAnswerMode | "region" = "latex") {
         if (busy) return;
         if (pointerDown !== undefined || hasStroke()) {
-            queued = direct ? "position" : "submit";
+            queued = input;
             return;
         }
         busy = true;
+        status.el.classList.remove("ac-error");
+        status.el.textContent = t("正在识别最终答案…");
         let hidden = false;
         try {
-            const reason = await invoke("webAnswerTarget");
-            if (reason) throw Error(reason);
-            const fields = await invoke("webAnswerLayout");
-            let byPosition = direct && fields.length > 1;
-            const frozen = await snapshot(true, true);
+            const layout = await invoke("webAnswerTarget");
+            if (layout.reason) throw Error(layout.reason);
+            const frozen = await snapshot(true, input !== "region");
             if (!frozen.ink) throw Error("请先写下最终答案");
-            const archiveImage = archivePng(frozen.composite);
-            // Selection can be cancelled before the encoder settles.
-            void archiveImage.catch(() => {});
-            let png: string | null = null;
-            const chosen =
-                frozen.selectedInk ?? (direct ? frozen.ink : undefined);
-            if (chosen) {
-                const { width, height } = chosen;
-                const rect = { x: 0, y: 0, width, height };
-                try {
-                    png = byPosition
-                        ? positionedInkPng(chosen, rect, fields)
-                        : inkPng(chosen, rect, true);
-                } catch (error) {
-                    // A full canvas can also contain scratch work. Leave the
-                    // original ink available for a smaller, explicit selection.
-                    if (frozen.selectedInk || !byPosition) throw error;
-                }
-            }
-            if (!png) {
+            const origin = frozen.inkOrigin ?? frozen.rect;
+            const absolute = (rect: PixelRect) => ({
+                ...rect,
+                x: rect.x + origin.x,
+                y: rect.y + origin.y,
+            });
+            const display = layout.displays?.find(
+                (entry) => entry.id === frozen.screenId,
+            );
+            const guides =
+                display && layout.boxes?.length
+                    ? (rect: PixelRect) =>
+                          webAnswerImageBoxes(
+                              layout.boxes,
+                              display,
+                              absolute(rect),
+                          )
+                    : undefined;
+            let selection: Pick<FormulaSelection, "png" | "imageRect"> | null;
+            let mode: WebAnswerMode = "latex";
+            if (input === "region") {
                 selectionOpen = true;
                 try {
-                    const selection = await selectFormula(
+                    const region = await selectFormula(
                         frozen.composite,
                         frozen.ink,
                         true,
-                        fields,
-                        byPosition,
+                        guides,
                     );
-                    png = selection?.png ?? null;
-                    byPosition = !!selection?.byPosition;
+                    if (!region) {
+                        status.el.textContent = "";
+                        return;
+                    }
+                    selection = region;
+                    mode = region.outputFormat as WebAnswerMode;
                 } finally {
                     selectionOpen = false;
                 }
+            } else {
+                const { width, height } = frozen.ink;
+                selection = inkPng(
+                    frozen.ink,
+                    { x: 0, y: 0, width, height },
+                    true,
+                    guides,
+                );
+                mode = input;
             }
-            if (!png) return;
+            if (!selection) throw Error(t("请先写下最终答案"));
             await invoke("captureVisibility", false);
             hidden = true;
-            await saveSnapshot(frozen, await archiveImage);
-            await invoke("webAnswerFill", png, byPosition);
+            const { imageRect, png } = selection;
+            const [recognized, archived] = await Promise.allSettled([
+                invoke("webAnswerRecognize", {
+                    png,
+                    rect: absolute(imageRect),
+                    screenId: frozen.screenId,
+                    mode,
+                }),
+                archivePng(frozen.composite).then((image) =>
+                    saveSnapshot(frozen, image),
+                ),
+            ]);
+            if (archived.status === "rejected") throw archived.reason;
+            if (recognized.status === "rejected") throw recognized.reason;
+            await invoke("webAnswerFill", recognized.value);
             rawClose();
         } catch (error) {
             status.class("ac-error");
@@ -361,8 +417,7 @@ export function installCompletion(
         composite: HTMLCanvasElement,
         ink: HTMLCanvasElement,
         forSubmit = false,
-        fields: WebAnswerFieldBox[] = [],
-        byPosition = false,
+        guides?: (rect: PixelRect) => WebAnswerImageBox[],
     ) {
         const format = forSubmit
             ? "latex"
@@ -373,29 +428,22 @@ export function installCompletion(
                 .attr({ id: "ac-output-format", ariaLabel: t("识别输出格式") })
                 .style({ width: "auto", maxWidth: "100%" })
                 .add(
-                    outputFormats.map((format) =>
+                    (forSubmit ? webAnswerModes : outputFormats).map((format) =>
                         ele("option")
                             .attr({ value: format })
-                            .add(t(outputFormatLabels[format])),
+                            .add(
+                                t(
+                                    forSubmit && format === "latex"
+                                        ? "普通数学公式"
+                                        : forSubmit &&
+                                            format === "calculatorCas"
+                                          ? "CAS 化简"
+                                          : outputFormatLabels[format],
+                                ),
+                            ),
                     ),
                 );
             outputFormat.el.value = format;
-            const mode = ele("select")
-                .class("ac-field")
-                .attr({
-                    id: "ac-answer-placement",
-                    ariaLabel: t("手写答案的位置"),
-                })
-                .style({ width: "auto", maxWidth: "100%" })
-                .add([
-                    ele("option")
-                        .attr({ value: "expression" })
-                        .add(t("完整答案")),
-                    ele("option")
-                        .attr({ value: "position" })
-                        .add(t("按原题空位填写")),
-                ]);
-            mode.el.value = byPosition ? "position" : "expression";
             const display = ele("canvas")
                 .attr({
                     id: "ac-selection",
@@ -437,16 +485,7 @@ export function installCompletion(
                     ariaLabel: t("选择公式"),
                     id: "ac-formula-dialog",
                 })
-                .add([
-                    info,
-                    ...(forSubmit
-                        ? fields.length > 1
-                            ? [mode]
-                            : []
-                        : [outputFormat]),
-                    display,
-                    cancel,
-                ])
+                .add([info, outputFormat, display, cancel])
                 .addInto();
             function draw() {
                 ctx.clearRect(0, 0, display.el.width, display.el.height);
@@ -528,31 +567,16 @@ export function installCompletion(
                 resolve(selection);
             }
             function submit(rect: PixelRect) {
-                const positioned =
-                    forSubmit &&
-                    fields.length > 1 &&
-                    mode.el.value === "position";
-                let png: string | null;
-                try {
-                    png = positioned
-                        ? positionedInkPng(ink, rect, fields)
-                        : inkPng(ink, rect, forSubmit);
-                } catch (error) {
-                    info.el.textContent =
-                        error instanceof Error ? error.message : String(error);
-                    draw();
-                    return;
-                }
-                if (!png) {
+                const image = inkPng(ink, rect, forSubmit, guides);
+                if (!image) {
                     info.el.textContent = t("选区没有批注笔迹，请重新框选");
                     draw();
                     return;
                 }
                 close({
-                    png,
+                    ...image,
                     rect,
                     outputFormat: outputFormat.el.value as OutputFormat,
-                    byPosition: positioned,
                 });
             }
             document.addEventListener("keydown", key, true);
