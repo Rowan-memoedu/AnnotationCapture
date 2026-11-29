@@ -2661,6 +2661,7 @@ function showSideBarItem(index: number) {
 }
 
 function isInDrawBar() {
+    if (!nowMouseE) return false;
     return drawBar.contains(
         document.elementFromPoint(nowMouseE.clientX, nowMouseE.clientY),
     );
@@ -4469,6 +4470,7 @@ document.onkeyup = (e) => {
 };
 
 document.addEventListener("pointerdown", (e) => {
+    nowMouseE = e;
     if (e.button === 1) {
         middleB = e;
         middleP.x = editorP.x;

@@ -105,6 +105,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  android:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
   signed-mac:
     needs: plan
     if: needs.plan.outputs.desktop == 'true' && needs.plan.outputs.publicMac == 'true'
@@ -140,10 +147,10 @@ jobs:
         run: python3 scripts/verify_gateway_release.py "$GITHUB_SHA"
 
   publish:
-    needs: [plan, desktop, editor, gateway, signed-mac]
+    needs: [plan, desktop, editor, android, gateway, signed-mac]
     if: >-
       always() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' &&
-      (needs.plan.outputs.desktop == 'true' && needs.desktop.result == 'success' && needs.editor.result == 'success' ||
+      (needs.plan.outputs.desktop == 'true' && needs.desktop.result == 'success' && needs.editor.result == 'success' && needs.android.result == 'success' ||
        needs.plan.outputs.desktop == 'false') &&
       (needs.plan.outputs.gateway == 'false' || needs.gateway.result == 'success') &&
       (needs.plan.outputs.desktop == 'false' || needs.plan.outputs.publicMac == 'false' || needs.signed-mac.result == 'success')

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
     type AcademyAnswer,
     type AcademyContext,
@@ -7,6 +6,7 @@ import {
     type OcrProvider,
     ocrProviders,
 } from "../../lib/annotation";
+import endpoint from "../../lib/gatewayEndpoint.json";
 import {
     type WhiteboardDetection,
     type WhiteboardSettings,
@@ -15,10 +15,9 @@ import {
 import type { AnnotationConfig } from "./annotationConfig";
 import { type FormulaProvider, normalizeOutput } from "./formulaProvider";
 import { normalizeAcademyLatex } from "./mathAcademy";
+import { whitespaceKey } from "./whitespaceKey";
 
-export const serviceUrl =
-    process.env.ANNOTATION_SERVICE_URL ||
-    "https://124.221.144.155/annotationcapture/api";
+export const serviceUrl = process.env.ANNOTATION_SERVICE_URL || endpoint.url;
 
 type SessionStore = Pick<
     AnnotationConfig,
@@ -194,12 +193,12 @@ export class AnnotationAuth {
         if (!session) throw new Error("请先使用邀请码登录");
         signal.throwIfAborted();
         const provider = this.config.public?.().ocrProvider;
-        const key = createHash("sha256")
-            .update(session.token)
-            .update(provider || "")
-            .update(JSON.stringify(options))
-            .update(png)
-            .digest("hex");
+        const key = whitespaceKey(
+            session.token,
+            provider || "",
+            JSON.stringify(options),
+            png,
+        );
         for (const [id, entry] of this.whitespaceCache) {
             if (entry.expires <= Date.now()) this.whitespaceCache.delete(id);
         }

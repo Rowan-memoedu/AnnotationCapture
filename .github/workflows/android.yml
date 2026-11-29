@@ -1,0 +1,98 @@
+name: Android candidate
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'browser/math-academy/**'
+      - 'src/**'
+      - 'lib/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'scripts/*calculator*'
+      - 'scripts/mathjax-assets.cjs'
+      - '.github/workflows/android.yml'
+      - '.github/workflows/product-release.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select product version
+        run: |
+          version="${RELEASE_VERSION:-$(node -p "require('./package.json').version")}"
+          echo "ANNOTATION_PRODUCT_VERSION=$version" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: pnpm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '9.3.1' }
+      - uses: android-actions/setup-android@v3
+        with: { packages: platform-tools }
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: gradle -p android :app:assembleDebug :app:lintDebug
+      - run: node android/extension/build.mjs "$RUNNER_TEMP/academy-extension"
+      - run: node android/tests/extension.cjs "$RUNNER_TEMP/academy-extension"
+      - name: Exercise touch input in the packaged shared renderer
+        run: |
+          npm install --prefix "$RUNNER_TEMP/capture-tests" --no-save --ignore-scripts playwright@1.62.1
+          "$RUNNER_TEMP/capture-tests/node_modules/.bin/playwright" install --with-deps chromium
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/capture-tests/node_modules/playwright" node android/tests/capture.cjs android/app/build/generated/captureAssets
+      - name: Verify candidate package and product version
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-name "$apk")" = "$ANNOTATION_PRODUCT_VERSION"
+      - name: Verify an Android WebView and private archive on a clean emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
+          export ANDROID_USER_HOME="$RUNNER_TEMP/capture-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_EMULATOR_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd_dir="$ANDROID_AVD_HOME/capture-test.avd"
+          echo no | avdmanager create avd -n capture-test -p "$avd_dir" -k 'system-images;android-35;google_apis;x86_64' -d pixel
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx capture-test
+          sed -i -E '/^(disk.dataPartition.size|hw.sdCard)[[:space:]]*=/d' "$avd_dir/config.ini"
+          printf '%s\n' 'disk.dataPartition.size=2048M' 'hw.sdCard=no' >> "$avd_dir/config.ini"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          df -h "$avd_dir"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @capture-test -port 5554 -memory 2048 -cores 2 -no-window -no-audio -no-snapshot -no-boot-anim -gpu software > "$RUNNER_TEMP/capture-emulator.log" 2>&1 &
+          emulator_pid=$!
+          export ANDROID_SERIAL=emulator-5554
+          finish() {
+            if [ "$1" -ne 0 ]; then
+              tail -100 "$RUNNER_TEMP/capture-emulator.log"
+              adb devices
+              timeout 5 adb logcat -d -b crash -t 80 || true
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap 'finish $?' EXIT
+          deadline=$((SECONDS + 480))
+          until [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do
+            kill -0 "$emulator_pid"
+            if [ "$SECONDS" -ge "$deadline" ]; then echo 'Android emulator boot timed out' >&2; exit 1; fi
+            sleep 3
+          done
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          node android/tests/device.mjs "$ANDROID_SERIAL"

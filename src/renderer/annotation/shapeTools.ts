@@ -54,12 +54,36 @@ export function bindToolHover(
     leave: () => void,
 ) {
     let pending: ReturnType<typeof setTimeout> | undefined;
+    let touchMenu = false;
+    trigger.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "touch" || !event.isPrimary) return;
+        touchMenu = false;
+        clearTimeout(pending);
+        pending = setTimeout(() => {
+            touchMenu = true;
+            trigger.focus({ preventScroll: true });
+            open();
+        }, 450);
+    });
+    for (const name of ["pointerup", "pointercancel"]) {
+        trigger.addEventListener(name, () => clearTimeout(pending));
+    }
+    trigger.addEventListener(
+        "click",
+        (event) => {
+            if (!touchMenu) return;
+            touchMenu = false;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        },
+        true,
+    );
     trigger.addEventListener("mouseenter", () => {
         pending = setTimeout(open, 100);
     });
     trigger.addEventListener("pointerleave", () => {
         clearTimeout(pending);
-        leave();
+        if (!touchMenu) leave();
     });
     trigger.addEventListener("click", () => clearTimeout(pending));
 }

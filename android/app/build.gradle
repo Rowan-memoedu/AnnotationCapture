@@ -1,0 +1,57 @@
+import groovy.json.JsonSlurper
+
+plugins { id 'com.android.application' version '9.1.1' }
+
+def repo = rootProject.file('..')
+def product = providers.environmentVariable('ANNOTATION_PRODUCT_VERSION')
+    .orElse(providers.provider { new JsonSlurper().parse(new File(repo, 'package.json')).version }).get()
+if (!(product ==~ /(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)/)) {
+    throw new GradleException('Expected a stable product version (major.minor.patch)')
+}
+def (major, minor, patch) = product.tokenize('.').collect { it.toLong() }
+def code = major * 1000000L + minor * 1000L + patch
+if (minor >= 1000 || patch >= 1000 || code < 1 || code > 2100000000L) {
+    throw new GradleException('Product version is outside the Android versionCode range')
+}
+def output = providers.environmentVariable('ANNOTATION_ANDROID_OUTPUT')
+if (output.isPresent()) layout.buildDirectory.set(file(output.get() + '/gradle'))
+def assets = layout.buildDirectory.dir('generated/captureAssets')
+
+android {
+    namespace 'edu.memo.annotationcapture'
+    compileSdk 36
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    defaultConfig {
+        applicationId 'edu.memo.annotationcapture'
+        minSdk 30
+        targetSdk 36
+        versionName product
+        versionCode code as int
+    }
+    buildTypes { debug { applicationIdSuffix '.debug' } }
+    sourceSets { main.assets.srcDir(assets.get().asFile) }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'org.java-websocket:Java-WebSocket:1.6.0'
+}
+
+def buildWeb = tasks.register('buildSharedCapture', Exec) {
+    workingDir repo
+    inputs.files(fileTree(new File(repo, 'src')), fileTree(new File(repo, 'lib')),
+        fileTree(rootProject.file('web')), fileTree(new File(repo, 'browser/math-academy')),
+        new File(repo, 'package.json'), new File(repo, 'pnpm-lock.yaml'),
+        new File(repo, 'LICENSE'), new File(repo, 'THIRD_PARTY_NOTICES.md'),
+        new File(repo, 'scripts/mathjax-assets.cjs'), new File(repo, 'scripts/stage-calculator.cjs'),
+        new File(repo, 'scripts/calculator-source.json'), fileTree(new File(repo, 'docs/whiteboard/v4')) { include '*.txt' })
+    inputs.property('productVersion', product)
+    inputs.property('sourceSha', System.getenv('ANNOTATION_SOURCE_SHA') ?: System.getenv('GITHUB_SHA') ?: '')
+    outputs.dir(assets)
+    environment 'ANNOTATION_ANDROID_ASSETS', assets.get().asFile.absolutePath
+    environment 'ANNOTATION_PRODUCT_VERSION', product
+    commandLine 'node', 'android/web/build.mjs'
+}
+tasks.named('preBuild').configure { dependsOn buildWeb }

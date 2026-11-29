@@ -1,24 +1,9 @@
 import { join } from "node:path";
 import { BrowserWindow, session } from "electron";
 import type { FormulaFont } from "../../lib/annotation";
+import { validateTypeset } from "../../lib/validateTypeset";
 
-export function validateTypeset(
-    latex: string,
-    font: FormulaFont,
-    color: string,
-) {
-    if (typeof latex !== "string" || !latex.trim() || latex.length > 4000)
-        throw new Error("公式须为 1 到 4000 字符");
-    if (!["stix2", "newcm"].includes(font) || !/^#[a-f0-9]{6}$/i.test(color))
-        throw new Error("公式字体或颜色无效");
-    // No user-defined expansion, package loading, URLs, HTML or embedded resources.
-    if (
-        /\\(?:def|gdef|edef|xdef|let|futurelet|newcommand|renewcommand|providecommand|require|href|url|html\w*|style|class|cssId|includegraphics|unicode)\b/i.test(
-            latex,
-        )
-    )
-        throw new Error("公式包含不支持的命令");
-}
+export { validateTypeset } from "../../lib/validateTypeset";
 
 /** Local renderer with bounded lifetime; it cannot access the network or Node. */
 export class FormulaTypesetter {
