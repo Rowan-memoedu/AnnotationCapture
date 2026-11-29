@@ -2,4 +2,5 @@
 *.css text eol=lf
 *.sh text eol=lf
 browser/** text=auto eol=lf
+tests/annotation/mac-installed-screen.cjs text eol=lf
 scripts/maintenance-post-merge text eol=lf
