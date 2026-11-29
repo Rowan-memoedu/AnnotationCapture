@@ -65,7 +65,7 @@ function initStyle(
             borderRadius: "4px",
             width: "auto",
             height: "auto",
-            zIndex: 9999,
+            zIndex: "var(--tool-tip-z-index, 9999)",
             transition: "var(--transition) opacity",
             whiteSpace: "pre",
         })

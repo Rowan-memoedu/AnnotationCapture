@@ -1,5 +1,6 @@
 :root {
     --hotkey-show: none;
+    --tool-tip-z-index: 10002;
 }
 body {
     --hover-color: var(--bar-hover-color) !important;
@@ -105,7 +106,7 @@ body input {
     transition: opacity var(--transition);
     box-shadow: var(--shadow);
 }
-#tool_bar > div, #tool_web_answer_submit {
+#tool_bar > div {
     width: var(--bar-size);
     height: var(--bar-size);
     border-radius: calc(var(--bar-size) / 6);
@@ -119,58 +120,9 @@ body input {
 #tool_bar > div > .icon {
     width: calc(var(--bar-size) * var(--bar-icon));
 }
-#tool_web_answer_submit {
-    font: inherit;
-    font-size: 13px;
-    white-space: nowrap;
-    padding: 0;
-    color: inherit;
-    background: transparent;
-    border: none;
-}
-#tool_bar > div:hover, #tool_web_answer_submit:hover {
+#tool_bar > div:hover {
     background-color: var(--hover-color);
     transition: var(--transition);
-}
-
-#ac-submit-menu {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-radius: calc(var(--bar-size) / 6);
-    width: max-content;
-    height: auto;
-    box-shadow: var(--shadow);
-    color: inherit;
-}
-#ac-submit-menu:not(:popover-open) {
-    display: none;
-}
-#ac-submit-menu:popover-open {
-    display: flex;
-}
-#ac-submit-menu button {
-    min-height: var(--bar-size);
-    padding: 0 10px;
-    border: 0;
-    border-radius: inherit;
-    background: transparent;
-    white-space: nowrap;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-}
-#ac-submit-menu button:hover {
-    background: var(--hover-color);
-}
-#ac-submit-menu button:active {
-    transform: var(--button-active);
-}
-:is(#tool_web_answer_submit, #ac-submit-menu button):focus-visible {
-    outline: 2px solid var(--ac-focus-color);
-    outline-offset: -2px;
 }
 
 #tool_screens {

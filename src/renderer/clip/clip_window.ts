@@ -2633,7 +2633,7 @@ function setEditType<T extends keyof EditType>(
 }
 
 function showSideBarItem(index: number) {
-    showSideBar(true);
+    showSideBar(index);
     for (const [i, { w, el }] of drawBarSideElChildren.entries()) {
         if (index === i) {
             const height = Math.ceil(el.el.children.length / w);
@@ -2654,10 +2654,6 @@ function showSideBarItem(index: number) {
             el.style({ display: "none" });
         }
     }
-    drawMainElsx.shapes.el.setAttribute(
-        "aria-expanded",
-        String(drawBarMainElList[index] === drawMainElsx.shapes),
-    );
 }
 
 function isInDrawBar() {
@@ -2668,22 +2664,22 @@ function isInDrawBar() {
 
 function hideUnfocusedSideBar() {
     if (!isInDrawBar() && !drawSideBar.contains(document.activeElement))
-        showSideBar(false);
+        showSideBar();
 }
 
-function showSideBar(show: boolean) {
-    drawSideBar.inert = !show;
-    if (show) {
-        drawSideBar.classList.remove("draw_side_hide");
-    } else {
-        drawSideBar.classList.add("draw_side_hide");
-        drawMainElsx.shapes.el.setAttribute("aria-expanded", "false");
+function showSideBar(index?: number) {
+    const hidden = index === undefined;
+    drawSideBar.inert = hidden;
+    drawSideBar.classList.toggle("draw_side_hide", hidden);
+    for (const [i, { el }] of drawBarMainElList.entries()) {
+        if (el.hasAttribute("aria-controls"))
+            el.setAttribute("aria-expanded", String(i === index));
     }
 }
 
 function showBars(b: boolean) {
     isShowBars = b;
-    if (!b) showSideBar(false);
+    if (!b) showSideBar();
     setToolbarExpanded(b);
 }
 function pencilElClick() {
@@ -3522,75 +3518,6 @@ const toolBarEl = view().attr({ id: "tool_bar" }).class(Class.glassBar);
 for (const [id, { el }] of Object.entries(toolsX)) {
     toolBarEl.add(el.attr({ id: `tool_${id}` }));
 }
-const webAnswerSubmit = button(t("提交"))
-    .attr({
-        id: "tool_web_answer_submit",
-        title: t("识别全屏批注并填写网页原题"),
-        ariaLabel: t("提交"),
-    })
-    .on("click", () => submitWebAnswer("latex"))
-    .on("pointerenter", showSubmitMenu)
-    .on("pointerleave", closeSubmitMenuIfIdle)
-    .on("focus", showSubmitMenu)
-    .on("blur", closeSubmitMenuIfIdle);
-webAnswerSubmit.el.setAttribute("aria-controls", "ac-submit-menu");
-webAnswerSubmit.el.setAttribute("aria-expanded", "false");
-const webAnswerMenu = view("x")
-    .attr({
-        id: "ac-submit-menu",
-        popover: "manual",
-        role: "group",
-        ariaLabel: t("提交"),
-    })
-    .class(Class.glassBar)
-    .add([
-        button(t("区域选择"))
-            .attr({ id: "ac-submit-region" })
-            .on("click", () => submitWebAnswer("region")),
-        button(t("保留小数"))
-            .attr({ id: "ac-submit-decimal" })
-            .on("click", () => submitWebAnswer("calculatorDecimal")),
-    ])
-    .on("pointerleave", closeSubmitMenuIfIdle)
-    .on("focusout", closeSubmitMenuIfIdle);
-toolsX.ocr.el.el.after(webAnswerSubmit.el);
-webAnswerSubmit.el.after(webAnswerMenu.el);
-
-function showSubmitMenu() {
-    const menu = webAnswerMenu.el;
-    if (menu.matches(":popover-open")) return;
-    const trigger = webAnswerSubmit.el.getBoundingClientRect();
-    menu.showPopover();
-    const { offsetWidth, offsetHeight } = menu;
-    menu.style.left = `${
-        trigger.right + offsetWidth <= innerWidth
-            ? trigger.right
-            : Math.max(0, trigger.left - offsetWidth)
-    }px`;
-    menu.style.top = `${Math.max(0, Math.min(trigger.top, innerHeight - offsetHeight))}px`;
-    webAnswerSubmit.el.setAttribute("aria-expanded", "true");
-}
-
-function hideSubmitMenu() {
-    if (webAnswerMenu.el.matches(":popover-open"))
-        webAnswerMenu.el.hidePopover();
-    webAnswerSubmit.el.setAttribute("aria-expanded", "false");
-}
-
-function closeSubmitMenuIfIdle() {
-    setTimeout(() => {
-        if (
-            !webAnswerSubmit.el.matches(":hover,:focus-visible") &&
-            !webAnswerMenu.el.matches(":hover,:focus-within")
-        )
-            hideSubmitMenu();
-    }, 120);
-}
-
-function submitWebAnswer(input: Parameters<typeof completion.submitAnswer>[0]) {
-    hideSubmitMenu();
-    void completion.submitAnswer(input);
-}
 
 toolsX.long.el.sv(store.get("广截屏.方向"));
 toolsX.long.el.on("change", () => {
@@ -3624,13 +3551,6 @@ for (const g of tools) {
     if (i !== -1) el.style({ order: String(2 * i) });
     else el.style({ display: "none" });
 }
-const ocrOrder = toolsOrder.indexOf("ocr");
-webAnswerSubmit.style({
-    order: String(
-        ocrOrder >= 0 ? 2 * ocrOrder + 1 : 2 * toolsOrder.indexOf("copy") - 1,
-    ),
-});
-
 const drawBarEl = view().attr({ id: "draw_bar" }).addInto();
 const drawBarMainEl = view()
     .attr({ id: "draw_main" })
@@ -3665,10 +3585,15 @@ const drawMainElsx = {
     whiteboard: toolbarIcon("rect", "快速白板").attr({
         id: "ac-whiteboard",
     }),
+    submit: toolbarIcon("ai_check", "提交").attr({
+        id: "tool_web_answer_submit",
+    }),
 } as const;
 
 const drawBarMainElList = Object.values(drawMainElsx);
 drawMainElsx.shapes.el.setAttribute("aria-controls", "draw_shapes_i");
+drawMainElsx.whiteboard.el.setAttribute("aria-controls", "draw_whiteboard_i");
+drawMainElsx.submit.el.setAttribute("aria-controls", "draw_submit_i");
 for (const el of drawBarMainElList) {
     drawBarMainEl.add(el);
 }
@@ -3687,6 +3612,11 @@ const whiteboardModes = {
     center: toolbarIcon("rect", "中央白板"),
     rect: toolbarIcon("rect_select", "反选白板矩形"),
     free: toolbarIcon("free_select", "反选白板自由"),
+} as const;
+
+const submitModes = {
+    region: toolbarIcon("rect_select", "区域选择"),
+    decimal: toolbarIcon("number", "保留小数"),
 } as const;
 
 const drawSideFree = {
@@ -3848,6 +3778,10 @@ const drawBarSideElChildren: { w: number; el: ElType<HTMLElement> }[] = [
         el: drawSideGen2("whiteboard").add(
             drawSideGen(whiteboardModes, "whiteboard"),
         ),
+    },
+    {
+        w: 1,
+        el: drawSideGen2("submit").add(drawSideGen(submitModes, "submit")),
     },
 ];
 
@@ -5078,7 +5012,7 @@ drawSideSelect.draw.on("click", () => {
     setEditType("select", "draw");
 });
 drawSideSelect.lasso.on("click", () => {
-    showSideBar(false);
+    showSideBar();
     inkSelection?.enter();
 });
 
@@ -5123,7 +5057,7 @@ const shapePro: setting["图像编辑"]["形状属性"] = {};
 // 编辑栏
 const drawMainBar = drawBarMainEl.el;
 const drawSideBar = drawBarSideEl.el;
-showSideBar(false);
+showSideBar();
 
 for (const [index, e] of drawBarMainElList.entries()) {
     const Type: (keyof EditType)[] = ["select", "draw", "shape", "filter"];
@@ -5132,6 +5066,14 @@ for (const [index, e] of drawBarMainElList.entries()) {
         () => showSideBarItem(index),
         () => setTimeout(hideUnfocusedSideBar, 100),
     );
+    if (e.el.hasAttribute("aria-controls")) {
+        e.on("keydown", (event) => {
+            if (event.key !== "ArrowRight") return;
+            event.preventDefault();
+            showSideBarItem(index);
+            drawBarSideElChildren[index].el.el.querySelector("button")?.focus();
+        });
+    }
     const type = Type[index];
     if (type && type !== "shape")
         e.on("click", () => setEditType(type, editType[type]));
@@ -5141,8 +5083,8 @@ drawMainElsx.shapes.on("click", (event) => {
     showSideBarItem(drawBarMainElList.indexOf(drawMainElsx.shapes));
     if (event.detail === 0) drawSideShapes.rect.el.focus();
 });
-drawBarSideEl.on("focusout", (event) => {
-    if (event.relatedTarget && !drawBar.contains(event.relatedTarget as Node))
+drawBarEl.on("focusout", (event) => {
+    if (!drawBar.contains(event.relatedTarget as Node | null))
         queueMicrotask(hideUnfocusedSideBar);
 });
 
@@ -5172,7 +5114,7 @@ for (const [k, el] of Object.entries(drawSideShapes)) {
     el.on("click", () => {
         setEditType("shape", k as EditType["shape"]);
         if (el.el === document.activeElement) drawMainElsx.shapes.el.focus();
-        showSideBar(false);
+        showSideBar();
     });
 }
 // 层叠位置
@@ -5505,24 +5447,24 @@ whiteboard = installWhiteboard(
     },
 );
 document.querySelector("#ac-formula-pen")!.after(drawMainElsx.whiteboard.el);
-drawMainElsx.whiteboard.el.setAttribute("aria-controls", "draw_whiteboard_i");
+drawMainElsx.whiteboard.el.after(drawMainElsx.submit.el);
 for (const [mode, tool] of typedEntries(whiteboardModes)) {
     tool.on("click", () => {
-        showSideBar(false);
+        showSideBar();
         whiteboard?.choose(mode);
     });
 }
 drawMainElsx.whiteboard.on("click", () => {
-    showSideBar(false);
+    showSideBar();
     whiteboard?.choose("auto");
 });
-drawMainElsx.whiteboard.on("keydown", (event) => {
-    if (event.key === "ArrowRight") {
-        event.preventDefault();
-        showSideBarItem(drawBarMainElList.indexOf(drawMainElsx.whiteboard));
-        whiteboardModes.smart.el.focus();
-    }
-});
+function submitWebAnswer(input: Parameters<typeof completion.submitAnswer>[0]) {
+    showSideBar();
+    void completion.submitAnswer(input);
+}
+drawMainElsx.submit.on("click", () => submitWebAnswer("latex"));
+submitModes.region.on("click", () => submitWebAnswer("region"));
+submitModes.decimal.on("click", () => submitWebAnswer("calculatorDecimal"));
 inkSelection = installInkSelection(
     fabricCanvas,
     hisPush,
