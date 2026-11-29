@@ -61,13 +61,32 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd -n capture-test -k 'system-images;android-35;google_apis;x86_64' -d pixel
+          avd_dir="$RUNNER_TEMP/capture-test.avd"
+          echo no | avdmanager create avd -n capture-test -p "$avd_dir" -k 'system-images;android-35;google_apis;x86_64' -d pixel
+          sed -i -E '/^(disk.dataPartition.size|hw.sdCard)[[:space:]]*=/d' "$avd_dir/config.ini"
+          printf '%s\n' 'disk.dataPartition.size=2048M' 'hw.sdCard=no' >> "$avd_dir/config.ini"
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" @capture-test -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/capture-emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          df -h "$avd_dir"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @capture-test -port 5554 -memory 2048 -cores 2 -no-window -no-audio -no-snapshot -no-boot-anim -gpu software > "$RUNNER_TEMP/capture-emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           export ANDROID_SERIAL=emulator-5554
-          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done'
+          finish() {
+            if [ "$1" -ne 0 ]; then
+              tail -100 "$RUNNER_TEMP/capture-emulator.log"
+              adb devices
+              timeout 5 adb logcat -d -b crash -t 80 || true
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap 'finish $?' EXIT
+          deadline=$((SECONDS + 480))
+          until [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do
+            kill -0 "$emulator_pid"
+            if [ "$SECONDS" -ge "$deadline" ]; then echo 'Android emulator boot timed out' >&2; exit 1; fi
+            sleep 3
+          done
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb install android/app/build/outputs/apk/debug/app-debug.apk

@@ -85,8 +85,9 @@ async function page(pathname) {
                 }),
             );
         });
-        if (result.error || result.result.exceptionDetails)
-            throw Error("测试页面没有完成操作");
+        if (result.error) throw Error(result.error.message);
+        const error = result.result.exceptionDetails;
+        if (error) throw Error(error.exception?.description || error.text);
         return result.result.result.value;
     };
 }
