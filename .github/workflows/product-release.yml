@@ -56,6 +56,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run lint
+      - if: matrix.target == 'win'
+        run: python scripts/update-worker-acceptance.py
+        env:
+          ANNOTATION_EVIDENCE: ${{ runner.temp }}/annotation-update-evidence
+          ANNOTATION_UPDATE_TEST_ROOT: ${{ runner.temp }}/annotation-update
       - run: npm run release:${{ matrix.target }}
         env:
           ANNOTATION_ARTIFACTS: ${{ runner.temp }}/annotation

@@ -1,8 +1,14 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("electron", () => ({ app: {}, net: {} }));
+const app = vi.hoisted(() => ({ getVersion: vi.fn(), getPath: vi.fn() }));
+vi.mock("electron", () => ({ app, net: {} }));
 
 import {
+    acknowledgeUpdate,
     newerVersion,
     selectRelease,
     updateDue,
@@ -11,6 +17,64 @@ import {
 } from "../../src/main/annotationUpdate";
 
 describe("portable update release policy", () => {
+    it("acknowledges the active profile and waits for installer verification", async () => {
+        const root = await mkdtemp(
+            join(tmpdir(), "annotation-update-receipt-"),
+        );
+        vi.useFakeTimers();
+        try {
+            const tx = join(root, "Updates", "fixture");
+            mkdirSync(tx, { recursive: true });
+            const request = join(tx, "request.json");
+            const health = join(tx, "healthy.json");
+            const profile = {
+                dataRoot: root,
+                archiveRoot: join(root, "Archive"),
+                loggedIn: true,
+            };
+            app.getVersion.mockReturnValue("2.0.0");
+            app.getPath.mockReturnValue(
+                join(root, "App", "AnnotationCapture.exe"),
+            );
+            writeFileSync(
+                request,
+                JSON.stringify({
+                    ...profile,
+                    archiveRoot: join(root, "Other"),
+                    appRoot: join(root, "App"),
+                    version: "2.0.0",
+                    profileGuard: 1,
+                }),
+            );
+            await expect(acknowledgeUpdate(request, profile)).resolves.toBe(
+                false,
+            );
+            expect(existsSync(health)).toBe(false);
+            writeFileSync(
+                request,
+                JSON.stringify({
+                    ...profile,
+                    appRoot: join(root, "App"),
+                    version: "2.0.0",
+                    profileGuard: 1,
+                }),
+            );
+            const verified = acknowledgeUpdate(request, profile);
+            expect(JSON.parse(readFileSync(health, "utf8"))).toMatchObject(
+                profile,
+            );
+            expect(vi.getTimerCount()).toBe(1);
+            writeFileSync(
+                join(tx, "receipt.json"),
+                JSON.stringify({ status: "installed", version: "2.0.0" }),
+            );
+            await vi.advanceTimersByTimeAsync(250);
+            await expect(verified).resolves.toBe(true);
+        } finally {
+            vi.useRealTimers();
+            await rm(root, { recursive: true, force: true });
+        }
+    });
     it("encodes Unicode, spaces and shell characters as literal paths", () => {
         const command = updaterHandoff(
             "C:\\Windows\\powershell.exe",

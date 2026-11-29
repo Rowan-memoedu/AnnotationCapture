@@ -39,6 +39,11 @@ import { FormulaJobs } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
 import { screenshotSource } from "./screenshotSource";
+import {
+    bindWindowsProfile,
+    windowsDataRoot,
+    windowsProfileFile,
+} from "./updateProfile";
 import { WebAnswerBridge, type WebAnswerTarget } from "./webAnswerBridge";
 import { calculateWebAnswers, formatWebAnswers } from "./webAnswerFormats";
 import { warmWhiteboardCalculator } from "./whiteboardCalculator";
@@ -49,14 +54,38 @@ const runPath = resolve(__dirname, "../..");
 const portableRoot =
     process.env.PORTABLE_EXECUTABLE_DIR || dirname(app.getPath("exe"));
 const portableDataRoot = join(portableRoot, "AnnotationCapture-data");
-const dataRoot =
-    args.userData ||
-    process.env.ANNOTATION_DATA_DIR ||
-    (process.platform === "darwin"
-        ? join(app.getPath("appData"), "AnnotationCapture")
-        : app.isPackaged
-          ? portableDataRoot
-          : "D:\\AppData\\AnnotationCapture");
+const requestedDataRoot = args.userData || process.env.ANNOTATION_DATA_DIR;
+const profileFile =
+    app.isPackaged && process.platform === "win32" && !args.testMode
+        ? windowsProfileFile(dirname(app.getPath("exe")))
+        : undefined;
+function resolveDataRoot() {
+    try {
+        if (profileFile)
+            return windowsDataRoot(
+                profileFile,
+                dirname(app.getPath("exe")),
+                requestedDataRoot,
+                portableDataRoot,
+            );
+        return (
+            requestedDataRoot ||
+            (process.platform === "darwin"
+                ? join(app.getPath("appData"), "AnnotationCapture")
+                : app.isPackaged
+                  ? portableDataRoot
+                  : "D:\\AppData\\AnnotationCapture")
+        );
+    } catch {
+        dialog.showErrorBox(
+            "无法确认原数据目录",
+            "请使用原来的快捷方式启动批注工具，或检查其启动目录与本机安装记录。",
+        );
+        app.exit(1);
+        throw Error("Unable to verify the installed data directory");
+    }
+}
+const dataRoot = resolveDataRoot();
 mkdirSync(dataRoot, { recursive: true });
 app.setPath("userData", dataRoot);
 app.setPath("sessionData", join(dataRoot, "browser"));
@@ -884,6 +913,7 @@ else {
             dataRoot,
             args.archiveRoot || join(dataRoot, "Archive"),
         );
+        if (profileFile) bindWindowsProfile(profileFile, dataRoot);
         if (process.platform === "win32")
             app.setAppUserModelId("AnnotationCapture");
         const startupTestName =
@@ -953,6 +983,9 @@ else {
             busy: (manual) =>
                 activeCapture ||
                 captureStarting ||
+                captureSaving ||
+                !!webAnswerRequest ||
+                webAnswerRetry ||
                 inkRequests.size > 0 ||
                 [...jobs.jobs.values()].some(
                     (j) => j.status === "recognizing",
@@ -1008,7 +1041,6 @@ else {
             frameReaders.get(display.id)?.stop();
             frameReaders.delete(display.id);
         });
-        void startup.ensure();
         if (args.input) void capture(args.input, args.ocr ? "ocr" : "region");
         else if (args.full) void capture(undefined, "full");
         else if (args.capture) void capture();
@@ -1021,10 +1053,20 @@ else {
             )
         )
             showPanel();
-        acknowledgeUpdate(args.updateReceipt, dataRoot);
-        updater.start();
-        retention.start();
-        void auth.refresh();
+        void acknowledgeUpdate(args.updateReceipt, {
+            dataRoot,
+            archiveRoot: config.public().archiveRoot,
+            loggedIn:
+                typeof args.updateReceipt === "string" && !!config.session(),
+        })
+            .then((ready) => {
+                if (!ready) return;
+                void startup.ensure();
+                updater.start();
+                retention.start();
+                void auth.refresh();
+            })
+            .catch(() => {});
         setTimeout(prewarmCapture, 0);
     });
 }

@@ -22,6 +22,7 @@ import {
     repository,
 } from "../../docs/release-channel.mjs";
 import type { UpdateState } from "../../lib/annotation";
+import { type RunningProfile, sameProfilePath } from "./updateProfile";
 
 export const releaseRepository = repository;
 export const updateInterval = 24 * 60 * 60 * 1000;
@@ -439,6 +440,7 @@ export class AnnotationUpdater {
             const requestPath = this.prefs.pending!;
             const request = JSON.parse(readFileSync(requestPath, "utf8"));
             request.parentPid = process.pid;
+            request.archiveRoot = this.options.archiveRoot();
             writeFileSync(requestPath, JSON.stringify(request, null, 2));
             const ready = join(dirname(requestPath), "worker-ready.json");
             rmSync(ready, { force: true });
@@ -499,20 +501,50 @@ export class AnnotationUpdater {
         return this.public();
     }
 }
-export function acknowledgeUpdate(requestPath: unknown, dataRoot: string) {
+export async function acknowledgeUpdate(
+    requestPath: unknown,
+    profile: RunningProfile,
+) {
+    if (typeof requestPath !== "string") return true;
     if (
-        typeof requestPath !== "string" ||
-        !resolve(requestPath).startsWith(resolve(dataRoot, "Updates") + sep)
+        !resolve(requestPath).startsWith(
+            resolve(profile.dataRoot, "Updates") + sep,
+        )
     )
-        return;
+        return false;
     const request = JSON.parse(readFileSync(requestPath, "utf8"));
     if (
         request.version !== app.getVersion() ||
-        resolve(request.appRoot) !== dirname(app.getPath("exe"))
+        !sameProfilePath(request.appRoot, dirname(app.getPath("exe"))) ||
+        (request.profileGuard === 1 &&
+            (!sameProfilePath(request.dataRoot, profile.dataRoot) ||
+                !sameProfilePath(request.archiveRoot, profile.archiveRoot)))
     )
-        return;
+        return false;
+    const transaction = dirname(requestPath);
+    const healthy = join(transaction, "healthy.json");
     writeFileSync(
-        join(dirname(requestPath), "healthy.json"),
-        JSON.stringify({ version: app.getVersion(), pid: process.pid }),
+        `${healthy}.tmp`,
+        JSON.stringify({
+            version: app.getVersion(),
+            pid: process.pid,
+            ...profile,
+        }),
     );
+    renameSync(`${healthy}.tmp`, healthy);
+    if (request.profileGuard !== 1) return true;
+    const deadline = Date.now() + 60000;
+    const receipt = join(transaction, "receipt.json");
+    while (Date.now() < deadline) {
+        try {
+            const outcome = JSON.parse(readFileSync(receipt, "utf8"));
+            return (
+                outcome.status === "installed" &&
+                outcome.version === app.getVersion()
+            );
+        } catch {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+    }
+    return false;
 }
