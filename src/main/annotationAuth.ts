@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import {
-    type AcademyAnswer,
-    type AcademyContext,
     type LoginSession,
     type LoginState,
     type OcrProvider,
     ocrProviders,
+    type WebAnswer,
+    type WebQuestionContext,
 } from "../../lib/annotation";
 import {
     type WhiteboardDetection,
@@ -14,7 +14,6 @@ import {
 } from "../../lib/whiteboard";
 import type { AnnotationConfig } from "./annotationConfig";
 import { type FormulaProvider, normalizeOutput } from "./formulaProvider";
-import { normalizeAcademyLatex } from "./mathAcademy";
 
 export const serviceUrl =
     process.env.ANNOTATION_SERVICE_URL ||
@@ -268,9 +267,9 @@ export class AnnotationAuth {
     }
     async recognizeFields(
         png: string,
-        context: AcademyContext,
+        context: WebQuestionContext,
         signal: AbortSignal,
-    ): Promise<AcademyAnswer[]> {
+    ): Promise<WebAnswer[]> {
         const session = this.config.session();
         if (!session) throw Error("请先使用邀请码登录");
         const response = await this.request(`${this.baseUrl}/answer-fields`, {
@@ -308,7 +307,7 @@ export class AnnotationAuth {
             result.answers.length !== remaining.size
         )
             throw Error("识别结果没有覆盖全部空位");
-        return result.answers.map((entry: AcademyAnswer) => {
+        return result.answers.map((entry: WebAnswer) => {
             const field = remaining.get(entry?.id);
             const value = entry?.value;
             if (
@@ -320,13 +319,7 @@ export class AnnotationAuth {
             )
                 throw Error("识别结果与网页控件不匹配");
             remaining.delete(field.id);
-            return {
-                id: field.id,
-                value:
-                    field.format === "latex"
-                        ? normalizeAcademyLatex(value)
-                        : value.trim(),
-            };
+            return { id: field.id, value: value.trim() };
         });
     }
     provider(): FormulaProvider | null {

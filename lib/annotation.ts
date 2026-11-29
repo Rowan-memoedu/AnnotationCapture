@@ -7,7 +7,7 @@ export type ScreenFrame = {
     pointer?: { x: number; y: number };
 } & ({ rgba: Uint8Array; width: number; height: number } | { png: string });
 export type CaptureMode = "region" | "full" | "ocr";
-export type AcademyContext = {
+export type WebQuestionContext = {
     question: string;
     fields: {
         id: string;
@@ -16,17 +16,17 @@ export type AcademyContext = {
         options?: string[];
     }[];
 };
-export type AcademyAnswer = { id: string; value: string };
-export type AcademyPageReceipt = {
+export type WebAnswer = { id: string; value: string };
+export type WebAnswerPageReceipt = {
     filled: number;
-    readback?: AcademyAnswer[];
+    readback?: WebAnswer[];
     timings?: { prepareMs: number; writeMs: number; confirmMs: number };
 };
-export type AcademyFillReceipt = AcademyPageReceipt & {
+export type WebAnswerFillReceipt = WebAnswerPageReceipt & {
     recognitionMs: number;
     browserMs: number;
 };
-export type AcademyFieldBox = PixelRect & { id: string };
+export type WebAnswerFieldBox = PixelRect & { id: string };
 export type FormulaFont = "stix2" | "newcm";
 export type LassoRule = "intersect" | "contain";
 export const outputFormats = [
@@ -220,15 +220,15 @@ export function inkBounds(
 }
 
 export type AnnotationMessages = {
-    academyTarget: () => string;
-    academyLayout: () => AcademyFieldBox[];
-    academyFill: (
+    webAnswerTarget: () => string;
+    webAnswerLayout: () => WebAnswerFieldBox[];
+    webAnswerFill: (
         png: string,
         byPosition?: boolean,
         detailed?: boolean,
-    ) => number | AcademyFillReceipt;
-    academyRetryAvailable: () => void;
-    openAcademyExtension: () => void;
+    ) => number | WebAnswerFillReceipt;
+    webAnswerRetryAvailable: () => void;
+    openWebAnswerExtension: () => void;
     setAutoStart: (enabled: boolean) => StartupState;
     detectWhitespace: (
         png: string,

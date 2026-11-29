@@ -61,7 +61,9 @@ describe("invitation sessions", () => {
         const signal = new AbortController().signal;
         await expect(
             auth.recognizeFields("ink", context, signal),
-        ).resolves.toEqual([{ id: "s1", value: "\\frac{1}{2}" }]);
+        ).resolves.toEqual([
+            { id: "s1", value: "\\displaystyle \\dfrac{1}{2}" },
+        ]);
         id = "s2";
         await expect(
             auth.recognizeFields("ink", context, signal),

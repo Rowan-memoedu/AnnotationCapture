@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from product_release import REPO, SHA, VERSION, check, check_tag, file_sha256, gateway_ready, git, previous, run, verified_desktop
+from product_release import REPO, SHA, VERSION, check, check_tag, extension_asset_name, file_sha256, gateway_ready, git, previous, run, verified_desktop
 
 
 def digest(path):
@@ -77,7 +77,8 @@ def main():
           "Missing Mac validation for this build")
     tag = "v" + a.version
     prefix = "AnnotationCapture-" + a.version
-    names = [prefix + "-windows-x64.zip", prefix + "-source.zip", "SHA256SUMS.txt", "build-info.json"]
+    names = [prefix + "-windows-x64.zip", prefix + "-source.zip", extension_asset_name(a.version),
+             "SHA256SUMS.txt", "build-info.json"]
     if a.public_mac:
         names.append(prefix + "-macos-arm64.zip")
     if not ensure_draft(a.version, a.source):

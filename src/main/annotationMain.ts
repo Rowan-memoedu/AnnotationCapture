@@ -22,7 +22,6 @@ import type { CaptureMode } from "../../lib/annotation";
 import { handle } from "../../lib/annotationIpc";
 import { mainOn, mainSend } from "../../lib/ipc";
 import Store from "../../lib/store/store";
-import { AcademyBridge, type AcademyTarget } from "./academyBridge";
 import { ArchiveStore, decodePng } from "./annotationArchive";
 import { AnnotationAuth } from "./annotationAuth";
 import { AnnotationConfig } from "./annotationConfig";
@@ -34,6 +33,8 @@ import { FormulaJobs } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
 import { screenshotSource } from "./screenshotSource";
+import { WebAnswerBridge, type WebAnswerTarget } from "./webAnswerBridge";
+import { formatWebAnswers } from "./webAnswerFormats";
 
 app.setName("AnnotationCapture");
 const args = minimist(process.argv.slice(1));
@@ -61,11 +62,11 @@ let updater: AnnotationUpdater;
 let retention: ArchiveRetention;
 let startup: AnnotationStartup;
 let captureWindow: BrowserWindow | null = null;
-const academy = new AcademyBridge();
-let academyTarget: AcademyTarget | undefined;
-let academyReason = "";
-let academyRequest: AbortController | undefined;
-let academyRetry = false;
+const webAnswers = new WebAnswerBridge();
+let webAnswerTarget: WebAnswerTarget | undefined;
+let webAnswerReason = "";
+let webAnswerRequest: AbortController | undefined;
+let webAnswerRetry = false;
 let panel: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let activeCapture = false;
@@ -92,13 +93,11 @@ const icon = join(runPath, "assets/logo/64x64.png");
 function refreshTray() {
     if (!tray) return;
     tray.setToolTip(
-        academyRetry
-            ? "Math Academy 填答未完成，点击返回批注"
-            : "AnnotationCapture",
+        webAnswerRetry ? "网页填答未完成，点击返回批注" : "AnnotationCapture",
     );
     tray.setContextMenu(
         Menu.buildFromTemplate([
-            ...(academyRetry
+            ...(webAnswerRetry
                 ? [
                       {
                           label: "查看填答问题并返回批注",
@@ -231,12 +230,12 @@ function prepareCaptureWindow() {
         }
     });
     win.on("closed", () => {
-        if (academyRetry) {
-            academyRetry = false;
+        if (webAnswerRetry) {
+            webAnswerRetry = false;
             refreshTray();
         }
-        academyTarget = undefined;
-        academyRequest?.abort();
+        webAnswerTarget = undefined;
+        webAnswerRequest?.abort();
         clearTimeout(captureStartTimer);
         captureStarting = false;
         cancelInk();
@@ -302,9 +301,9 @@ async function capture(
     const binding =
         imagePath || mode === "ocr"
             ? Promise.resolve({
-                  message: "请在 Math Academy 题目页开始本次批注",
+                  message: "请在受支持网站的题目页开始本次批注",
               })
-            : academy.bind(point).then(
+            : webAnswers.bind(point).then(
                   (target) => ({ target }),
                   (error: Error) => ({ message: error.message }),
               );
@@ -332,8 +331,8 @@ async function capture(
         );
         const [, bound] = await Promise.all([ready, binding]);
         if (win !== captureWindow) return;
-        academyTarget = "target" in bound ? bound.target : undefined;
-        academyReason = "message" in bound ? bound.message : "";
+        webAnswerTarget = "target" in bound ? bound.target : undefined;
+        webAnswerReason = "message" in bound ? bound.message : "";
         const bounds = win.getBounds();
         if (
             bounds.x !== display.bounds.x ||
@@ -456,8 +455,8 @@ function showCaptureWindow() {
     if (captureSaving) return;
     const win = captureWindow;
     if (!win || win.isDestroyed()) return;
-    if (academyRetry) {
-        academyRetry = false;
+    if (webAnswerRetry) {
+        webAnswerRetry = false;
         refreshTray();
     }
     if (win.isMinimized()) win.restore();
@@ -515,10 +514,10 @@ handle("captureVisibility", (visible) => {
         captureWindow?.hide();
     }
 });
-handle("academyRetryAvailable", () => {
+handle("webAnswerRetryAvailable", () => {
     if (!activeCapture || !captureSaving) return;
     captureSaving = false;
-    academyRetry = true;
+    webAnswerRetry = true;
     refreshTray();
     if (queuedCapture || quitting) {
         queuedCapture = undefined;
@@ -675,26 +674,26 @@ handle("state", () => ({
     shortcutError,
 }));
 handle("captureConfig", () => config.public());
-handle("academyTarget", () =>
-    academyTarget ? "" : academyReason || "未绑定 Math Academy 题目",
+handle("webAnswerTarget", () =>
+    webAnswerTarget ? "" : webAnswerReason || "未绑定网页题目",
 );
-handle("academyLayout", () => academyTarget?.fieldBoxes ?? []);
-handle("openAcademyExtension", async () => {
+handle("webAnswerLayout", () => webAnswerTarget?.fieldBoxes ?? []);
+handle("openWebAnswerExtension", async () => {
     const directory = app.isPackaged
         ? join(process.resourcesPath, "math-academy-extension")
-        : join(runPath, "browser/math-academy");
+        : join(runPath, "browser");
     const error = await shell.openPath(directory);
     if (error) throw Error(error);
 });
-handle("academyFill", async (png, byPosition, detailed) => {
-    const target = academyTarget;
+handle("webAnswerFill", async (png, byPosition, detailed) => {
+    const target = webAnswerTarget;
     if (!activeCapture || !target)
-        throw Error(academyReason || "请重新进入题目批注");
-    if (academyRequest) throw Error("正在填写这道题");
+        throw Error(webAnswerReason || "请重新进入题目批注");
+    if (webAnswerRequest) throw Error("正在填写这道题");
     if (nativeImage.createFromBuffer(decodePng(png)).isEmpty())
         throw Error("笔迹图无效");
     const request = new AbortController();
-    academyRequest = request;
+    webAnswerRequest = request;
     const timer = setTimeout(() => request.abort(), 90000);
     try {
         const context = target.context;
@@ -716,12 +715,15 @@ handle("academyFill", async (png, byPosition, detailed) => {
         );
         if (
             request.signal.aborted ||
-            target !== academyTarget ||
+            target !== webAnswerTarget ||
             !activeCapture
         )
             throw Error("批注已结束，请重新进入原题");
         const recognized = performance.now();
-        const receipt = await academy.fill(target, answers);
+        const receipt = await webAnswers.fill(
+            target,
+            formatWebAnswers(target, answers),
+        );
         return detailed
             ? {
                   ...receipt,
@@ -731,7 +733,7 @@ handle("academyFill", async (png, byPosition, detailed) => {
             : receipt.filled;
     } finally {
         clearTimeout(timer);
-        if (academyRequest === request) academyRequest = undefined;
+        if (webAnswerRequest === request) webAnswerRequest = undefined;
     }
 });
 handle("configure", (input) => {
@@ -795,8 +797,8 @@ else {
                 activeCapture ||
                 captureStarting ||
                 captureSaving ||
-                academyRequest ||
-                academyRetry ||
+                webAnswerRequest ||
+                webAnswerRetry ||
                 inkRequests.size ||
                 updater?.installing ||
                 [...(jobs?.jobs.values() ?? [])].some(
@@ -817,7 +819,7 @@ else {
         }
     });
     app.on("will-quit", () => {
-        academy.close();
+        webAnswers.close();
         for (const reader of frameReaders.values()) reader.stop();
         updater?.dispose();
         retention?.dispose();
@@ -829,7 +831,7 @@ else {
             (process.platform === "win32" || process.platform === "darwin") &&
             (app.isPackaged || !args.testMode || args.academyTest)
         )
-            void academy.start(
+            void webAnswers.start(
                 join(
                     dirname(frameHelper),
                     process.platform === "darwin"
@@ -960,7 +962,7 @@ else {
         tray = new Tray(icon);
         refreshTray();
         tray.on("click", () =>
-            academyRetry ? showCaptureWindow() : showPanel(),
+            webAnswerRetry ? showCaptureWindow() : showPanel(),
         );
         screen.on("display-removed", (_, display) => {
             frameReaders.get(display.id)?.stop();

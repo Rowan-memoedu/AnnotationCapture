@@ -1,6 +1,5 @@
-import { academyQuestion } from "./question.mjs";
+import { siteAdapter, siteMatches } from "./sites.mjs";
 
-const sites = ["https://mathacademy.com/*", "https://www.mathacademy.com/*"];
 let port;
 let binding;
 
@@ -8,14 +7,15 @@ async function activeTab() {
     const [tab] = await chrome.tabs.query({
         active: true,
         lastFocusedWindow: true,
-        url: sites,
+        url: siteMatches,
     });
     return tab;
 }
 
 async function execute(message) {
     const tab = await activeTab();
-    if (!tab) throw Error("当前 Chrome 标签页没有 Math Academy 题目");
+    const site = siteAdapter(tab?.url);
+    if (!tab || !site) throw Error("当前浏览器标签页没有受支持的题目");
     if (message.action === "bind") {
         binding = undefined;
         const win = await chrome.windows.get(tab.windowId);
@@ -28,11 +28,11 @@ async function execute(message) {
                     p.x >= win.left + win.width ||
                     p.y >= win.top + win.height))
         )
-            throw Error("请将 Math Academy 题目置于当前屏幕，再开始批注");
+            throw Error("请将原题置于当前屏幕，再开始批注");
         const [frame] = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
             world: "MAIN",
-            func: academyQuestion,
+            func: site.question,
             args: [],
         });
         if (!frame?.result?.snapshot)
@@ -42,23 +42,30 @@ async function execute(message) {
             tabId: tab.id,
             windowId: tab.windowId,
             documentId: frame.documentId,
+            siteId: site.id,
             snapshot: frame.result.snapshot,
         };
-        return { token: binding.token, context: frame.result.fillContext ?? binding.snapshot.context, fieldBoxes: frame.result.fieldBoxes };
+        return {
+            token: binding.token,
+            siteId: binding.siteId,
+            context: frame.result.fillContext ?? binding.snapshot.context,
+            fieldBoxes: frame.result.fieldBoxes,
+        };
     }
     if (
         message.action !== "fill" ||
         !binding ||
         message.token !== binding.token ||
         tab.id !== binding.tabId ||
-        tab.windowId !== binding.windowId
+        tab.windowId !== binding.windowId ||
+        site.id !== binding.siteId
     )
         throw Error("题目或标签页已切换，请重新进入批注");
     const target = { tabId: tab.id, documentIds: [binding.documentId] };
     const [frame] = await chrome.scripting.executeScript({
         target,
         world: "MAIN",
-        func: academyQuestion,
+        func: site.question,
         args: [binding.snapshot, message.answers, message.detailed === true],
     });
     if (!frame?.result?.filled)
@@ -70,6 +77,7 @@ async function connect() {
     if (port) return;
     const tab = await activeTab();
     if (!tab || port) return;
+    // Keep the host ID compatible with already installed desktop versions.
     const channel = chrome.runtime.connectNative(
         "edu.memo.annotationcapture.mathacademy",
     );

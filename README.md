@@ -74,7 +74,7 @@
 
 从[下载页](https://rowan-memoedu.github.io/AnnotationCapture/)领取当前已验证的 Windows x64 ZIP，解压到可写目录后运行 `AnnotationCapture.exe`。运行时已随包提供。Windows 包沿用便携目录与原有登录、设置和归档。
 
-Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验收包，解压后将 `AnnotationCapture.app` 放入用户的「应用程序」。首次截图按 macOS 提示允许屏幕录制。更换临时签名的本机验收包后，若截屏再次提示授权，请按[本机验收说明](docs/product-release.md#mac-本机验收)重新添加当前安装的应用。设置、登录与默认归档位于 `~/Library/Application Support/AnnotationCapture/`，登录凭据使用系统钥匙串保护。Chrome 用户从设置打开 Math Academy 扩展目录，在 Chrome 扩展管理页加载一次，重新打开题目页即可绑定。Windows 和 Mac 共用同一份扩展，填答后由用户点击原站 Submit。
+Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验收包，解压后将 `AnnotationCapture.app` 放入用户的「应用程序」。首次截图按 macOS 提示允许屏幕录制。更换临时签名的本机验收包后，若截屏再次提示授权，请按[本机验收说明](docs/product-release.md#mac-本机验收)重新添加当前安装的应用。设置、登录与默认归档位于 `~/Library/Application Support/AnnotationCapture/`，登录凭据使用系统钥匙串保护。
 
 桌面安装包、网站白板、公式网关的版本记录及维护步骤见[多平台发布](docs/product-release.md)。
 
@@ -132,20 +132,18 @@ Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验�
 
 需要笔、数位板及驱动向 Electron 提供真实压力数据；仅返回固定压力值的设备无法呈现力度变化。自动化验收通过 Electron 的笔事件注入验证压力响应，不等同于所有型号硬件兼容性验证。
 
-## Math Academy 公式输出
+## 网页填答
 
-### 在原题上填写手写答案
+先启动 AnnotationCapture。在设置中点「打开网页填答扩展目录」，或解压 GitHub Release 中的 `*-chrome-edge-extension.zip`。打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`，启用开发者模式，点「加载已解压的扩展程序」，选择含 `manifest.json` 的目录。Windows 和 Mac 使用同一份扩展。更新桌面安装包后，在浏览器扩展管理页重新加载现有扩展即可。若扩展来自独立 ZIP，先用新版 ZIP 更新该目录。
 
-首次使用，在设置中点「打开 Math Academy 扩展目录」。打开 Chrome 的 `chrome://extensions`，启用开发者模式，点「加载已解压的扩展程序」，选择刚打开的目录。扩展只连接 Math Academy 和这台电脑上的批注工具。
-
-1. 在 Chrome 打开一道待作答的 Math Academy Lesson、Review 或 Multistep 题，将鼠标放在题目窗口，按自己的截图批注快捷键。此时读取题干、已印出的公式和空位或选项。
+1. 在 Chrome 或 Edge 打开一道待作答的 Math Academy Lesson、Review 或 Multistep 题，将鼠标放在题目窗口，按截图批注快捷键。此时读取题干、已印出的公式和空位或选项。
 2. 写下最终答案，点「文字识别」与「复制」之间的「提交」。已经圈选笔迹时直接使用选区，否则拖框选出最终答案。
 3. 确定笔迹后，批注窗口立即隐藏，原网页可以继续使用。识别服务结合题面、各空的屏幕相对位置和笔迹，返回逐框答案。填写并回读后，可在网页点击 Submit 判题。
 4. 多空题可以写出完整公式，也可以在网页对应的空位上分别写值，再一起圈选。换题、已有答案变动或识别失败时，笔迹留在批注工具。点击托盘中的「查看填答问题并返回批注」或再按批注快捷键，即可查看原因并重试。
 
-题面以 `[[s1]]` 等标记引用控件。控件描述提供 `id`、`format`（`latex`、`text` 或 `choice`）、已有值 `current` 和可用选项。模型按编号返回各空的值，桌面端将其规范化为一批 `{id, value}`。扩展按编号写入，核对控件实际值和网站记录的待提交答案，再把本次写入的各项作为 `readback` 返回。
+当前提供 Math Academy 站点适配。开发新的站点适配器参见[网页填答开发说明](docs/browser-answers.md)。
 
-### 复制单条公式
+## Math Academy 公式输出
 
 批注后按 `Ctrl+Shift+Enter`，在输出格式中选择“Math Academy 公式”，框选需要输入的一条公式，松开后自动识别。也可在设置中将它设为默认输出格式。结果复制完成后，点击 Math Academy 网页里的公式输入框，再按 `Ctrl+V`，核对显示后自行提交。
 

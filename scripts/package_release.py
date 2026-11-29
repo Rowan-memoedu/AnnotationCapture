@@ -6,8 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
-from product_release import ROOT, SHA, VERSION, check, encoded, file_sha256, read_public
+from product_release import ROOT, SHA, VERSION, check, encoded, extension_asset_name, file_sha256, read_public
 
 BUNDLER = "https://raw.githubusercontent.com/memoedu/GraspMemoEdu/40d7ee0d692e1f0355e308c74a6d83e02bc875c2/scripts/bundle_whiteboard.py"
 
@@ -60,11 +61,23 @@ def main():
     subprocess.run(["git", "archive", "--format=zip", "--prefix=" + prefix + "/",
                     "-o", str(dest / name), args.source], cwd=ROOT, check=True)
     names.append(name)
+    extension_name = extension_asset_name(args.version)
+    subprocess.run(["git", "archive", "--format=zip",
+                    "-o", str(dest / extension_name), args.source, "browser", "LICENSE"], cwd=ROOT, check=True)
+    with ZipFile(dest / extension_name) as extension, ZipFile(dest / names[0]) as windows:
+        browser_files = {name.removeprefix("browser/"): extension.read(name)
+                         for name in extension.namelist() if name.startswith("browser/") and not name.endswith("/")}
+        marker = "resources/math-academy-extension/"
+        bundled_files = {name.split(marker, 1)[1]: windows.read(name)
+                         for name in windows.namelist() if marker in name and not name.endswith("/")}
+        check(browser_files == bundled_files, "Bundled and standalone extensions differ")
+        extension_version = json.loads(browser_files["manifest.json"])["version"]
+    names.append(extension_name)
     sums = {name: file_sha256(dest / name) for name in names}
     (dest / "SHA256SUMS.txt").write_bytes("".join(f"{value}  {name}\n" for name, value in sums.items()).encode())
     info = dict(version=args.version, sourceCommit=args.source, sha256=sums,
                 macDistribution="developer-id" if args.signed_mac else "local-arm64",
-                extensionVersion=json.loads((ROOT / "browser/math-academy/manifest.json").read_text(encoding="utf-8"))["version"])
+                extensionVersion=extension_version)
     if args.signed_mac:
         check(sums.get(receipt["name"]) == receipt["sha256"], "Mac archive changed after assessment")
         info["macGatekeeper"] = receipt["gatekeeper"]

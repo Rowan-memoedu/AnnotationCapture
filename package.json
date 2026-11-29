@@ -12,7 +12,7 @@
         "dev": "npm run build && npm run start",
         "build": "electron-vite -c electron.annotation.config.ts build && node scripts/mathjax-assets.cjs && node scripts/build-screen-frame.cjs",
         "build:whiteboard": "vite build --config whiteboard.vite.config.ts",
-        "test": "vitest run --config vitest.annotation.config.ts",
+        "test": "vitest run --config vitest.annotation.config.ts && node --test scripts/test-browser-extension.mjs",
         "test:gateway": "python -m unittest discover -s gateway -p test_*.py -v",
         "release:win": "npm run build && node scripts/prepare-package.cjs && electron-builder --win zip --x64 -c annotation-builder.config.cjs --publish never",
         "release:mac": "npm run build && node scripts/prepare-package.cjs && electron-builder --mac zip --arm64 -c annotation-builder.config.cjs --publish never",
@@ -21,7 +21,7 @@
         "typecheck": "tsc -p tsconfig.annotation.json",
         "typecheck:upstream": "tsc -b --noEmit --force",
         "format": "biome format --write src/",
-        "lint": "biome check lib/annotation.ts lib/whiteboard.ts lib/annotationIpc.ts lib/ipc.ts src/ShareTypes.d.ts src/main/academyBridge.ts src/main/annotationArchive.ts src/main/annotationAuth.ts src/main/annotationConfig.ts src/main/annotationRetention.ts src/main/annotationStartup.ts src/main/annotationMain.ts src/main/annotationUpdate.ts src/main/captureDefaults.ts src/main/formulaJobs.ts src/main/formulaProvider.ts src/main/formulaTypeset.ts src/main/mathAcademy.ts src/main/screenshotSource.ts src/renderer/annotation src/renderer/clip/clip_window.ts tests/annotation",
+        "lint": "biome check lib/annotation.ts lib/whiteboard.ts lib/annotationIpc.ts lib/ipc.ts src/ShareTypes.d.ts src/main/webAnswerBridge.ts src/main/webAnswerFormats.ts src/main/annotationArchive.ts src/main/annotationAuth.ts src/main/annotationConfig.ts src/main/annotationRetention.ts src/main/annotationStartup.ts src/main/annotationMain.ts src/main/annotationUpdate.ts src/main/captureDefaults.ts src/main/formulaJobs.ts src/main/formulaProvider.ts src/main/formulaTypeset.ts src/main/mathAcademy.ts src/main/screenshotSource.ts src/renderer/annotation src/renderer/clip/clip_window.ts tests/annotation",
         "fix": "biome check --write src/"
     },
     "author": {

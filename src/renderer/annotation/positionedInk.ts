@@ -1,4 +1,4 @@
-import type { AcademyFieldBox, PixelRect } from "../../../lib/annotation";
+import type { PixelRect, WebAnswerFieldBox } from "../../../lib/annotation";
 
 type Run = { start: number; end: number };
 const unclear =
@@ -39,7 +39,7 @@ export function locateFieldInk(
     pixels: Uint8ClampedArray,
     width: number,
     height: number,
-    fields: AcademyFieldBox[],
+    fields: WebAnswerFieldBox[],
 ) {
     if (
         fields.length < 2 ||
@@ -52,9 +52,9 @@ export function locateFieldInk(
         )
     )
         throw Error(unclear);
-    const cx = (f: AcademyFieldBox) => f.x + f.width / 2;
-    const cy = (f: AcademyFieldBox) => f.y + f.height / 2;
-    const rows: AcademyFieldBox[][] = [];
+    const cx = (f: WebAnswerFieldBox) => f.x + f.width / 2;
+    const cy = (f: WebAnswerFieldBox) => f.y + f.height / 2;
+    const rows: WebAnswerFieldBox[][] = [];
     for (const field of [...fields].sort((a, b) => cy(a) - cy(b))) {
         const row = rows.at(-1);
         if (
@@ -121,7 +121,7 @@ export function locateFieldInk(
 export function positionedInkPng(
     ink: HTMLCanvasElement,
     rect: PixelRect,
-    fields: AcademyFieldBox[],
+    fields: WebAnswerFieldBox[],
 ) {
     const data = ink
         .getContext("2d")!

@@ -143,6 +143,10 @@ def inspect_asset(asset, version, name):
     return {key: asset[key] for key in ("name","size","digest","browser_download_url")}, sample
 
 
+def extension_asset_name(version):
+    return f"AnnotationCapture-{version}-chrome-edge-extension.zip"
+
+
 def verified_desktop(version, source, public_mac):
     tag = "v" + version
     release = json.loads(read_public(API + "/releases/tags/" + tag))
@@ -151,7 +155,8 @@ def verified_desktop(version, source, public_mac):
     check_tag(tag, source, required=True)
     asset_map = {a["name"]: a for a in release["assets"]}
     prefix = "AnnotationCapture-" + version
-    names = [prefix + "-windows-x64.zip", prefix + "-source.zip", "build-info.json", "SHA256SUMS.txt"]
+    names = [prefix + "-windows-x64.zip", prefix + "-source.zip", extension_asset_name(version),
+             "build-info.json", "SHA256SUMS.txt"]
     if public_mac:
         names.append(prefix + "-macos-arm64.zip")
     assets, samples = [], {}
