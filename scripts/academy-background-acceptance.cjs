@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
 const { _electron } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { isolateWindow, prepareProfile } = require("./acceptance-window.cjs");
 
@@ -20,6 +21,7 @@ async function run() {
         await panel.waitForSelector("#ac-invite-code");
         await isolateWindow(app, panel);
         await app.evaluate(({ ipcMain, nativeImage, screen }) => {
+            let pendingFill;
             const replace = (name, fn) => {
                 ipcMain.removeHandler("annotation:" + name);
                 ipcMain.handle("annotation:" + name, fn);
@@ -30,7 +32,15 @@ async function run() {
                 return { id:d.id, bounds:d.bounds, scaleFactor:d.scaleFactor, png };
             }));
             replace("webAnswerTarget", () => "");
-            replace("webAnswerFill", () => new Promise((resolve, reject) => { globalThis.pendingTestFill = { resolve, reject }; }));
+            replace("webAnswerFill", () => new Promise((resolve, reject) => { pendingFill = { resolve, reject }; }));
+            ipcMain.handle("test:pending", () => !!pendingFill);
+            ipcMain.handle("test:completeFill", (_event, fail) => {
+                if (!pendingFill) throw Error("No pending fill");
+                const { resolve, reject } = pendingFill;
+                pendingFill = undefined;
+                if (fail) reject(Error("test failure"));
+                else resolve(1);
+            });
         });
         const opened = app.waitForEvent("window");
         const capture = () => panel.evaluate(() => require("electron").ipcRenderer.invoke("annotation:capture", "full"));
@@ -51,14 +61,20 @@ async function run() {
                 await canvas.mouse.move(b.x+1,b.y+1); await canvas.mouse.down();
                 await canvas.mouse.move(b.x+b.width-1,b.y+b.height-1,{steps:4}); await canvas.mouse.up();
             }
-            await panel.waitForFunction(async () => !!(await require("electron").ipcRenderer.invoke("test:pending")));
+            const deadline = Date.now() + 5000;
+            while (!(await panel.evaluate(() => require("electron").ipcRenderer.invoke("test:pending")))) {
+                assert.ok(Date.now() < deadline, "Expected a pending fill");
+                await delay(50);
+            }
             assert.equal(await win.evaluate(w=>w.isVisible()), false);
             assert.equal(await canvas.locator("#ac-submitting").count(), 0);
             assert.equal(await selection.count(), 0);
         };
-        await app.evaluate(({ipcMain}) => ipcMain.handle("test:pending",()=>!!globalThis.pendingTestFill));
+        const completeFill = fail => panel.evaluate(
+            fail => require("electron").ipcRenderer.invoke("test:completeFill", fail), fail,
+        );
         await attempt();
-        await app.evaluate(() => { globalThis.pendingTestFill.reject(Error("test failure")); delete globalThis.pendingTestFill; });
+        await completeFill(true);
         await canvas.waitForFunction(() => document.querySelector("#ac-capture-status")?.textContent.includes("test failure"));
         assert.equal(await win.evaluate(w=>w.isVisible()), false);
         await capture();
@@ -66,7 +82,7 @@ async function run() {
         assert.equal(await win.evaluate(w=>w.isVisible()), true);
         await attempt(true);
         const closed = canvas.waitForEvent("close");
-        await app.evaluate(() => globalThis.pendingTestFill.resolve(1));
+        await completeFill(false);
         await closed;
         console.log("Verified a hidden native window during fill, silent failure, explicit retry and successful completion");
     } finally {
