@@ -1,5 +1,6 @@
-param([ValidateSet('Prepare','Apply')][string]$Mode,[Parameter(Mandatory=$true)][string]$RequestPath)
+param([ValidateSet('Prepare','Apply','ResolveProfile')][string]$Mode,[string]$RequestPath,[string]$ApplicationRoot)
 $ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $env:PSModulePath=Join-Path $PSHOME 'Modules'
 Import-Module Microsoft.PowerShell.Utility,Microsoft.PowerShell.Management
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -7,6 +8,81 @@ function Full([string]$p) { [IO.Path]::GetFullPath($p).TrimEnd('\') }
 function Within([string]$p,[string]$root) { (Full $p).StartsWith((Full $root)+'\',[StringComparison]::OrdinalIgnoreCase) }
 function Hash([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
 function JsonWrite([string]$p,$value) { [IO.File]::WriteAllText($p,($value|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false)) }
+function ProfileFile([string]$root) {
+    $identity=("$env:USERDOMAIN\$env:USERNAME").ToLowerInvariant()
+    $hasher=[Security.Cryptography.SHA256]::Create()
+    try { $key=[BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-','').Substring(0,24).ToLowerInvariant() }
+    finally { $hasher.Dispose() }
+    Join-Path $root "annotation-profile-$key.json"
+}
+function ReadProfileArgument([string]$arguments) {
+    if ($arguments -match '(?:^|\s)--userData\s+(?:"([^"]+)"|(\S+))') {
+        $candidate=if ($Matches[1]) {$Matches[1]} else {$Matches[2]}
+        if ([IO.Path]::IsPathRooted($candidate)) { Full $candidate }
+    }
+}
+function ResolveInstalledProfile([string]$root) {
+    $exe=Join-Path $root 'AnnotationCapture.exe'
+    $binding=ProfileFile $root
+    if (Test-Path -LiteralPath $binding -PathType Leaf) {
+        $profile=Get-Content -LiteralPath $binding -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (!$profile.dataRoot -or ![IO.Path]::IsPathRooted([string]$profile.dataRoot)) { throw 'Invalid installed profile binding' }
+        return Full $profile.dataRoot
+    }
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $task=Get-ScheduledTask -TaskName "AnnotationCapture-Logon-$sid" -ErrorAction SilentlyContinue
+    $links=@()
+    if ($task -and $task.Description -eq 'AnnotationCapture managed login startup v1' -and
+        @($task.Actions).Count -eq 1 -and $task.Actions.Execute -eq $exe) {
+        $links+=ReadProfileArgument $task.Actions.Arguments
+    }
+    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'AnnotationCapture.lnk'
+    if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+        $link=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+        if ($link.TargetPath -eq $exe) { $links+=ReadProfileArgument $link.Arguments }
+    }
+    $roots=@($links | Where-Object { $_ } | Sort-Object -Unique)
+    if ($roots.Count -gt 1) { throw 'Existing startup entries disagree about the original data directory' }
+    if ($roots.Count -eq 1) { return $roots[0] }
+    return $null
+}
+function VerifyProfile($request,[string]$appRoot,[string]$dataRoot) {
+    if (!$request.archiveRoot -or ![IO.Path]::IsPathRooted([string]$request.archiveRoot)) { throw 'Invalid archive root' }
+    $bound=ResolveInstalledProfile $appRoot
+    if (($bound -and $bound -ne $dataRoot) -or (!$bound -and !$request.testMode)) {
+        throw 'Cannot confirm the original installed data directory'
+    }
+    $settingsFile=Join-Path $dataRoot 'annotation-settings.json'
+    if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {
+        $settings=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($settings.archiveRoot -and (Full $settings.archiveRoot) -ne (Full $request.archiveRoot)) { throw 'Archive root differs from the original profile' }
+    }
+}
+function ArchiveEntries([string]$directory,[string]$prefix='') {
+    foreach ($entry in Get-ChildItem -LiteralPath $directory -Force) {
+        $relative=$prefix+$entry.Name
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { "link:${relative}" }
+        elseif ($entry.PSIsContainer) {
+            "dir:${relative}"
+            ArchiveEntries $entry.FullName ($relative+'/')
+        } else { "file:${relative}:$($entry.Length)" }
+    }
+}
+function ProfileSnapshot([string]$dataRoot,[string]$archive) {
+    $files=@{}
+    foreach ($name in @('annotation-settings.json','config.json')) {
+        $path=Join-Path $dataRoot $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { $files[$name]=Hash $path }
+    }
+    $loggedIn=$false
+    if ($files.ContainsKey('annotation-settings.json')) {
+        $settings=Get-Content -LiteralPath (Join-Path $dataRoot 'annotation-settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $loggedIn=[bool]$settings.encryptedSession
+    }
+    $exists=Test-Path -LiteralPath $archive -PathType Container
+    $entries=if ($exists) { ArchiveEntries $archive | Sort-Object -CaseSensitive } else { @() }
+    @{files=$files;loggedIn=$loggedIn;archiveExists=$exists;entries=(ConvertTo-Json -Compress -InputObject @($entries))}
+}
 function AssertNoLinks([string]$p,[string]$root) {
     $current=Full $p
     while((Within $current $root)-or $current -eq (Full $root)) {
@@ -17,7 +93,7 @@ function AssertNoLinks([string]$p,[string]$root) {
 function SafeRelative([string]$name) {
     if(!$name -or $name.Length -gt 220 -or $name -match '[^a-zA-Z0-9_./-]' -or $name -match '(^/|//|(^|/)\.{1,2}(/|$)|[. ](/|$))') { throw 'Unsafe package path' }
     foreach($part in $name.Split('/')) { if($part -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)'){throw 'Reserved package path'} }
-    if($name -match '^(AnnotationCapture-data|Archive|Updates)(/|$)' -or $name -match '(^|/)(config.json|annotation-settings.json|preferences.json|\.env[^/]*)$'){throw 'User data in package'}
+    if($name -match '^(AnnotationCapture-data|Archive|Updates)(/|$)' -or $name -match '(^|/)(config.json|annotation-settings.json|annotation-profile-[a-f0-9]+\.json|preferences.json|\.env[^/]*)$'){throw 'User data in package'}
 }
 function Manifest([string]$file) {
     $m=Get-Content -LiteralPath $file -Raw -Encoding UTF8|ConvertFrom-Json
@@ -34,6 +110,11 @@ function Manifest([string]$file) {
 function ValidateFiles($m,[string]$root) {
     foreach($e in $m.files){$p=Join-Path $root $e.path;AssertNoLinks $p $root;if(!(Test-Path -LiteralPath $p -PathType Leaf) -or (Get-Item -LiteralPath $p).Length -ne $e.size -or (Hash $p) -ne $e.sha256){throw ('Program verification failed: '+$e.path)}}
 }
+if ($Mode -eq 'ResolveProfile') {
+    $resolved=ResolveInstalledProfile (Full $ApplicationRoot)
+    [Console]::WriteLine((ConvertTo-Json -Compress -InputObject $resolved))
+    exit 0
+}
 $request=Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8|ConvertFrom-Json
 $transaction=Full $request.transaction;$appRoot=Full $request.appRoot;$dataRoot=Full $request.dataRoot
 $updates=Join-Path $dataRoot 'Updates';$payload=Join-Path $transaction 'payload';$rollback=Join-Path $transaction 'rollback'
@@ -41,6 +122,7 @@ $receipt=Join-Path $transaction 'receipt.json';$exe=Join-Path $appRoot 'Annotati
 if(!(Within $transaction $updates) -or (Full $RequestPath) -ne (Join-Path $transaction 'request.json') -or $appRoot -eq [IO.Path]::GetPathRoot($appRoot).TrimEnd('\')){throw 'Invalid update root'}
 foreach($p in @($appRoot,$transaction)){AssertNoLinks $p $p}
 if($request.version -notmatch '^\d+\.\d+\.\d+$' -or $request.sha256 -notmatch '^[a-f0-9]{64}$' -or (Full $request.zip) -ne (Join-Path $transaction 'update.zip')){throw 'Invalid update request'}
+VerifyProfile $request $appRoot $dataRoot
 if(!(Test-Path -LiteralPath $request.zip) -or (Hash $request.zip) -ne $request.sha256){throw 'ZIP hash mismatch'}
 if($Mode -eq 'Prepare') {
     if(Test-Path -LiteralPath $payload){throw 'Payload already exists'}
@@ -81,6 +163,8 @@ foreach($e in $new.files){
 }
 $parent=Get-Process -Id $request.parentPid -ErrorAction SilentlyContinue
 if($parent -and (Full $parent.Path) -ne (Full $exe)){throw 'Parent process changed'}
+$request | Add-Member -NotePropertyName profileGuard -NotePropertyValue 1 -Force
+JsonWrite $RequestPath $request
 JsonWrite (Join-Path $transaction 'worker-ready.json') @{pid=$PID}
 if($parent -and !$parent.WaitForExit(30000)){throw 'Application did not exit; no files changed'}
 $exitDeadline=[DateTime]::UtcNow.AddSeconds(30)
@@ -90,6 +174,7 @@ do {
     if([DateTime]::UtcNow -gt $exitDeadline){throw 'Application processes still running; no files changed'}
     Start-Sleep -Milliseconds 200
 } while($true)
+$continuity=ProfileSnapshot $dataRoot $request.archiveRoot
 Remove-Item -LiteralPath (Join-Path $transaction 'healthy.json') -Force -ErrorAction SilentlyContinue
 $changes=@();$newProcess=$null
 try {
@@ -114,7 +199,15 @@ try {
     }
     $health=Get-Content -LiteralPath $healthy -Raw -Encoding UTF8|ConvertFrom-Json
     if($health.version -ne $new.version -or $health.pid -ne $newProcess.Id){throw 'Health acknowledgement mismatch'}
-    JsonWrite $receipt @{status='installed';version=$new.version;previousVersion=$old.version;changed=$changes.Count;rollback=$rollback;retainUntil=[DateTime]::UtcNow.AddDays(14).ToString('o')}
+    if (!$health.dataRoot -or !$health.archiveRoot -or (Full $health.dataRoot) -ne $dataRoot -or
+        (Full $health.archiveRoot) -ne (Full $request.archiveRoot)) { throw 'Startup used a different data or archive directory' }
+    if ($continuity.loggedIn -and $health.loggedIn -ne $true) { throw 'Existing login could not be restored' }
+    $confirmed=ProfileSnapshot $dataRoot $request.archiveRoot
+    foreach ($name in $continuity.files.Keys) {
+        if ($continuity.files[$name] -ne $confirmed.files[$name]) { throw 'Existing settings changed during startup' }
+    }
+    if ($continuity.archiveExists -ne $confirmed.archiveExists -or $continuity.entries -cne $confirmed.entries) { throw 'Existing archives changed during startup' }
+    JsonWrite $receipt @{status='installed';version=$new.version;previousVersion=$old.version;changed=$changes.Count;rollback=$rollback;retainUntil=[DateTime]::UtcNow.AddDays(14).ToString('o');profileVerified=$true;loginPreserved=$continuity.loggedIn}
     # Only generated files in this verified transaction are removed; rollback remains.
     try { if((Within $payload $transaction) -and (Within $transaction $updates)){AssertNoLinks $payload $transaction;Remove-Item -LiteralPath $payload -Recurse -Force;Remove-Item -LiteralPath $request.zip -Force} } catch { }
 } catch {
