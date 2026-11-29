@@ -21,7 +21,9 @@ npm run release:mac
 
 `scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。安装器只请求空闲的旧版本退出，保留上一个程序包以及用户数据。新程序在后台启动并返回当前版本与运行进程的健康回执后，安装器才登记成功。应用正在使用时先完成当前批注并退出，再运行同一命令。
 
-首次在系统设置允许 AnnotationCapture 录制屏幕后，使用 `scripts/mac-screen-acceptance.cjs` 对实际安装程序验收，只记录显示器和截图尺寸。`scripts/mac-academy-acceptance.cjs` 使用隔离的 Chromium、真实扩展与本机消息连接，在合成题面验证多空读写。两项验收分别接受 `ANNOTATION_EXE` 和 `ANNOTATION_RESOURCES`，`PLAYWRIGHT_MODULE` 指向已有 Playwright 模块。
+在 Mac 桌面解锁时，从当前安装的 AnnotationCapture 发起截屏。苹果屏幕共享可以用来远程操作系统设置，批注工具有独立的录屏权限。更换临时签名的本机验收包后，即使旧开关仍显示开启，新安装包也可能提示需要授权。在「系统设置 → 隐私与安全性 → 录屏与系统录音」中移除旧条目，点「＋」，从用户的「应用程序」目录选中当前的 `~/Applications/AnnotationCapture.app`。如安装器已将旧包移入隔离目录，文件选择器的最近使用记录可能仍指向旧包。重新打开应用后，确认批注画布能显示当前桌面。
+
+保持 Mac 桌面解锁，把 `ANNOTATION_EXE` 指向已安装的 `AnnotationCapture.app/Contents/MacOS/AnnotationCapture`。在本机或 SSH 中执行 `node tests/annotation/mac-installed-screen.cjs`，macOS 会按 Finder 的方式打开应用。验收检查每个显示器都有截图，且至少一幅包含不同明暗的像素。输出只包含版本、显示器数量、截图尺寸和检查结果。`scripts/mac-academy-acceptance.cjs` 通过 `ANNOTATION_RESOURCES` 读取安装包内的扩展和原生连接程序，在隔离的 Chromium 和合成题面上验证多空读写。两项验收都可通过 `PLAYWRIGHT_MODULE` 指定已有的 Playwright 模块。
 
 Mac 正式分发启用时，在 Mac mini 配好 Developer ID 和公证凭据，将 `package.json` 中的 `macDistribution` 从 `local` 改为 `public`。此后维护机同步 `main` 会自动触发 Mac mini 签名和公证，将已验证的 ZIP 放进同版草稿。GitHub 的独立 Mac 运行器复核包内源提交、版本、架构、Developer ID、Gatekeeper 和公证票据。Windows、网页和 Mac 随后一起晋升，下载页显示 Mac 按钮，正式版更新器读取对应版本的 Squirrel.Mac 记录。证书和公证凭据始终留在 Mac mini。
 
