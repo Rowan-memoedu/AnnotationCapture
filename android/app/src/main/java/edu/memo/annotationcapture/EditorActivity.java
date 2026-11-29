@@ -45,8 +45,6 @@ public class EditorActivity extends ComponentActivity {
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
                 @Override public void handleOnBackPressed() { back(); }
             });
-            getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
-            getWindow().getInsetsController().setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
         if (home()) { showWeb("home.html"); return; }
         if ("academy".equals(mode)) { openAcademy(); return; }
@@ -55,6 +53,16 @@ public class EditorActivity extends ComponentActivity {
             if (!frame.isFile()) throw new IOException("此次截图已失效，请重新截图");
             showWeb("capture.html?mode=" + ("region".equals(mode) ? "region" : "full"));
         } catch (Exception error) { failure(error.getMessage()); }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || !editor) return;
+        WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars != null) {
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.systemBars());
+        }
     }
 
     private void openAcademy() {
