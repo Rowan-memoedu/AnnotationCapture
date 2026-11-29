@@ -39,6 +39,7 @@ type StoredConfig = {
     scribbleEnabled: boolean;
     showMagnifier: boolean;
     outputFormat: OutputFormat;
+    calculatorDecimalPlaces: number;
     ocrProvider?: OcrProvider;
     formulaFont: FormulaFont;
     lassoRule: LassoRule;
@@ -65,6 +66,7 @@ export class AnnotationConfig {
             scribbleEnabled: true,
             showMagnifier: false,
             outputFormat: "latex",
+            calculatorDecimalPlaces: 3,
             formulaFont: "stix2",
             lassoRule: "intersect",
             archiveRetentionDays: 7,
@@ -89,6 +91,8 @@ export class AnnotationConfig {
             }
         }
         this.config.whiteboard = whiteboardSettings(this.config.whiteboard);
+        if (!validDecimalPlaces(this.config.calculatorDecimalPlaces))
+            this.config.calculatorDecimalPlaces = 3;
         if (
             this.config.ocrProvider !== undefined &&
             !ocrProviders.includes(this.config.ocrProvider)
@@ -128,6 +132,7 @@ export class AnnotationConfig {
             scribbleEnabled: this.config.scribbleEnabled,
             showMagnifier: this.config.showMagnifier,
             outputFormat: this.config.outputFormat,
+            calculatorDecimalPlaces: this.config.calculatorDecimalPlaces,
             ocrProvider: this.config.ocrProvider,
             formulaFont: this.config.formulaFont,
             lassoRule: this.config.lassoRule,
@@ -200,6 +205,11 @@ export class AnnotationConfig {
         )
             throw new Error("识别输出格式无效");
         if (
+            input.calculatorDecimalPlaces !== undefined &&
+            !validDecimalPlaces(input.calculatorDecimalPlaces)
+        )
+            throw new Error("小数位数须为 0 到 14");
+        if (
             input.ocrProvider !== undefined &&
             !ocrProviders.includes(input.ocrProvider)
         )
@@ -228,6 +238,9 @@ export class AnnotationConfig {
                 input.scribbleEnabled ?? this.config.scribbleEnabled,
             showMagnifier: input.showMagnifier ?? this.config.showMagnifier,
             outputFormat: input.outputFormat ?? this.config.outputFormat,
+            calculatorDecimalPlaces:
+                input.calculatorDecimalPlaces ??
+                this.config.calculatorDecimalPlaces,
             ocrProvider: input.ocrProvider ?? this.config.ocrProvider,
             formulaFont: input.formulaFont ?? this.config.formulaFont,
             lassoRule: input.lassoRule ?? this.config.lassoRule,
@@ -259,4 +272,8 @@ export class AnnotationConfig {
         renameSync(temporary, this.file);
         this.config = next;
     }
+}
+
+function validDecimalPlaces(value: number) {
+    return Number.isInteger(value) && value >= 0 && value <= 14;
 }

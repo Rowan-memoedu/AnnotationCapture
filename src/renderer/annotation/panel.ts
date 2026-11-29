@@ -200,6 +200,14 @@ const ocrProvider = ele("select")
         ele("option").attr({ value: "openai" }).add("OpenAI"),
         ele("option").attr({ value: "deepseek" }).add("DeepSeek"),
     ]);
+const calculatorDecimalPlaces = ele("input").class("ac-field").attr({
+    id: "ac-calculator-decimal-places",
+    type: "number",
+    min: "0",
+    max: "14",
+    step: "1",
+    required: true,
+});
 const ocrProviderSetting = ele("label")
     .style({ display: "none", flexDirection: "column", gap: "6px" })
     .add([t("识别服务"), ocrProvider]);
@@ -414,6 +422,10 @@ root.add([
                 .add([showMagnifier, t("批注时显示放大框")]),
             p(t("默认识别输出格式")),
             outputFormat,
+            ele("label")
+                .attr({ htmlFor: "ac-calculator-decimal-places" })
+                .add(t("计算器小数位数")),
+            calculatorDecimalPlaces,
             ocrProviderSetting,
             whiteboardOptions,
             action("打开网页填答扩展目录", "ac-web-answer-extension", () =>
@@ -421,7 +433,7 @@ root.add([
             ),
             p(
                 t(
-                    "首次使用时，在 Chrome 或 Edge 的扩展管理页加载此目录。在题目页开始批注后，点击「提交」即可填写原题。识别服务会收到选中笔迹、题干和答题框格式。",
+                    "首次使用时，在 Chrome 或 Edge 的扩展管理页加载此目录。在题目页开始批注后，点击「提交」识别全屏笔迹。悬停可改用区域选择或保留小数。",
                 ),
             ),
             p(
@@ -483,6 +495,8 @@ root.add([
                                 showMagnifier: showMagnifier.el.checked,
                                 outputFormat: outputFormat.el
                                     .value as OutputFormat,
+                                calculatorDecimalPlaces:
+                                    calculatorDecimalPlaces.el.valueAsNumber,
                                 ocrProvider: ocrProvider.el.disabled
                                     ? undefined
                                     : (ocrProvider.el.value as OcrProvider),
@@ -638,6 +652,9 @@ async function refresh(settings = false) {
         lassoRule.el.value = state.config.lassoRule;
         showMagnifier.el.checked = state.config.showMagnifier;
         outputFormat.el.value = state.config.outputFormat;
+        calculatorDecimalPlaces.el.value = String(
+            state.config.calculatorDecimalPlaces,
+        );
         summary.el.textContent = `${state.config.fullShortcut || t("点击按钮开始")} ${t("全屏批注")} · ${state.config.shortcut || t("点击按钮开始")} ${t("区域截图")} · ${t("Esc / Ctrl+Enter 归档退出；Ctrl+Shift+Enter 选择公式")}`;
         if (state.shortcutError) notice.el.textContent = state.shortcutError;
     }

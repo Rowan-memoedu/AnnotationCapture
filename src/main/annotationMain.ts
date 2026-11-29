@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -18,7 +19,12 @@ import {
     Tray,
 } from "electron";
 import minimist from "minimist";
-import type { CaptureMode } from "../../lib/annotation";
+import {
+    type CaptureMode,
+    type WebAnswer,
+    webAnswerImageBoxes,
+    webAnswerModes,
+} from "../../lib/annotation";
 import { handle } from "../../lib/annotationIpc";
 import { mainOn, mainSend } from "../../lib/ipc";
 import Store from "../../lib/store/store";
@@ -34,7 +40,8 @@ import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
 import { screenshotSource } from "./screenshotSource";
 import { WebAnswerBridge, type WebAnswerTarget } from "./webAnswerBridge";
-import { formatWebAnswers } from "./webAnswerFormats";
+import { calculateWebAnswers, formatWebAnswers } from "./webAnswerFormats";
+import { warmWhiteboardCalculator } from "./whiteboardCalculator";
 
 app.setName("AnnotationCapture");
 const args = minimist(process.argv.slice(1));
@@ -66,6 +73,9 @@ const webAnswers = new WebAnswerBridge();
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
 let webAnswerRequest: AbortController | undefined;
+let recognizedWebAnswer:
+    | { id: string; target: WebAnswerTarget; answers: WebAnswer[] }
+    | undefined;
 let webAnswerRetry = false;
 let panel: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -235,6 +245,7 @@ function prepareCaptureWindow() {
             refreshTray();
         }
         webAnswerTarget = undefined;
+        recognizedWebAnswer = undefined;
         webAnswerRequest?.abort();
         clearTimeout(captureStartTimer);
         captureStarting = false;
@@ -332,6 +343,7 @@ async function capture(
         const [, bound] = await Promise.all([ready, binding]);
         if (win !== captureWindow) return;
         webAnswerTarget = "target" in bound ? bound.target : undefined;
+        if (webAnswerTarget) void warmWhiteboardCalculator().catch(() => {});
         webAnswerReason = "message" in bound ? bound.message : "";
         const bounds = win.getBounds();
         if (
@@ -675,9 +687,19 @@ handle("state", () => ({
 }));
 handle("captureConfig", () => config.public());
 handle("webAnswerTarget", () =>
-    webAnswerTarget ? "" : webAnswerReason || "未绑定网页题目",
+    webAnswerTarget
+        ? {
+              boxes: webAnswerTarget.fieldBoxes,
+              displays: screen
+                  .getAllDisplays()
+                  .map(({ id, bounds, scaleFactor }) => ({
+                      id,
+                      bounds,
+                      scaleFactor,
+                  })),
+          }
+        : { reason: webAnswerReason || "未绑定网页题目" },
 );
-handle("webAnswerLayout", () => webAnswerTarget?.fieldBoxes ?? []);
 handle("openWebAnswerExtension", async () => {
     const directory = app.isPackaged
         ? join(process.resourcesPath, "math-academy-extension")
@@ -685,56 +707,73 @@ handle("openWebAnswerExtension", async () => {
     const error = await shell.openPath(directory);
     if (error) throw Error(error);
 });
-handle("webAnswerFill", async (png, byPosition, detailed) => {
+handle("webAnswerRecognize", async ({ png, rect, screenId, mode }) => {
     const target = webAnswerTarget;
     if (!activeCapture || !target)
         throw Error(webAnswerReason || "请重新进入题目批注");
     if (webAnswerRequest) throw Error("正在填写这道题");
-    if (nativeImage.createFromBuffer(decodePng(png)).isEmpty())
+    if (!webAnswerModes.includes(mode)) throw Error("无效的答案转换格式");
+    const image = nativeImage.createFromBuffer(decodePng(png));
+    const size = image.getSize();
+    if (
+        image.isEmpty() ||
+        rect.width !== size.width ||
+        rect.height !== size.height
+    )
         throw Error("笔迹图无效");
+    recognizedWebAnswer = undefined;
     const request = new AbortController();
     webAnswerRequest = request;
-    const timer = setTimeout(() => request.abort(), 90000);
+    const timer = setTimeout(() => request.abort(), 45000);
     try {
-        const context = target.context;
-        const labels =
-            "Each printed label (s1, s2, etc.) identifies the target field. Transcribe only the handwriting beside each label into that field.\n";
-        if (
-            byPosition &&
-            (!target.fieldBoxes?.length ||
-                context.question.length + labels.length > 16000)
-        )
-            throw Error("无法按空位核对本题，请选择完整答案方式");
-        const started = performance.now();
+        const display = screen
+            .getAllDisplays()
+            .find((entry) => entry.id === screenId);
+        const fieldBoxes = display
+            ? webAnswerImageBoxes(target.fieldBoxes, display, rect)
+            : [];
         const answers = await auth.recognizeFields(
             png,
-            byPosition
-                ? { ...context, question: labels + context.question }
-                : context,
+            target.context,
             request.signal,
+            fieldBoxes,
+            mode !== "latex",
         );
+        const converted =
+            mode === "latex"
+                ? formatWebAnswers(target, answers)
+                : await calculateWebAnswers(
+                      target,
+                      answers,
+                      mode === "calculatorDecimal"
+                          ? config.public().calculatorDecimalPlaces
+                          : undefined,
+                  );
         if (
             request.signal.aborted ||
             target !== webAnswerTarget ||
             !activeCapture
         )
             throw Error("批注已结束，请重新进入原题");
-        const recognized = performance.now();
-        const receipt = await webAnswers.fill(
-            target,
-            formatWebAnswers(target, answers),
-        );
-        return detailed
-            ? {
-                  ...receipt,
-                  recognitionMs: recognized - started,
-                  browserMs: performance.now() - recognized,
-              }
-            : receipt.filled;
+        const id = randomUUID();
+        recognizedWebAnswer = { id, target, answers: converted };
+        return id;
     } finally {
         clearTimeout(timer);
         if (webAnswerRequest === request) webAnswerRequest = undefined;
     }
+});
+handle("webAnswerFill", async (id) => {
+    const recognized = recognizedWebAnswer;
+    if (
+        !activeCapture ||
+        !recognized ||
+        recognized.id !== id ||
+        recognized.target !== webAnswerTarget
+    )
+        throw Error("批注已结束，请重新进入原题");
+    recognizedWebAnswer = undefined;
+    return webAnswers.fill(recognized.target, recognized.answers);
 });
 handle("configure", (input) => {
     const rollback = registerShortcuts(input);
@@ -894,6 +933,7 @@ else {
                 writeText: (text) => clipboard.writeText(text),
             },
             changed,
+            () => config.public().calculatorDecimalPlaces,
         );
         updater = new AnnotationUpdater({
             dataRoot,

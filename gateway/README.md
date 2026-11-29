@@ -41,6 +41,8 @@ node scripts/gateway-admin.cjs configure-provider
 
 桌面显式公式格式与网站圈选公式传入 `formulaMode: "shared"`。网关优先用已配置的 DeepSeek Flash 非推理模式转写一次 LaTeX，在本地派生行内公式、Markdown 公式和计算器表达式。未配置 DeepSeek 时，该模式使用网关默认提供方。整页空白检测使用单独的并发名额。
 
+网页填答的 `/answer-fields` 接收批注笔迹、题目模板和空位描述。新版桌面可传入 `fieldBoxes`，用识别图内的 0–1000 坐标定位空位。请求带 `includeCalculation: true` 时，网关从返回的数学表达式派生计算器语法。CAS 化简和小数舍入在桌面完成，模型请求沿用同一份识别提示。
+
 ## 部署和限额
 
 `node scripts/gateway-deploy.cjs` 打包有哈希清单的网关源码，经已登记的服务器维护 staging 入口验证后安装。安装前检查原有学习服务，新增独立 nginx snippet；健康检查失败时恢复原配置和网关代码。此入口针对当前受管理服务器布局，不是任意主机的一键安装器。

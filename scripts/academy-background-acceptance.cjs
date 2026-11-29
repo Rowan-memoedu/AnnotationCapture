@@ -31,15 +31,18 @@ async function run() {
                 const png = nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 255), { width, height }).toDataURL();
                 return { id:d.id, bounds:d.bounds, scaleFactor:d.scaleFactor, png };
             }));
-            replace("webAnswerTarget", () => "");
-            replace("webAnswerFill", () => new Promise((resolve, reject) => { pendingFill = { resolve, reject }; }));
-            ipcMain.handle("test:pending", () => !!pendingFill);
+            replace("webAnswerTarget", () => ({}));
+            replace("webAnswerRecognize", (_event, request) => new Promise((resolve, reject) => {
+                pendingFill = { resolve, reject, mode: request.mode, rect: request.rect };
+            }));
+            replace("webAnswerFill", () => ({ filled: 1 }));
+            ipcMain.handle("test:pending", () => pendingFill?.mode);
             ipcMain.handle("test:completeFill", (_event, fail) => {
                 if (!pendingFill) throw Error("No pending fill");
                 const { resolve, reject } = pendingFill;
                 pendingFill = undefined;
                 if (fail) reject(Error("test failure"));
-                else resolve(1);
+                else resolve("fixture-recognition");
             });
         });
         const opened = app.waitForEvent("window");
@@ -52,20 +55,31 @@ async function run() {
         await canvas.mouse.move(220, 180); await canvas.mouse.down();
         await canvas.mouse.move(280, 220, { steps:8 }); await canvas.mouse.up();
         const win = await app.browserWindow(canvas);
-        const attempt = async (direct = false) => {
-            await canvas.locator("#tool_web_answer_submit").click(direct ? {modifiers:["Shift"]} : {});
+        const attempt = async (mode) => {
+            const submit = canvas.locator("#tool_web_answer_submit");
+            if (mode === "latex") await submit.click();
+            else {
+                await submit.hover();
+                await canvas.locator(mode === "calculatorDecimal" ? "#ac-submit-decimal" : "#ac-submit-region").click();
+            }
             const selection = canvas.locator("#ac-selection");
-            if (!direct) {
+            if (mode === "calculatorCas") {
                 await selection.waitFor();
+                assert.deepEqual(await canvas.locator("#ac-output-format option").allTextContents(),
+                    ["普通数学公式", "CAS 化简", "Calculate（保留小数）"]);
+                assert.equal(await canvas.locator("#ac-answer-placement").count(), 0);
+                await canvas.locator("#ac-output-format").selectOption(mode);
                 const b = await selection.boundingBox();
                 await canvas.mouse.move(b.x+1,b.y+1); await canvas.mouse.down();
                 await canvas.mouse.move(b.x+b.width-1,b.y+b.height-1,{steps:4}); await canvas.mouse.up();
             }
             const deadline = Date.now() + 5000;
-            while (!(await panel.evaluate(() => require("electron").ipcRenderer.invoke("test:pending")))) {
+            let pending;
+            while (!(pending = await panel.evaluate(() => require("electron").ipcRenderer.invoke("test:pending")))) {
                 assert.ok(Date.now() < deadline, "Expected a pending fill");
                 await delay(50);
             }
+            assert.equal(pending, mode);
             assert.equal(await win.evaluate(w=>w.isVisible()), false);
             assert.equal(await canvas.locator("#ac-submitting").count(), 0);
             assert.equal(await selection.count(), 0);
@@ -73,14 +87,19 @@ async function run() {
         const completeFill = fail => panel.evaluate(
             fail => require("electron").ipcRenderer.invoke("test:completeFill", fail), fail,
         );
-        await attempt();
+        await attempt("calculatorCas");
         await completeFill(true);
         await canvas.waitForFunction(() => document.querySelector("#ac-capture-status")?.textContent.includes("test failure"));
         assert.equal(await win.evaluate(w=>w.isVisible()), false);
         await capture();
         await canvas.locator("#ac-capture-status.ac-error").waitFor();
         assert.equal(await win.evaluate(w=>w.isVisible()), true);
-        await attempt(true);
+        await attempt("latex");
+        await completeFill(true);
+        await canvas.waitForFunction(() => document.querySelector("#ac-capture-status")?.textContent.includes("test failure"));
+        await capture();
+        await canvas.locator("#ac-capture-status.ac-error").waitFor();
+        await attempt("calculatorDecimal");
         const closed = canvas.waitForEvent("close");
         await completeFill(false);
         await closed;

@@ -133,6 +133,46 @@ body input {
     transition: var(--transition);
 }
 
+#ac-submit-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: calc(var(--bar-size) / 6);
+    width: max-content;
+    height: auto;
+    box-shadow: var(--shadow);
+    color: inherit;
+}
+#ac-submit-menu:not(:popover-open) {
+    display: none;
+}
+#ac-submit-menu:popover-open {
+    display: flex;
+}
+#ac-submit-menu button {
+    min-height: var(--bar-size);
+    padding: 0 10px;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    white-space: nowrap;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+#ac-submit-menu button:hover {
+    background: var(--hover-color);
+}
+#ac-submit-menu button:active {
+    transform: var(--button-active);
+}
+:is(#tool_web_answer_submit, #ac-submit-menu button):focus-visible {
+    outline: 2px solid var(--ac-focus-color);
+    outline-offset: -2px;
+}
+
 #tool_screens {
     cursor: default !important;
 }

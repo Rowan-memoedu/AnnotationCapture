@@ -29,12 +29,13 @@ async function execute(message) {
                     p.y >= win.top + win.height))
         )
             throw Error("请将原题置于当前屏幕，再开始批注");
-        const [frame] = await chrome.scripting.executeScript({
+        const [frames, zoom] = await Promise.all([chrome.scripting.executeScript({
             target: { tabId: tab.id },
             world: "MAIN",
             func: site.question,
             args: [],
-        });
+        }), chrome.tabs.getZoom(tab.id)]);
+        const [frame] = frames;
         if (!frame?.result?.snapshot)
             throw Error(frame?.result?.error || "当前题目未提供可填写的控件");
         binding = {
@@ -45,11 +46,20 @@ async function execute(message) {
             siteId: site.id,
             snapshot: frame.result.snapshot,
         };
+        const {viewport, fieldBoxes} = frame.result;
+        const inset = viewport ? Math.max(0, (win.width - viewport.width * zoom) / 2) : 0;
         return {
             token: binding.token,
             siteId: binding.siteId,
             context: frame.result.fillContext ?? binding.snapshot.context,
-            fieldBoxes: frame.result.fieldBoxes,
+            fieldBoxSpace: viewport ? "screen" : undefined,
+            fieldBoxes: viewport && fieldBoxes?.map(box => ({
+                id: box.id,
+                x: win.left + inset + box.x * zoom,
+                y: win.top + win.height - inset - (viewport.height - box.y) * zoom,
+                width: box.width * zoom,
+                height: box.height * zoom,
+            })),
         };
     }
     if (

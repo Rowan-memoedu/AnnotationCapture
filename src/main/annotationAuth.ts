@@ -4,7 +4,8 @@ import {
     type LoginState,
     type OcrProvider,
     ocrProviders,
-    type WebAnswer,
+    type RecognizedWebAnswer,
+    type WebAnswerImageBox,
     type WebQuestionContext,
 } from "../../lib/annotation";
 import {
@@ -269,7 +270,9 @@ export class AnnotationAuth {
         png: string,
         context: WebQuestionContext,
         signal: AbortSignal,
-    ): Promise<WebAnswer[]> {
+        fieldBoxes: WebAnswerImageBox[] = [],
+        includeCalculation = false,
+    ): Promise<RecognizedWebAnswer[]> {
         const session = this.config.session();
         if (!session) throw Error("请先使用邀请码登录");
         const response = await this.request(`${this.baseUrl}/answer-fields`, {
@@ -280,7 +283,12 @@ export class AnnotationAuth {
                 Authorization: `Bearer ${session.token}`,
                 "Content-Type": "application/json",
             },
-            body: JSON.stringify({ png, context }),
+            body: JSON.stringify({
+                png,
+                context,
+                ...(fieldBoxes.length ? { fieldBoxes } : {}),
+                ...(includeCalculation ? { includeCalculation } : {}),
+            }),
         });
         if (this.config.session()?.token !== session.token)
             throw Error("登录状态已变化，请重新识别");
@@ -307,7 +315,7 @@ export class AnnotationAuth {
             result.answers.length !== remaining.size
         )
             throw Error("识别结果没有覆盖全部空位");
-        return result.answers.map((entry: WebAnswer) => {
+        return result.answers.map((entry: RecognizedWebAnswer) => {
             const field = remaining.get(entry?.id);
             const value = entry?.value;
             if (
@@ -319,7 +327,18 @@ export class AnnotationAuth {
             )
                 throw Error("识别结果与网页控件不匹配");
             remaining.delete(field.id);
-            return { id: field.id, value: value.trim() };
+            const calculation = entry.calculation;
+            return {
+                id: field.id,
+                value: value.trim(),
+                ...(includeCalculation &&
+                field.format !== "choice" &&
+                typeof calculation === "string" &&
+                calculation.trim() &&
+                calculation.length <= 1024
+                    ? { calculation }
+                    : {}),
+            };
         });
     }
     provider(): FormulaProvider | null {

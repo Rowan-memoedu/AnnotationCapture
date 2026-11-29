@@ -3525,11 +3525,72 @@ for (const [id, { el }] of Object.entries(toolsX)) {
 const webAnswerSubmit = button(t("提交"))
     .attr({
         id: "tool_web_answer_submit",
-        title: t("填写网页原题（仅有答案笔迹时，Shift + 点击直接填写）"),
+        title: t("识别全屏批注并填写网页原题"),
         ariaLabel: t("提交"),
     })
-    .on("click", (event) => void completion.submitAnswer(event.shiftKey));
+    .on("click", () => submitWebAnswer("latex"))
+    .on("pointerenter", showSubmitMenu)
+    .on("pointerleave", closeSubmitMenuIfIdle)
+    .on("focus", showSubmitMenu)
+    .on("blur", closeSubmitMenuIfIdle);
+webAnswerSubmit.el.setAttribute("aria-controls", "ac-submit-menu");
+webAnswerSubmit.el.setAttribute("aria-expanded", "false");
+const webAnswerMenu = view("x")
+    .attr({
+        id: "ac-submit-menu",
+        popover: "manual",
+        role: "group",
+        ariaLabel: t("提交"),
+    })
+    .class(Class.glassBar)
+    .add([
+        button(t("区域选择"))
+            .attr({ id: "ac-submit-region" })
+            .on("click", () => submitWebAnswer("region")),
+        button(t("保留小数"))
+            .attr({ id: "ac-submit-decimal" })
+            .on("click", () => submitWebAnswer("calculatorDecimal")),
+    ])
+    .on("pointerleave", closeSubmitMenuIfIdle)
+    .on("focusout", closeSubmitMenuIfIdle);
 toolsX.ocr.el.el.after(webAnswerSubmit.el);
+webAnswerSubmit.el.after(webAnswerMenu.el);
+
+function showSubmitMenu() {
+    const menu = webAnswerMenu.el;
+    if (menu.matches(":popover-open")) return;
+    const trigger = webAnswerSubmit.el.getBoundingClientRect();
+    menu.showPopover();
+    const { offsetWidth, offsetHeight } = menu;
+    menu.style.left = `${
+        trigger.right + offsetWidth <= innerWidth
+            ? trigger.right
+            : Math.max(0, trigger.left - offsetWidth)
+    }px`;
+    menu.style.top = `${Math.max(0, Math.min(trigger.top, innerHeight - offsetHeight))}px`;
+    webAnswerSubmit.el.setAttribute("aria-expanded", "true");
+}
+
+function hideSubmitMenu() {
+    if (webAnswerMenu.el.matches(":popover-open"))
+        webAnswerMenu.el.hidePopover();
+    webAnswerSubmit.el.setAttribute("aria-expanded", "false");
+}
+
+function closeSubmitMenuIfIdle() {
+    setTimeout(() => {
+        if (
+            !webAnswerSubmit.el.matches(":hover,:focus-visible") &&
+            !webAnswerMenu.el.matches(":hover,:focus-within")
+        )
+            hideSubmitMenu();
+    }, 120);
+}
+
+function submitWebAnswer(input: Parameters<typeof completion.submitAnswer>[0]) {
+    hideSubmitMenu();
+    void completion.submitAnswer(input);
+}
 
 toolsX.long.el.sv(store.get("广截屏.方向"));
 toolsX.long.el.on("change", () => {
@@ -5361,44 +5422,33 @@ fabricCanvas.on("path:created", ({ path }) => {
     else hisPush();
 });
 const completion = installCompletion(
-    async (formula, useSelection) => {
+    async (formula, fullInk) => {
         whiteboard?.cancelChoice();
         formulaInk?.cancel();
         await pendingCanvasWork;
         const active = fabricCanvas.getActiveObject();
         if (active instanceof IText && active.isEditing) active.exitEditing();
-        const selected = useSelection
-            ? new Set<object>(fabricCanvas.getActiveObjects())
-            : undefined;
-        const bounds = selected?.size ? active?.getBoundingRect() : undefined;
         const composite = getClipPhoto();
         const isInk = (object: { type: string }) =>
             !isWhiteboard(object) &&
             !(object instanceof FabricImage) &&
             object.type.toLowerCase() !== "mask";
+        const [left, top, width, height] = fullInk
+            ? [0, 0, mainCanvas.width, mainCanvas.height]
+            : finalRect;
         const ink = formula
             ? fabricCanvas.toCanvasElement(1, {
-                  left: finalRect[0],
-                  top: finalRect[1],
-                  width: finalRect[2],
-                  height: finalRect[3],
+                  left,
+                  top,
+                  width,
+                  height,
                   filter: isInk,
               })
             : undefined;
         return {
             composite,
             ink,
-            selectedInk:
-                bounds && selected
-                    ? fabricCanvas.toCanvasElement(1, {
-                          left: Math.floor(bounds.left) - 2,
-                          top: Math.floor(bounds.top) - 2,
-                          width: Math.ceil(bounds.width) + 5,
-                          height: Math.ceil(bounds.height) + 5,
-                          filter: (object) =>
-                              selected.has(object) && isInk(object),
-                      })
-                    : undefined,
+            inkOrigin: { x: left, y: top },
             rect: {
                 x: finalRect[0],
                 y: finalRect[1],
