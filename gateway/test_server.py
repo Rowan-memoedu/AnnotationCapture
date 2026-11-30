@@ -283,7 +283,29 @@ class GatewayTests(unittest.TestCase):
                 status, result = self.request("/answer-fields", payload, token)
                 self.assertEqual((status, result["status"]), (200, "clarify"))
                 self.assertNotIn("answers", result)
+                timing = {key: result["trace"].pop(key) for key in ("readingMs", "mappingMs")}
+                self.assertTrue(all(isinstance(value, int) and value >= 0 for value in timing.values()))
                 self.assertEqual(result["trace"], {"reading": reading, "mapping": mapping, "model": "fixture-vision"})
+
+    def test_standalone_math_field_uses_one_call_for_one_complete_written_expression(self):
+        token = self.login()
+        field = {"id": "s1", "format": "latex", "current": ""}
+        payload = {"png": png(), "context": {"question": "Write your simplified result.\n[[s1]]\nCheck the sign.", "fields": [field]}, "includeTrace": True}
+        expression = r"2x+\frac{1}{3}"
+        self.upstream.replies = iter((json.dumps(handwritten(expression)),))
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual(result["answers"], [{"id": "s1", "value": expression}])
+        self.assertIsInstance(result["trace"]["readingMs"], int)
+        self.assertNotIn("mappingMs", result["trace"])
+        self.assertGreaterEqual(result["upstreamMs"], result["trace"]["readingMs"])
+        self.assertEqual(len(self.upstream.requests), 1)
+
+        self.upstream.replies = map(json.dumps, (handwritten(r"x=2+1"), mapped({"s1": "2+1"})))
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "2+1"}])
+        self.assertEqual(len(self.upstream.requests), 3)
 
     def test_group_without_delimiters_can_be_formatted_for_one_target(self):
         token = self.login()
@@ -530,6 +552,7 @@ class GatewayTests(unittest.TestCase):
         token = self.login()
         status, value = self.request("/recognize", {"png": png()}, token)
         self.assertEqual(status, 200)
+        self.assertIsInstance(value.pop("upstreamMs"), int)
         self.assertEqual(value, {"latex": "\\frac{X+x}{2}", "model": "fixture-vision"})
         upstream = self.upstream.requests[0]
         self.assertEqual(upstream["authorization"], "Bearer fixture-shared-provider-key")

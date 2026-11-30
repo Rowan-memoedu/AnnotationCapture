@@ -14,6 +14,7 @@ import {
     Menu,
     nativeImage,
     screen,
+    session,
     shell,
     systemPreferences,
     Tray,
@@ -29,7 +30,7 @@ import { handle } from "../../lib/annotationIpc";
 import { mainOn, mainSend } from "../../lib/ipc";
 import Store from "../../lib/store/store";
 import { ArchiveStore, decodePng } from "./annotationArchive";
-import { AnnotationAuth } from "./annotationAuth";
+import { AnnotationAuth, serviceUrl } from "./annotationAuth";
 import { AnnotationConfig } from "./annotationConfig";
 import { ArchiveRetention } from "./annotationRetention";
 import { AnnotationStartup } from "./annotationStartup";
@@ -92,6 +93,7 @@ app.setPath("sessionData", join(dataRoot, "browser"));
 const store = new Store({ configPath: join(dataRoot, "config.json") });
 let config: AnnotationConfig;
 let auth: AnnotationAuth;
+let recognitionSession: Electron.Session;
 let archive: ArchiveStore;
 let jobs: FormulaJobs;
 let updater: AnnotationUpdater;
@@ -322,6 +324,11 @@ function failCapture(win: BrowserWindow, title: string, message: string) {
     showPanel();
     void dialog.showMessageBox({ type: "error", title, message });
 }
+function prepareRecognitionConnection() {
+    if (auth?.public().loggedIn)
+        recognitionSession.preconnect({ url: serviceUrl });
+}
+
 async function capture(
     imagePath?: string,
     mode: CaptureMode = "region",
@@ -337,6 +344,7 @@ async function capture(
         return;
     }
     captureStarting = true;
+    prepareRecognitionConnection();
     const point = screen.getCursorScreenPoint();
     const binding =
         imagePath || mode === "ocr"
@@ -714,7 +722,10 @@ handle("state", () => ({
     jobs: [...jobs.jobs.values()].reverse(),
     shortcutError,
 }));
-handle("captureConfig", () => config.public());
+handle("captureConfig", () => {
+    prepareRecognitionConnection();
+    return config.public();
+});
 handle("webAnswerTarget", () =>
     webAnswerTarget
         ? {
@@ -781,20 +792,26 @@ handle(
                 ? webAnswerImageBoxes(target.fieldBoxes, display, rect)
                 : [];
             const recognitionStarted = performance.now();
-            const answers = await auth.recognizeFields(
-                png,
-                target.context,
-                request.signal,
-                log.fieldBoxes,
-                mode !== "latex",
-                (response) => {
-                    log.gateway = response;
-                },
-            );
-            log.recognized = answers;
-            log.elapsedMs = {
-                recognition: performance.now() - recognitionStarted,
+            const elapsedMs: NonNullable<WebAnswerLog["elapsedMs"]> = {
+                recognition: 0,
             };
+            log.elapsedMs = elapsedMs;
+            const answers = await auth
+                .recognizeFields(
+                    png,
+                    target.context,
+                    request.signal,
+                    log.fieldBoxes,
+                    mode !== "latex",
+                    (response) => {
+                        log.gateway = response;
+                    },
+                )
+                .finally(() => {
+                    elapsedMs.recognition =
+                        performance.now() - recognitionStarted;
+                });
+            log.recognized = answers;
             const conversionStarted = performance.now();
             const converted =
                 mode === "latex"
@@ -804,7 +821,7 @@ handle(
                           answers,
                           log.decimalPlaces,
                       );
-            log.elapsedMs.conversion = performance.now() - conversionStarted;
+            elapsedMs.conversion = performance.now() - conversionStarted;
             if (
                 request.signal.aborted ||
                 target !== webAnswerTarget ||
@@ -1005,7 +1022,12 @@ else {
             captureDefaults(app.getVersion(), config.public().archiveRoot),
         );
         archive = new ArchiveStore(() => config.public().archiveRoot);
-        auth = new AnnotationAuth(config, changed);
+        recognitionSession = session.fromPartition("annotation-recognition", {
+            cache: false,
+        });
+        auth = new AnnotationAuth(config, changed, serviceUrl, (input, init) =>
+            recognitionSession.fetch(input, init),
+        );
         jobs = new FormulaJobs(
             archive,
             () => auth.provider(),

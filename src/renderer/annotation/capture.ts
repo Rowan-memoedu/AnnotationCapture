@@ -61,7 +61,6 @@ type FormulaSelection = {
 function inkPng(
     ink: HTMLCanvasElement,
     rect: PixelRect,
-    trim = false,
     guides?: (rect: PixelRect) => WebAnswerImageBox[],
 ) {
     const pixels = ink
@@ -69,15 +68,13 @@ function inkPng(
         .getImageData(rect.x, rect.y, rect.width, rect.height);
     const bounds = inkBounds(pixels.data, pixels.width, pixels.height);
     if (!bounds) return null;
-    const source = trim
-        ? {
-              x: rect.x + bounds.x,
-              y: rect.y + bounds.y,
-              width: bounds.width,
-              height: bounds.height,
-          }
-        : rect;
-    const padding = trim ? 20 : 0;
+    const source = {
+        x: rect.x + bounds.x,
+        y: rect.y + bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+    };
+    const padding = 20;
     const crop = ele("canvas").attr({
         width: source.width + 2 * padding,
         height: source.height + 2 * padding,
@@ -393,7 +390,6 @@ export function installCompletion(
                 selection = inkPng(
                     frozen.ink,
                     { x: 0, y: 0, width, height },
-                    true,
                     guides,
                 );
                 mode = input;
@@ -587,7 +583,7 @@ export function installCompletion(
                 resolve(selection);
             }
             function submit(rect: PixelRect) {
-                const image = inkPng(ink, rect, forSubmit, guides);
+                const image = inkPng(ink, rect, guides);
                 if (!image) {
                     info.el.textContent = t("选区没有批注笔迹，请重新框选");
                     draw();
