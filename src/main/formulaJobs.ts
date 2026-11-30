@@ -6,10 +6,7 @@ import {
     type PixelRect,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
-import {
-    type FormulaProvider,
-    RecognitionTransportError,
-} from "./formulaProvider";
+import type { FormulaProvider } from "./formulaProvider";
 import { mathAcademyOutput } from "./mathAcademy";
 import {
     calculateWhiteboardFormula,
@@ -80,7 +77,6 @@ export class FormulaJobs {
         this.latest = id;
         result.status = "recognizing";
         result.outputIssue = undefined;
-        result.transportErrors = undefined;
         result.message = "正在识别选定批注…";
         this.changed();
         const start = Date.now();
@@ -175,8 +171,6 @@ export class FormulaJobs {
             }
         } catch (error) {
             result.status = "error";
-            if (error instanceof RecognitionTransportError)
-                result.transportErrors = error.codes;
             result.message =
                 error instanceof Error &&
                 ["TimeoutError", "AbortError"].includes(error.name)
@@ -198,9 +192,6 @@ export class FormulaJobs {
                           output: result.latex,
                           model: modelThisAttempt,
                       }
-                    : {}),
-                ...(result.transportErrors
-                    ? { transportErrors: result.transportErrors }
                     : {}),
             });
             this.running.delete(id);

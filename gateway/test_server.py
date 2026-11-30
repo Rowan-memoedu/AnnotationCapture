@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation
+from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
 
 
 def png():
@@ -327,6 +327,21 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(latex=latex):
                 with self.assertRaises(ValueError):
                     calculator_notation(latex)
+
+    def test_shared_calculator_keeps_written_values_separate_from_the_expression(self):
+        token = self.login()
+        examples = (
+            (r"\begin{gathered}t^2+\frac{3}{2+5t}-0.79\\t=0.24\end{gathered}", "t^(2)+((3)/(2+5*t))-0.79;t=0.24"),
+            (r"\begin{aligned}z&=x+y\\x&=\frac{4}{7}\\y&=-0.5\end{aligned}", "z=x+y;x=((4)/(7));y=-0.5"),
+            ("t=1.25\nt^2+1", "t^(2)+1;t=1.25"),
+            (r"\begin{gathered}3\begin{pmatrix}a\\2\end{pmatrix}\\a=4\end{gathered}", "3*[[a],[2]];a=4"),
+        )
+        for written, expected in examples:
+            with self.subTest(written=written):
+                self.assertEqual(calculator_selection_notation(written), expected)
+                self.upstream.content = written
+                status, result = self.request("/recognize", {"png": png(), "outputFormat": "calculator", "formulaMode": "shared"}, token)
+                self.assertEqual((status, result["latex"]), (200, expected))
 
     def test_matrix_notation_preserves_rows_columns_and_cell_structure(self):
         cases = {

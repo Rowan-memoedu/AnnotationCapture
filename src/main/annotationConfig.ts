@@ -38,6 +38,7 @@ type StoredConfig = {
     pressureSensitivity: number;
     scribbleEnabled: boolean;
     showMagnifier: boolean;
+    exitAfterRecognition: boolean;
     outputFormat: OutputFormat;
     calculatorDecimalPlaces: number;
     ocrProvider?: OcrProvider;
@@ -65,6 +66,7 @@ export class AnnotationConfig {
             pressureSensitivity: 50,
             scribbleEnabled: true,
             showMagnifier: false,
+            exitAfterRecognition: false,
             outputFormat: "latex",
             calculatorDecimalPlaces: 3,
             formulaFont: "stix2",
@@ -91,6 +93,8 @@ export class AnnotationConfig {
             }
         }
         this.config.whiteboard = whiteboardSettings(this.config.whiteboard);
+        this.config.exitAfterRecognition =
+            this.config.exitAfterRecognition === true;
         if (!validDecimalPlaces(this.config.calculatorDecimalPlaces))
             this.config.calculatorDecimalPlaces = 3;
         if (
@@ -131,6 +135,7 @@ export class AnnotationConfig {
             pressureSensitivity: this.config.pressureSensitivity,
             scribbleEnabled: this.config.scribbleEnabled,
             showMagnifier: this.config.showMagnifier,
+            exitAfterRecognition: this.config.exitAfterRecognition,
             outputFormat: this.config.outputFormat,
             calculatorDecimalPlaces: this.config.calculatorDecimalPlaces,
             ocrProvider: this.config.ocrProvider,
@@ -200,6 +205,11 @@ export class AnnotationConfig {
         )
             throw new Error("放大框设置无效");
         if (
+            input.exitAfterRecognition !== undefined &&
+            typeof input.exitAfterRecognition !== "boolean"
+        )
+            throw new Error("识别后退出设置无效");
+        if (
             input.outputFormat !== undefined &&
             !outputFormats.includes(input.outputFormat)
         )
@@ -237,6 +247,8 @@ export class AnnotationConfig {
             scribbleEnabled:
                 input.scribbleEnabled ?? this.config.scribbleEnabled,
             showMagnifier: input.showMagnifier ?? this.config.showMagnifier,
+            exitAfterRecognition:
+                input.exitAfterRecognition ?? this.config.exitAfterRecognition,
             outputFormat: input.outputFormat ?? this.config.outputFormat,
             calculatorDecimalPlaces:
                 input.calculatorDecimalPlaces ??

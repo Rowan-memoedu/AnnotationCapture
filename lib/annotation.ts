@@ -112,7 +112,6 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
     converted?: WebAnswer[];
     receipt?: WebAnswerPageReceipt;
     error?: string;
-    transportErrors?: string[];
 };
 export type FormulaFont = "stix2" | "newcm";
 export type LassoRule = "intersect" | "contain";
@@ -175,7 +174,6 @@ export type FormulaResult = {
     status: FormulaState;
     latex: string;
     recognizedLatex?: string;
-    transportErrors?: string[];
     attempts?: {
         startedAt: string;
         durationMs: number;
@@ -184,7 +182,6 @@ export type FormulaResult = {
         recognizedLatex?: string;
         output?: string;
         model?: string;
-        transportErrors?: string[];
     }[];
     outputIssue?: string;
     outputFormat?: OutputFormat;
@@ -207,6 +204,7 @@ export type PublicConfig = {
     pressureSensitivity: number;
     scribbleEnabled: boolean;
     showMagnifier: boolean;
+    exitAfterRecognition: boolean;
     outputFormat: OutputFormat;
     calculatorDecimalPlaces: number;
     ocrProvider?: OcrProvider;
@@ -236,6 +234,7 @@ export type ConfigInput = {
     pressureSensitivity?: number;
     scribbleEnabled?: boolean;
     showMagnifier?: boolean;
+    exitAfterRecognition?: boolean;
     outputFormat?: OutputFormat;
     calculatorDecimalPlaces?: number;
     ocrProvider?: OcrProvider;

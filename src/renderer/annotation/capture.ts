@@ -287,7 +287,8 @@ export function installCompletion(
             void archived.catch(() => {});
             blocker.remove();
             let selection: FormulaSelection | null = null;
-            if (!directFormat && frozen.ink) {
+            let keepCapture = false;
+            if (formula && !directFormat && frozen.ink) {
                 selectionOpen = true;
                 try {
                     selection = await selectFormula(
@@ -297,7 +298,10 @@ export function installCompletion(
                 } finally {
                     selectionOpen = false;
                 }
-                await invoke("captureVisibility", false);
+                keepCapture =
+                    selection !== null &&
+                    !(await invoke("captureConfig")).exitAfterRecognition;
+                if (!keepCapture) await invoke("captureVisibility", false);
             }
             const record = await archived;
             if (directFormat) {
@@ -316,12 +320,17 @@ export function installCompletion(
             }
             if (selection)
                 await invoke("formula", { archiveId: record.id, ...selection });
+            if (keepCapture) {
+                status.el.textContent = "";
+                return;
+            }
             rawClose();
         } catch (error) {
             await invoke("captureVisibility", true);
             blocker.remove();
             status.class("ac-error");
             status.el.textContent = `${t("未能完成，画布已保留：")}${error instanceof Error ? error.message : String(error)}`;
+        } finally {
             busy = false;
         }
     }

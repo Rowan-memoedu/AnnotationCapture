@@ -16,7 +16,6 @@ function fixture(
     initial: LoginSession | null,
     request: typeof fetch,
     provider?: () => OcrProvider,
-    retry?: typeof fetch,
 ) {
     let current = initial;
     const config = {
@@ -34,44 +33,11 @@ function fixture(
         () => {},
         "https://example.invalid/annotation/api",
         request,
-        retry,
     );
     return { auth, config };
 }
 
 describe("invitation sessions", () => {
-    it("retries a failed OCR connection and records both error codes when it remains unavailable", async () => {
-        const failed = new TypeError("fetch failed", {
-            cause: { code: "UND_ERR_CONNECT_TIMEOUT" },
-        });
-        const request = vi.fn(async () => {
-            throw failed;
-        });
-        const retry = vi.fn(async () =>
-            Response.json({ latex: "(x+1)^2", model: "fixture" }),
-        );
-        const { auth } = fixture(session, request, undefined, retry);
-        const signal = new AbortController().signal;
-        await expect(
-            auth.provider()!.recognize("ink", signal, "calculator"),
-        ).resolves.toMatchObject({ latex: "(x+1)^2" });
-        expect(retry).toHaveBeenCalledExactlyOnceWith(
-            "https://example.invalid/annotation/api/recognize",
-            expect.objectContaining({ redirect: "error", signal }),
-        );
-        retry.mockRejectedValueOnce(new Error("net::ERR_CONNECTION_TIMED_OUT"));
-        await expect(
-            auth.provider()!.recognize("ink", signal, "calculator"),
-        ).rejects.toMatchObject({
-            message: expect.stringContaining("无法连接识别服务"),
-            codes: ["UND_ERR_CONNECT_TIMEOUT", "ERR_CONNECTION_TIMED_OUT"],
-        });
-        const canceled = AbortSignal.abort();
-        await expect(
-            auth.provider()!.recognize("ink", canceled, "calculator"),
-        ).rejects.toMatchObject({ name: "AbortError" });
-        expect(retry).toHaveBeenCalledTimes(2);
-    });
     it("maps handwriting using the question's requested slots and rejects writes to occupied fields", async () => {
         const context = {
             question: "y = [[s1]], x = [[s2]]",

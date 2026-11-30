@@ -13,7 +13,6 @@ import {
     ipcMain,
     Menu,
     nativeImage,
-    net,
     screen,
     shell,
     systemPreferences,
@@ -37,7 +36,6 @@ import { AnnotationStartup } from "./annotationStartup";
 import { AnnotationUpdater, acknowledgeUpdate } from "./annotationUpdate";
 import { captureDefaults } from "./captureDefaults";
 import { FormulaJobs } from "./formulaJobs";
-import { RecognitionTransportError } from "./formulaProvider";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
 import { screenshotSource } from "./screenshotSource";
@@ -818,8 +816,6 @@ handle(
         } catch (error) {
             log.stage = "recognition-failed";
             log.error = error instanceof Error ? error.message : String(error);
-            if (error instanceof RecognitionTransportError)
-                log.transportErrors = error.codes;
             throw error;
         } finally {
             clearTimeout(timer);
@@ -1009,13 +1005,7 @@ else {
             captureDefaults(app.getVersion(), config.public().archiveRoot),
         );
         archive = new ArchiveStore(() => config.public().archiveRoot);
-        auth = new AnnotationAuth(
-            config,
-            changed,
-            undefined,
-            fetch,
-            (url, init) => net.fetch(url, init),
-        );
+        auth = new AnnotationAuth(config, changed);
         jobs = new FormulaJobs(
             archive,
             () => auth.provider(),
