@@ -10,11 +10,16 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation
+from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation
 
 
 def png():
     return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 8, 8) + bytes(20)).decode()
+
+
+def handwritten(separate="", *, marked="", in_blanks=None, candidates=None):
+    return {"inBlanks": in_blanks or {}, "marked": marked, "candidates": candidates if candidates is not None else
+            ([{"text": separate, "rows": []}] if separate else [])}
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
@@ -100,7 +105,7 @@ class GatewayTests(unittest.TestCase):
                               {"id": "s3", "format": "text", "current": ""}]}
         boxes = [["s1", 50, 125, 100, 250]]
         payload = {"context": context, "png": png(), "fieldBoxes": boxes}
-        reading = {"inBlanks": {"s1": r"\frac{1}{2}"}, "marked": "", "separate": "y=19, unit cm"}
+        reading = handwritten("y=19, unit cm", in_blanks={"s1": r"\frac{1}{2}"})
         result = {"status": "ready", "answers": [{"id": "s1", "value": r"\frac{1}{2}"}, {"id": "s3", "value": "cm"}]}
         self.upstream.replies = map(json.dumps, (reading, {"s3": "cm"}))
         self.assertEqual(self.request("/answer-fields", payload, token), (200, result))
@@ -113,7 +118,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(json.loads(mapped_text["text"]), {
             **context,
             "fields": [{**context["fields"][0], "current": r"\frac{1}{2}"}, *context["fields"][1:]],
-            "transcription": {"inBlanks": {}, "separate": reading["separate"]},
+            "transcription": {"inBlanks": {}, "candidates": reading["candidates"]},
         })
         for invalid in ({"s1": "19", "s3": "cm"}, {"s2": "1", "s3": "cm"}, {"s9": "cm"}, {}):
             self.upstream.replies = map(json.dumps, (reading, invalid))
@@ -127,9 +132,9 @@ class GatewayTests(unittest.TestCase):
         token = self.login()
         context = {"question": "21 + 4 = [[s1]]", "fields": [{"id": "s1", "format": "latex", "current": ""}]}
         self.upstream.replies = map(json.dumps, (
-            {"inBlanks": {}, "marked": "63", "separate": "25"},
-            {"inBlanks": {}, "marked": "87", "separate": "25"},
-            {"inBlanks": {}, "marked": "", "separate": ""},
+            handwritten("25", marked="63"),
+            handwritten("25", marked="87"),
+            handwritten(),
         ))
         for value in ("63", "87"):
             self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token),
@@ -138,7 +143,7 @@ class GatewayTests(unittest.TestCase):
         status, result = self.request("/answer-fields", payload, token)
         self.assertEqual((status, result["status"]), (200, "clarify"))
         self.assertEqual(len(self.upstream.requests), 3)
-        self.upstream.replies = iter(['{"inBlanks":{"s1":"25"},"marked":"","separate":""}', '{"inBlanks":{},"marked":"","separate":25}'])
+        self.upstream.replies = map(json.dumps, (handwritten(in_blanks={"s1": "25"}), handwritten(candidates=[25])))
         for _ in range(2):
             self.assertEqual(self.request("/answer-fields", payload, token)[0], 400)
 
@@ -158,7 +163,7 @@ class GatewayTests(unittest.TestCase):
         ):
             with self.subTest(template=template):
                 self.upstream.requests.clear()
-                self.upstream.replies = iter([json.dumps({"inBlanks": {}, "marked": written, "separate": "25"})])
+                self.upstream.replies = iter([json.dumps(handwritten("25", marked=written))])
                 fields = [{"id": f"s{i+1}", "format": "latex", "current": ""} for i in range(len(expected))]
                 payload = {"context": {"question": template, "fields": fields}, "png": png()}
                 status, result = self.request("/answer-fields", payload, token)
@@ -176,6 +181,55 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(template=template, written=written):
                 self.assertIsNone(match_written_coefficients(written, template, {"s1", "s2"}))
 
+    def test_arranged_entries_follow_visible_field_order_and_ignore_unrelated_candidates(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex" if i < 4 else "text", "current": ""} for i in range(1, 5)]
+        centers = [["s1", 760, 750], ["s2", 100, 110], ["s3", 110, 740], ["s4", 750, 105]]
+        question = "Result [[s1]] [[s2]] [[s3]] [[s4]]" + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        payload = {"context": {"question": question, "fields": fields}, "png": png(), "includeCalculation": True}
+        arranged = {"text": "an arranged group", "rows": [[r"\frac{3}{5}", "left"], ["x^2", "-12"]]}
+        candidates = [{"text": "3+2=5", "rows": []}, arranged, {"text": "18", "rows": []}]
+        self.upstream.replies = iter([json.dumps(handwritten(candidates=candidates))])
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual({a["id"]: a["value"] for a in result["answers"]},
+                         {"s1": "-12", "s2": r"\frac{3}{5}", "s3": "x^2", "s4": "left"})
+        self.assertEqual(len(self.upstream.requests), 1)
+        self.assertEqual(json.loads(self.upstream.requests[0]["body"]["messages"][1]["content"][0]["text"]),
+                         {"fieldBoxes": [], "targetRows": [2, 2]})
+
+        other = {"text": "another plausible group", "rows": [["4", "right"], ["x^2", "-11"]]}
+        self.upstream.replies = iter([json.dumps(handwritten(candidates=[arranged, other]))])
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+
+    def test_semantic_mapping_gets_complete_transcription_when_layout_is_not_the_answer(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in range(1, 3)]
+        centers = [["s1", 100, 100], ["s2", 700, 100]]
+        stem = "Enter the coordinates. x=[[s1]], y=[[s2]]"
+        question = stem + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        candidates = [{"text": "y=-4, x=3/7", "rows": [["y=-4", "x=3/7"]]}]
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=candidates), {"s1": "3/7", "s2": "-4"}))
+        status, result = self.request("/answer-fields", {"context": {"question": question, "fields": fields}, "png": png()}, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "3/7"}, {"id": "s2", "value": "-4"}])
+        inputs = json.loads(self.upstream.requests[1]["body"]["messages"][1]["content"][0]["text"])
+        self.assertEqual(inputs["question"], stem)
+        self.assertEqual(inputs["fieldRows"], [["s1", "s2"]])
+        self.assertEqual(inputs["transcription"]["candidates"], candidates)
+
+    def test_explicit_labels_identify_values_without_using_written_order(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "latex", "current": ""}, {"id": "s2", "format": "text", "current": ""}]
+        context = {"question": r"$\alpha=$ [[s1]] ; unit=[[s2]]", "fields": fields}
+        reading = handwritten(r"unit = km; \alpha = \sqrt{2}")
+        self.upstream.replies = iter([json.dumps(reading)])
+        status, result = self.request("/answer-fields", {"context": context, "png": png()}, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answers"], [{"id": "s1", "value": r"\sqrt{2}"}, {"id": "s2", "value": "km"}])
+        self.assertEqual(len(self.upstream.requests), 1)
+
     def test_answer_calculator_input_is_derived_locally_and_only_for_mathematical_fields(self):
         token = self.login()
         context = {"question": "[[s1]]x^2 + [[s2]]x in [[s3]]",
@@ -184,7 +238,7 @@ class GatewayTests(unittest.TestCase):
                               {"id": "s3", "format": "text", "current": ""}]}
         boxes = [["s1", 50, 125, 100, 250], ["s2", 300, 125, 370, 250]]
         self.upstream.replies = map(json.dumps, (
-            {"inBlanks": {}, "marked": "", "separate": "x/3 + 5x^2, cm"},
+            handwritten("x/3 + 5x^2, cm"),
             {"s2": r"\frac{1}{3}", "s1": "5", "s3": "cm"},
         ))
         payload = {"context": context, "png": png(), "fieldBoxes": boxes, "includeCalculation": True}
@@ -205,7 +259,7 @@ class GatewayTests(unittest.TestCase):
                      ("x = [[s1]]", {"id":"s1","format":"latex","current":"0"})):
             self.assertEqual(self.request("/answer-fields", {"png":png(),"context":{"question":q,"fields":[f]}}, token)[0], 400)
         self.assertFalse(self.upstream.requests)
-        self.upstream.replies = map(json.dumps, ({"inBlanks": {}, "marked": "", "separate": "c"}, {"s1": "unknown"}))
+        self.upstream.replies = map(json.dumps, (handwritten("c"), {"s1": "unknown"}))
         field = {"id":"s1","format":"choice","current":"","options":["a","b"]}
         self.assertNotEqual(self.request("/answer-fields", {"png":png(),"context":{"question":"[[s1]]","fields":[field]}}, token)[0], 200)
 
