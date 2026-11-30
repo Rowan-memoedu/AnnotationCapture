@@ -177,6 +177,8 @@ export type FormulaResult = {
     attempts?: {
         startedAt: string;
         durationMs: number;
+        requestMs?: number;
+        upstreamMs?: number;
         status: FormulaState;
         message: string;
         recognizedLatex?: string;

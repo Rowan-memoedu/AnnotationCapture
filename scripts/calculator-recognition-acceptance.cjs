@@ -45,13 +45,17 @@ async function waitForNewResult(state, previousCount) {
 }
 
 (async () => {
-    const { inviteCode } = JSON.parse(fs.readFileSync(process.env.ANNOTATION_INVITE_FILE, 'utf8'));
+    const { ANNOTATION_TEST_INVITATION_CODE, ...appEnv } = process.env;
+    const inviteCode = ANNOTATION_TEST_INVITATION_CODE || JSON.parse(fs.readFileSync(process.env.ANNOTATION_INVITE_FILE, 'utf8')).inviteCode;
+    const targetMs = Number(process.env.ANNOTATION_RECOGNITION_TARGET_MS || 3000);
+    assert.ok(Number.isFinite(targetMs) && targetMs > 0, 'Invalid recognition latency target');
     const exe = process.env.ANNOTATION_EXE;
     const archive = path.join(profile, 'Archive');
     prepareProfile(profile, { whiteboard: { enabled: false } });
     app = await _electron.launch({
         executablePath: exe || path.resolve('node_modules/electron/dist/electron.exe'),
         args: [...(exe ? [] : ['.']), '--testMode', '--userData', profile, '--archiveRoot', archive],
+        env: appEnv,
     });
     const panel = await app.firstWindow();
     await panel.locator('#ac-invite-code').waitFor();
@@ -144,10 +148,12 @@ async function waitForNewResult(state, previousCount) {
         assert.equal(saved.attempts.at(-1).recognizedLatex, job.recognizedLatex);
         assert.equal(saved.attempts.at(-1).output, job.latex);
         assert.equal(canvas.isClosed(), index >= 2);
-        report.push({ name: test.name, status: job.status, transcription: job.recognizedLatex, output: job.latex, elapsedMs, jobMs: job.durationMs, captureKept: !canvas.isClosed() });
+        const { requestMs, upstreamMs } = saved.attempts.at(-1);
+        report.push({ name: test.name, status: job.status, transcription: job.recognizedLatex, output: job.latex, elapsedMs, jobMs: job.durationMs, requestMs, upstreamMs, targetMs, captureKept: !canvas.isClosed() });
         console.log('CALCULATOR_RECOGNITION', JSON.stringify(report.at(-1)));
-        assert.ok(elapsedMs < 3000, `${test.name} took ${elapsedMs} ms from selection to result`);
     }
+    const slow = report.filter(test => test.elapsedMs >= targetMs);
+    assert.equal(slow.length, 0, `${slow.map(test => `${test.name}: ${test.elapsedMs} ms`).join(', ')} exceeded the ${targetMs} ms target`);
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

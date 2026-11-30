@@ -47,6 +47,8 @@ node scripts/gateway-admin.cjs configure-provider
 
 语义匹配须引用一条实际转写。网关校验引用内容、结构或可复算的等价换写，无法验证时返回澄清提示。客户端传入 `includeTrace: true` 时，已认证的响应会附上当前请求的原始转写和映射；这些记录由客户端写入本地归档，网关在请求期间处理。
 
+独立成行的单个数学空位只有一个可直接保留的手写表达式时，网关使用完整转写填答。等式、多个候选或模板内嵌空位仍由已有匹配流程处理。`/recognize` 及带追踪的 `/answer-fields` 返回 `upstreamMs`，网页填答追踪另含 `readingMs` 和实际调用时的 `mappingMs`。单位为毫秒。
+
 ## 部署和限额
 
 `node scripts/gateway-deploy.cjs` 打包有哈希清单的网关源码，经已登记的服务器维护 staging 入口验证后安装。安装前检查原有学习服务，新增独立 nginx snippet；健康检查失败时恢复原配置和网关代码。此入口针对当前受管理服务器布局，不是任意主机的一键安装器。

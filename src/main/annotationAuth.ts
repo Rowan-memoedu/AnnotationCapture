@@ -43,7 +43,10 @@ export class AnnotationAuth {
         private config: SessionStore,
         private changed: () => void,
         private baseUrl = serviceUrl,
-        private request: typeof fetch = fetch,
+        private request: (
+            url: string,
+            options: RequestInit,
+        ) => Promise<Response> = fetch,
     ) {
         const session = config.session();
         this.state = {
@@ -399,6 +402,7 @@ export class AnnotationAuth {
                     provider?: OcrProvider;
                     latex: string;
                     model: string;
+                    upstreamMs?: unknown;
                     calculatorSupported?: boolean;
                     detectedType?: import("./formulaProvider").Recognition["detectedType"];
                 };
@@ -426,6 +430,11 @@ export class AnnotationAuth {
                         value.detectedType,
                     ),
                     model: value.model,
+                    ...(typeof value.upstreamMs === "number" &&
+                    Number.isFinite(value.upstreamMs) &&
+                    value.upstreamMs >= 0
+                        ? { upstreamMs: value.upstreamMs }
+                        : {}),
                     ...(value.calculatorSupported === false
                         ? { calculatorSupported: false }
                         : {}),

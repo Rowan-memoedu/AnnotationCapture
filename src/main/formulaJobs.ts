@@ -82,6 +82,8 @@ export class FormulaJobs {
         const start = Date.now();
         let recognizedThisAttempt: string | undefined;
         let modelThisAttempt: string | undefined;
+        let requestMs: number | undefined;
+        let upstreamMs: number | undefined;
         try {
             const provider = this.provider();
             if (!provider) {
@@ -101,15 +103,21 @@ export class FormulaJobs {
                     : undefined;
             if (useCalculator) void warmWhiteboardCalculator().catch(() => {});
             const image = png ?? (await this.archives.readFormula(result));
-            const recognized = await provider.recognize(
-                image,
-                AbortSignal.timeout(60000),
-                useCalculator
-                    ? "calculator"
-                    : result.outputFormat === "mathAcademy"
-                      ? "latex"
-                      : result.outputFormat,
-            );
+            const requestStart = performance.now();
+            const recognized = await provider
+                .recognize(
+                    image,
+                    AbortSignal.timeout(60000),
+                    useCalculator
+                        ? "calculator"
+                        : result.outputFormat === "mathAcademy"
+                          ? "latex"
+                          : result.outputFormat,
+                )
+                .finally(() => {
+                    requestMs = Math.round(performance.now() - requestStart);
+                });
+            upstreamMs = recognized.upstreamMs;
             result.latex = recognized.latex;
             result.recognizedLatex = recognized.latex;
             recognizedThisAttempt = recognized.latex;
@@ -184,6 +192,8 @@ export class FormulaJobs {
             result.attempts.push({
                 startedAt: new Date(start).toISOString(),
                 durationMs: result.durationMs,
+                requestMs,
+                upstreamMs,
                 status: result.status,
                 message: result.message,
                 ...(recognizedThisAttempt !== undefined

@@ -567,10 +567,15 @@ class Provider:
         stem, field_rows = answer_field_layout(context["question"], {key for key, field in empty.items() if field["format"] != "choice"})
         layout_input = {"targetRows": [len(row) for row in field_rows]} if field_rows else {}
         deadline = time.monotonic() + 40
-        reading = self._formula_completion(
-            png, ANSWER_READING_PROMPT, json.dumps({"fieldBoxes": boxes, **layout_input}), json_output=True,
-            max_tokens=min(4096, 1024 + len(empty) * 140),
-        )
+        reading_started = time.monotonic()
+        try:
+            reading = self._formula_completion(
+                png, ANSWER_READING_PROMPT, json.dumps({"fieldBoxes": boxes, **layout_input}), json_output=True,
+                max_tokens=min(4096, 1024 + len(empty) * 140),
+            )
+        finally:
+            if trace is not None:
+                trace["readingMs"] = round((time.monotonic() - reading_started) * 1000)
         if trace is not None:
             trace["reading"] = reading
         in_blanks, candidates = answer_reading(reading, {box[0] for box in boxes})
@@ -583,7 +588,8 @@ class Provider:
         if len(empty) == len(remaining) == 1:
             key = next(iter(remaining))
             if (key not in in_blanks and empty[key]["format"] != "choice" and separate and
-                    (WRITTEN_NUMBER.fullmatch(separate) or stem.strip() == f"[[{key}]]")):
+                    (WRITTEN_NUMBER.fullmatch(separate) or stem.strip() == f"[[{key}]]" or
+                     empty[key]["format"] == "latex" and standalone_written_expression(separate, stem, key))):
                 direct[key] = separate
                 remaining.remove(key)
         if separate and not in_blanks and remaining and all(field["format"] != "choice" for field in empty.values()):
@@ -616,10 +622,15 @@ class Provider:
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TimeoutError("Answer transcription timed out")
-            mapping = self._formula_completion(
-                None, ANSWER_MAPPING_PROMPT, json.dumps(inputs, ensure_ascii=False, separators=(",", ":")),
-                json_output=True, max_tokens=min(4096, 512 + len(remaining) * 128), timeout=timeout,
-            )
+            mapping_started = time.monotonic()
+            try:
+                mapping = self._formula_completion(
+                    None, ANSWER_MAPPING_PROMPT, json.dumps(inputs, ensure_ascii=False, separators=(",", ":")),
+                    json_output=True, max_tokens=min(4096, 512 + len(remaining) * 128), timeout=timeout,
+                )
+            finally:
+                if trace is not None:
+                    trace["mappingMs"] = round((time.monotonic() - mapping_started) * 1000)
             if trace is not None:
                 trace["mapping"] = mapping
             mapped = checked_answer_mapping(mapping, question, candidates, choices)
@@ -1094,6 +1105,19 @@ def calculator_selection_notation(latex):
     return normalize_output(";".join((expression, *given)), "calculator")
 
 
+def standalone_written_expression(written, template, field):
+    if not any(line.strip() == f"[[{field}]]" for line in template.splitlines()):
+        return False
+    if (len(written) > 2048 or re.search(r"[=<>≤≥≠,:;\n]|\\(?:neq?|leq?|geq?|lt|gt|text)\b", written)
+            or re.fullmatch(r"[A-Za-z]{2,}", written)):
+        return False
+    try:
+        calculator_notation(written)
+    except ValueError:
+        return False
+    return True
+
+
 def coefficient_terms(source, slots, variables):
     source = calculator_notation(source).replace("^", "**")
     constant = (None, 0)
@@ -1410,9 +1434,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     operation, args = "recognize_formula", (png, output_format)
                 else:
                     operation, args = "recognize", (png, output_format)
+                upstream_started = time.monotonic()
                 result, actual = self.server.recognize_with_fallback(provider, operation, *args)
+                upstream_ms = round((time.monotonic() - upstream_started) * 1000)
                 if not self.account():
                     return self.send_json(401, {"error": "unauthorized"})
+                if options is None and (context is None or trace is not None):
+                    result = {**result, "upstreamMs": upstream_ms}
                 if selection is not None and not shared_formula and context is None:
                     result = {**result, "provider": selection if actual is provider else "deepseek"}
                 if trace is not None:
