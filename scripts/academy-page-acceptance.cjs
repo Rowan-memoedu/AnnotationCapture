@@ -208,8 +208,99 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.deepEqual(multiReceipt.readback, multiAnswers);
         assert.equal(await page.evaluate(() => window.probes), 1);
         assert.deepEqual(await page.evaluate(() => studentMultistep.getFreeResponseAnswers(studentMultistep.step.question)), ["8","5","8"]);
+
+        const quizUrl = "https://mathacademy.com/tasks/42/tests/9";
+        await page.route(quizUrl, route => route.fulfill({
+            contentType: "text/html",
+            body: `<style>.mq-editable-field { display: inline-block; min-width: 24px; min-height: 20px }</style>
+                <div id="question-71" class="question">First <span class="mq-editable-field"></span>
+                    Second <span class="mq-editable-field">5</span> Third <span class="mq-editable-field"></span></div>
+                <div id="question-72" class="question" hidden>Choose a value
+                    <div><span class="choiceLetterCircle" letter="a" id="question-72-choiceA">A</span> 2</div>
+                    <div><span class="choiceLetterCircle" letter="b" id="question-72-choiceB">B</span> 3</div>
+                </div>
+                <div id="submitTestButton" class="disabledButton">Submit Test</div>`,
+        }));
+        await page.goto(quizUrl);
+        await page.addScriptTag({ content: 'window.academyQuestion = ' + academyQuestion.toString() });
+        await page.evaluate(() => {
+            const submitTestButton = document.querySelector("#submitTestButton");
+            const formulaRoot = document.querySelector("#question-71");
+            const choiceRoot = document.querySelector("#question-72");
+            let save;
+            const field = el => ({
+                el: () => el,
+                latex: value => value === undefined ? el.textContent : el.textContent = value,
+                revert() {},
+            });
+            field.MathField = field;
+            window.MathQuill = { getInterface: () => field };
+            const editors = [...formulaRoot.querySelectorAll(".mq-editable-field")].map(el => ({
+                mathField: field(el),
+                setLatex(value) {
+                    el.textContent = value;
+                    clearTimeout(save);
+                    save = setTimeout(() => {
+                        formula.freeResponseAnswers = formula.freeResponseParser.getEnteredAnswers();
+                    }, 20);
+                },
+            }));
+            const formula = {
+                id: 71, format: "FR", freeResponseAnswers: ["5"],
+                freeResponseParser: { editors, getEnteredAnswers: () => editors.map(e => e.mathField.latex()).filter(Boolean) },
+            };
+            const choice = { id: 72, format: "MC", selectedChoice: null };
+            for (const node of choiceRoot.querySelectorAll(".choiceLetterCircle")) {
+                node.addEventListener("mousedown", event => {
+                    event.stopPropagation();
+                    choice.selectedChoice = "abcde".indexOf(node.getAttribute("letter")) + 1;
+                });
+            }
+            window.quizGrades = 0;
+            submitTestButton.onclick = () => { window.quizGrades++; };
+            window.quizSeconds = 60;
+            window.test = { testId: 9, test: { submitted: false }, calcSecondsRemaining: () => window.quizSeconds, submitTestButton };
+            window.showQuizQuestion = showChoice => {
+                formulaRoot.hidden = showChoice;
+                choiceRoot.hidden = !showChoice;
+                window.test.question = showChoice ? choice : formula;
+                window.test.questionDiv = showChoice ? choiceRoot : formulaRoot;
+            };
+            window.showQuizQuestion(false);
+        });
+        const formula = await page.evaluate(() => academyQuestion());
+        assert.ok(formula.snapshot, formula.error);
+        assert.equal(formula.snapshot.step, "test/9/71");
+        assert.deepEqual(formula.snapshot.context.fields.map(f => f.current), ["", "5", ""]);
+        assert.deepEqual(formula.fieldBoxes.map(b => b.id), ["s1", "s3"]);
+        const quizAnswers = [{ id: "s1", value: "2" }, { id: "s3", value: "8" }];
+        await page.evaluate(() => window.showQuizQuestion(true));
+        assert.match((await fill(quizAnswers, formula.snapshot)).error, /发生了变化/);
+        const choice = await page.evaluate(() => academyQuestion());
+        assert.ok(choice.snapshot, choice.error);
+        assert.deepEqual(choice.snapshot.context.fields[0].options, ["a", "b"]);
+        assert.ok(choice.snapshot.context.question.includes("Choose a value"));
+        assert.ok(!choice.snapshot.context.question.includes("First"));
+        assert.deepEqual(await fill([{ id: "s1", value: "b" }], choice.snapshot), { filled: 1 });
+        assert.equal(await page.evaluate(() => window.test.question.selectedChoice), 2);
+        await page.evaluate(() => window.showQuizQuestion(false));
+        assert.equal((await fill(quizAnswers, formula.snapshot, true)).filled, 2);
+        assert.deepEqual(await page.evaluate(() => window.test.question.freeResponseAnswers), ["2", "5", "8"]);
+        assert.equal(await page.evaluate(() => window.quizGrades), 0);
+        await page.evaluate(() => {
+            window.showQuizQuestion(true);
+            window.test.question.selectedChoice = null;
+            window.quizSeconds = 0;
+        });
+        assert.match((await fill([{ id: "s1", value: "a" }], choice.snapshot)).error, /没有待作答/);
+        await page.evaluate(() => {
+            window.quizSeconds = 60;
+            window.test.test.submitted = true;
+        });
+        assert.match((await page.evaluate(() => academyQuestion())).error, /没有待作答/);
+        assert.equal(await page.evaluate(() => window.test.question.selectedChoice), null);
         console.log(
-            "Verified empty and occupied fields, stale questions, Review choices, readback and no grading",
+            "Verified Lesson, Review, Multistep, and Quiz bindings, readback, stale questions, and no grading",
         );
     } finally {
         await browser.close();
