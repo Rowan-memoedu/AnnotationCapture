@@ -149,6 +149,58 @@ describe("archive correctness", () => {
         await archive.formula(record.id, randomUUID(), png(2, 2));
         expect(await readFile(record.path)).toEqual(before);
     });
+    it("keeps the exact submission image and a trace tied to its archive", async () => {
+        const { archive, input } = await fixture();
+        const ink = png(2, 2);
+        const record = await archive.save({
+            ...input,
+            webAnswer: {
+                png: ink,
+                rect: { x: 20, y: 30, width: 2, height: 2 },
+                screenId: input.screenId,
+                mode: "calculatorCas",
+            },
+        });
+        const dir = join(record.path, "..");
+        const tracePath = join(dir, "submission.json");
+        const pending = JSON.parse(await readFile(tracePath, "utf8"));
+        expect(
+            (await readFile(join(dir, "submission-ink.png"))).toString(
+                "base64",
+            ),
+        ).toBe(ink.slice(22));
+        expect(pending.stage).toBe("pending");
+        expect(pending.mode).toBe("calculatorCas");
+        const completed = {
+            ...pending,
+            stage: "filled",
+            gateway: {
+                httpStatus: 200,
+                response: { trace: { reading: "from the pen" } },
+            },
+            recognized: [{ id: "s1", value: "2/4" }],
+            converted: [{ id: "s1", value: "\\frac{1}{2}" }],
+            receipt: {
+                filled: 1,
+                readback: [{ id: "s1", value: "\\frac{1}{2}" }],
+            },
+        };
+        await expect(
+            archive.saveWebAnswer({ ...completed, imageSha256: "other" }),
+        ).rejects.toThrow("不匹配");
+        await archive.saveWebAnswer(completed);
+        expect(JSON.parse(await readFile(tracePath, "utf8"))).toEqual(
+            completed,
+        );
+        await archive.saveWebAnswer({
+            ...completed,
+            stage: "fill-failed",
+            error: "字段已变化",
+        });
+        expect(JSON.parse(await readFile(tracePath, "utf8")).error).toBe(
+            "字段已变化",
+        );
+    });
     it("reports write failures without pretending to save, and permits retry", async () => {
         const { root, input } = await fixture();
         const blocked = join(root, "file");

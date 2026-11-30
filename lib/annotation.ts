@@ -84,11 +84,35 @@ export const webAnswerModes = [
     "calculatorDecimal",
 ] as const;
 export type WebAnswerMode = (typeof webAnswerModes)[number];
-export type WebAnswerRecognition = {
+export type WebAnswerSubmission = {
     png: string;
     rect: PixelRect;
     screenId: number;
     mode: WebAnswerMode;
+};
+export type WebAnswerRecognition = WebAnswerSubmission & { archiveId: string };
+export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
+    archiveId: string;
+    stage:
+        | "pending"
+        | "recognition-failed"
+        | "filling"
+        | "fill-failed"
+        | "filled";
+    imageSha256: string;
+    startedAt: string;
+    updatedAt: string;
+    siteId?: string;
+    context?: WebQuestionContext;
+    fieldBoxes?: WebAnswerImageBox[];
+    decimalPlaces?: number;
+    elapsedMs?: { recognition: number; conversion?: number; filling?: number };
+    gateway?: { httpStatus: number; response: unknown };
+    recognized?: RecognizedWebAnswer[];
+    converted?: WebAnswer[];
+    receipt?: WebAnswerPageReceipt;
+    error?: string;
+    transportErrors?: string[];
 };
 export type FormulaFont = "stix2" | "newcm";
 export type LassoRule = "intersect" | "contain";
@@ -126,6 +150,7 @@ export type CaptureInput = {
     rect: PixelRect;
     screenId: number;
     annotations?: object;
+    webAnswer?: WebAnswerSubmission;
 };
 export type ArchiveRecord = {
     id: string;
@@ -150,6 +175,17 @@ export type FormulaResult = {
     status: FormulaState;
     latex: string;
     recognizedLatex?: string;
+    transportErrors?: string[];
+    attempts?: {
+        startedAt: string;
+        durationMs: number;
+        status: FormulaState;
+        message: string;
+        recognizedLatex?: string;
+        output?: string;
+        model?: string;
+        transportErrors?: string[];
+    }[];
     outputIssue?: string;
     outputFormat?: OutputFormat;
     detectedType?: "text" | "markdown" | "mermaid" | "formula";

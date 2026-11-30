@@ -14,7 +14,11 @@ import {
     whiteboardRects,
 } from "../../lib/whiteboard";
 import type { AnnotationConfig } from "./annotationConfig";
-import { type FormulaProvider, normalizeOutput } from "./formulaProvider";
+import {
+    type FormulaProvider,
+    normalizeOutput,
+    RecognitionTransportError,
+} from "./formulaProvider";
 
 export const serviceUrl =
     process.env.ANNOTATION_SERVICE_URL ||
@@ -44,6 +48,10 @@ export class AnnotationAuth {
         private changed: () => void,
         private baseUrl = serviceUrl,
         private request: typeof fetch = fetch,
+        private retryRecognition: (
+            url: string,
+            init: RequestInit,
+        ) => Promise<Response> = request,
     ) {
         const session = config.session();
         this.state = {
@@ -272,10 +280,11 @@ export class AnnotationAuth {
         signal: AbortSignal,
         fieldBoxes: WebAnswerImageBox[] = [],
         includeCalculation = false,
+        observe?: (record: { httpStatus: number; response: unknown }) => void,
     ): Promise<RecognizedWebAnswer[]> {
         const session = this.config.session();
         if (!session) throw Error("请先使用邀请码登录");
-        const response = await this.request(`${this.baseUrl}/answer-fields`, {
+        const response = await this.requestRecognition("/answer-fields", {
             method: "POST",
             redirect: "error",
             signal,
@@ -288,8 +297,11 @@ export class AnnotationAuth {
                 context,
                 ...(fieldBoxes.length ? { fieldBoxes } : {}),
                 ...(includeCalculation ? { includeCalculation } : {}),
+                ...(observe ? { includeTrace: true } : {}),
             }),
         });
+        const result = await response.json().catch(() => null);
+        observe?.({ httpStatus: response.status, response: result });
         if (this.config.session()?.token !== session.token)
             throw Error("登录状态已变化，请重新识别");
         if (response.status === 401 || response.status === 403) {
@@ -302,7 +314,6 @@ export class AnnotationAuth {
                     ? "识别请求过于频繁，请稍后重试"
                     : "未能取得可用的逐框答案，请重新框选或稍后重试",
             );
-        const result = await response.json();
         if (result?.status === "clarify" && typeof result.message === "string")
             throw Error(result.message.slice(0, 400));
         const remaining = new Map(
@@ -341,6 +352,25 @@ export class AnnotationAuth {
             };
         });
     }
+    private async requestRecognition(path: string, init: RequestInit) {
+        const url = this.baseUrl + path;
+        try {
+            return await this.request(url, init);
+        } catch (error) {
+            if (init.signal?.aborted) throw init.signal.reason;
+            if (
+                !(error instanceof TypeError) ||
+                error.message !== "fetch failed"
+            )
+                throw error;
+            try {
+                return await this.retryRecognition(url, init);
+            } catch (retry) {
+                if (init.signal?.aborted) throw init.signal.reason;
+                throw new RecognitionTransportError(error, retry);
+            }
+        }
+    }
     provider(): FormulaProvider | null {
         if (!this.config.session()) return null;
         const provider = this.config.public?.().ocrProvider;
@@ -353,27 +383,22 @@ export class AnnotationAuth {
                     outputFormat === "calculator" ||
                     outputFormat === "inlineMath" ||
                     outputFormat === "markdown";
-                const response = await this.request(
-                    `${this.baseUrl}/recognize`,
-                    {
-                        method: "POST",
-                        headers: {
-                            Authorization: `Bearer ${session.token}`,
-                            "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify({
-                            png,
-                            outputFormat:
-                                outputFormat === "latex"
-                                    ? undefined
-                                    : outputFormat,
-                            provider: sharedFormula ? undefined : provider,
-                            formulaMode: sharedFormula ? "shared" : undefined,
-                        }),
-                        signal,
-                        redirect: "error",
+                const response = await this.requestRecognition("/recognize", {
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${session.token}`,
+                        "Content-Type": "application/json",
                     },
-                );
+                    body: JSON.stringify({
+                        png,
+                        outputFormat:
+                            outputFormat === "latex" ? undefined : outputFormat,
+                        provider: sharedFormula ? undefined : provider,
+                        formulaMode: sharedFormula ? "shared" : undefined,
+                    }),
+                    signal,
+                    redirect: "error",
+                });
                 if (this.config.session()?.token !== session.token)
                     throw new Error("登录状态已变化，请重新识别");
                 if (response.status === 401 || response.status === 403) {

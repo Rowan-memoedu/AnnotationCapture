@@ -14,6 +14,30 @@ export type FormulaProvider = {
     ) => Promise<Recognition>;
 };
 
+export class RecognitionTransportError extends Error {
+    readonly codes: string[];
+
+    constructor(first: TypeError, second: unknown) {
+        super("无法连接识别服务，已重试。笔迹已保存，可稍后重试。");
+        this.codes = [first, second].map((error) => {
+            if (!(error instanceof Error)) return "NETWORK_ERROR";
+            const cause = error.cause;
+            if (
+                cause &&
+                typeof cause === "object" &&
+                "code" in cause &&
+                typeof cause.code === "string" &&
+                /^[A-Z0-9_]+$/.test(cause.code)
+            )
+                return cause.code;
+            return (
+                error.message.match(/\bERR_[A-Z0-9_]+\b/)?.[0] ??
+                "NETWORK_ERROR"
+            );
+        });
+    }
+}
+
 export function normalizeOutput(
     text: string,
     format: OutputFormat = "latex",

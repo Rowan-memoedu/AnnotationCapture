@@ -9,6 +9,7 @@ import {
     selectedRect,
     type WebAnswerImageBox,
     type WebAnswerMode,
+    type WebAnswerSubmission,
     webAnswerImageBoxes,
     webAnswerModes,
 } from "../../../lib/annotation";
@@ -239,7 +240,11 @@ export function installCompletion(
         true,
     );
 
-    async function saveSnapshot(frozen: CaptureSnapshot, png: string) {
+    async function saveSnapshot(
+        frozen: CaptureSnapshot,
+        png: string,
+        submission?: WebAnswerSubmission & { archiveId: string },
+    ) {
         const input = {
             capturedAt,
             rect: frozen.rect,
@@ -247,12 +252,13 @@ export function installCompletion(
             annotations: frozen.annotations,
         };
         const metadata = JSON.stringify(input);
-        if (saved?.png === png && saved.metadata === metadata)
+        if (!submission && saved?.png === png && saved.metadata === metadata)
             return saved.record;
         const record = await invoke("archive", {
             ...input,
             png,
-            id: crypto.randomUUID(),
+            id: submission?.archiveId ?? crypto.randomUUID(),
+            ...(submission ? { webAnswer: submission } : {}),
         });
         saved = { png, metadata, record };
         return record;
@@ -387,20 +393,22 @@ export function installCompletion(
             await invoke("captureVisibility", false);
             hidden = true;
             const { imageRect, png } = selection;
+            const submission = {
+                archiveId: crypto.randomUUID(),
+                png,
+                rect: absolute(imageRect),
+                screenId: frozen.screenId,
+                mode,
+            };
             const [recognized, archived] = await Promise.allSettled([
-                invoke("webAnswerRecognize", {
-                    png,
-                    rect: absolute(imageRect),
-                    screenId: frozen.screenId,
-                    mode,
-                }),
+                invoke("webAnswerRecognize", submission),
                 archivePng(frozen.composite).then((image) =>
-                    saveSnapshot(frozen, image),
+                    saveSnapshot(frozen, image, submission),
                 ),
             ]);
             if (archived.status === "rejected") throw archived.reason;
+            await invoke("webAnswerFill", submission.archiveId);
             if (recognized.status === "rejected") throw recognized.reason;
-            await invoke("webAnswerFill", recognized.value);
             rawClose();
         } catch (error) {
             status.class("ac-error");

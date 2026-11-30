@@ -6,7 +6,10 @@ import {
     type PixelRect,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
-import type { FormulaProvider } from "./formulaProvider";
+import {
+    type FormulaProvider,
+    RecognitionTransportError,
+} from "./formulaProvider";
 import { mathAcademyOutput } from "./mathAcademy";
 import {
     calculateWhiteboardFormula,
@@ -77,9 +80,12 @@ export class FormulaJobs {
         this.latest = id;
         result.status = "recognizing";
         result.outputIssue = undefined;
+        result.transportErrors = undefined;
         result.message = "正在识别选定批注…";
         this.changed();
         const start = Date.now();
+        let recognizedThisAttempt: string | undefined;
+        let modelThisAttempt: string | undefined;
         try {
             const provider = this.provider();
             if (!provider) {
@@ -110,6 +116,8 @@ export class FormulaJobs {
             );
             result.latex = recognized.latex;
             result.recognizedLatex = recognized.latex;
+            recognizedThisAttempt = recognized.latex;
+            modelThisAttempt = recognized.model;
             result.detectedType = recognized.detectedType;
             result.model = recognized.model;
             if (useCalculator) {
@@ -167,6 +175,8 @@ export class FormulaJobs {
             }
         } catch (error) {
             result.status = "error";
+            if (error instanceof RecognitionTransportError)
+                result.transportErrors = error.codes;
             result.message =
                 error instanceof Error &&
                 ["TimeoutError", "AbortError"].includes(error.name)
@@ -176,6 +186,23 @@ export class FormulaJobs {
                       : "识别失败，截图已保存";
         } finally {
             result.durationMs = Date.now() - start;
+            result.attempts ??= [];
+            result.attempts.push({
+                startedAt: new Date(start).toISOString(),
+                durationMs: result.durationMs,
+                status: result.status,
+                message: result.message,
+                ...(recognizedThisAttempt !== undefined
+                    ? {
+                          recognizedLatex: recognizedThisAttempt,
+                          output: result.latex,
+                          model: modelThisAttempt,
+                      }
+                    : {}),
+                ...(result.transportErrors
+                    ? { transportErrors: result.transportErrors }
+                    : {}),
+            });
             this.running.delete(id);
             try {
                 await this.archives.saveResult(result);

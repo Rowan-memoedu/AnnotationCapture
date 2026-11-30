@@ -5,6 +5,7 @@ import type {
     ArchiveRecord,
     CaptureInput,
     FormulaResult,
+    WebAnswerLog,
 } from "../../lib/annotation";
 
 export function decodePng(data: string): Buffer {
@@ -54,6 +55,17 @@ export class ArchiveStore {
         )
             throw new Error("归档尺寸与选区不一致");
         const hash = createHash("sha256").update(png).digest("hex");
+        const webInk = input.webAnswer && decodePng(input.webAnswer.png);
+        const submissionHash =
+            webInk && createHash("sha256").update(webInk).digest("hex");
+        if (
+            input.webAnswer &&
+            webInk &&
+            (webInk.readUInt32BE(16) !== input.webAnswer.rect.width ||
+                webInk.readUInt32BE(20) !== input.webAnswer.rect.height)
+        )
+            throw new Error("笔迹图与识别选区尺寸不一致");
+        const saveHash = submissionHash ? hash + submissionHash : hash;
         if (
             input.annotations &&
             JSON.stringify(input.annotations).length > 20_000_000
@@ -61,19 +73,24 @@ export class ArchiveStore {
             throw new Error("批注源数据过大，请减少笔迹后重试");
         const pending = this.saves.get(input.id);
         if (pending) {
-            if (pending.hash !== hash)
+            if (pending.hash !== saveHash)
                 throw new Error("同一截图已归档，不能覆盖");
             return pending.promise;
         }
-        const promise = this.commit(input, png, hash).catch((error) => {
+        const promise = this.commit(input, png, hash, webInk).catch((error) => {
             this.saves.delete(input.id);
             throw error;
         });
-        this.saves.set(input.id, { hash, promise });
+        this.saves.set(input.id, { hash: saveHash, promise });
         return promise;
     }
 
-    private async commit(input: CaptureInput, png: Buffer, hash: string) {
+    private async commit(
+        input: CaptureInput,
+        png: Buffer,
+        hash: string,
+        webInk?: Buffer,
+    ) {
         const date = new Date(input.capturedAt);
         const day = [
             date.getFullYear(),
@@ -98,6 +115,28 @@ export class ArchiveStore {
                 JSON.stringify(input.annotations),
                 { flag: "wx" },
             );
+        if (input.webAnswer && webInk) {
+            const { mode, rect, screenId } = input.webAnswer;
+            const now = new Date().toISOString();
+            const submission: WebAnswerLog = {
+                archiveId: record.id,
+                mode,
+                rect,
+                screenId,
+                stage: "pending",
+                imageSha256: createHash("sha256").update(webInk).digest("hex"),
+                startedAt: now,
+                updatedAt: now,
+            };
+            await writeFile(join(pending, "submission-ink.png"), webInk, {
+                flag: "wx",
+            });
+            await writeFile(
+                join(pending, "submission.json"),
+                JSON.stringify(submission, null, 2),
+                { flag: "wx" },
+            );
+        }
         await writeFile(
             join(pending, "capture.json"),
             JSON.stringify(record, null, 2),
@@ -106,6 +145,18 @@ export class ArchiveStore {
         await rename(pending, directory);
         this.records.set(record.id, record);
         return record;
+    }
+
+    async saveWebAnswer(log: WebAnswerLog) {
+        const record = this.records.get(log.archiveId);
+        if (!record) throw new Error("请先完成截图归档");
+        const output = join(record.path, "..", "submission.json");
+        const original = JSON.parse(
+            await readFile(output, "utf8"),
+        ) as WebAnswerLog;
+        if (original.imageSha256 !== log.imageSha256)
+            throw new Error("识别记录与归档笔迹不匹配");
+        await atomicWrite(output, JSON.stringify(log, null, 2));
     }
 
     async formula(archiveId: string, id: string, png: string) {

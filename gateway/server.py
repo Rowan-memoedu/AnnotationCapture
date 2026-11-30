@@ -40,6 +40,8 @@ ANSWER_READING_PROMPT = (
     "Under inBlanks give complete independent values actually written in those fields. Include signs and adjacent strokes "
     "belonging to the value even if they touch or cross a blue line. "
     "Record plausible answers as complete candidates. Keep groups of arranged entries and sets of labeled values together. "
+    "Rows and columns remain a group even with no border, brackets or other enclosing punctuation. "
+    "When the same value is written repeatedly in separate positions, keep every visible entry. "
     "Do not prefer a loose number or scratch line over a coherent group. Preserve signs, labels, case, order and nesting. "
     "A candidate has text (the complete answer in LaTeX or plain text) and rows (nested lists of standalone entries from top to bottom, "
     "left to right). Use rows only when position identifies separate entries. Do not split digits, terms, fractions, exponents "
@@ -60,9 +62,13 @@ ANSWER_MAPPING_PROMPT = (
     "printed next to a coefficient blank, even if the handwriting expresses that factor as a quotient or in a different order. "
     "Verify that inserting the mapped values into the expression in the template would give the same expression as the "
     "transcription, with its signs and values preserved. Never solve or correct the question or invent an unwritten answer. "
-    "Return MathQuill-compatible LaTeX without delimiters for latex fields, plain text for text fields, "
-    "and an allowed option ID corresponding to the transcribed choice for choice fields. "
-    "Return a JSON object mapping exactly the remaining empty field IDs to their string values. "
+    "Return JSON with source, the zero-based index in transcription.candidates, and answers, an object mapping "
+    "each remaining field to a string. Quote the written entry or preserve its exact value and form in LaTeX. "
+    "For structured entries, preserve the same cells in the same order. For a choice use the written option ID. "
+    "If the original expression has fixed surrounding terms or needs algebraic rearrangement, also return template, "
+    "a verbatim mathematical excerpt of the question including the relevant [[sN]] blanks and surrounding terms. "
+    "If the transcription also includes unrelated entries or units, return expression, the complete verbatim algebraic part. "
+    "A locally checked conversion can then derive the values from the written expression. "
     'If any remaining value cannot be assigned from the transcription, return {"status":"clarify","message":"请圈选最终答案"}.'
 )
 ANSWER_CLARIFY = {"status": "clarify", "message": "未能从笔迹确认所有答案，请圈选最终答案后重试。"}
@@ -553,7 +559,7 @@ class Provider:
             "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
         }, timeout=timeout)
 
-    def recognize_fields(self, png, context, boxes=None, calculation=False):
+    def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None):
         boxes = boxes or []
         empty = {field["id"]: field for field in context["fields"] if not field["current"]}
         stem, field_rows = answer_field_layout(context["question"], {key for key, field in empty.items() if field["format"] != "choice"})
@@ -563,6 +569,8 @@ class Provider:
             png, ANSWER_READING_PROMPT, json.dumps({"fieldBoxes": boxes, **layout_input}), json_output=True,
             max_tokens=min(4096, 1024 + len(empty) * 140),
         )
+        if trace is not None:
+            trace["reading"] = reading
         in_blanks, candidates = answer_reading(reading, {box[0] for box in boxes})
         direct = {
             key: value.strip() for key, value in in_blanks.items()
@@ -595,7 +603,7 @@ class Provider:
                 remaining.difference_update(direct)
         if remaining:
             choices = {key: in_blanks[key] for key in remaining if key in in_blanks}
-            if not (candidates or choices):
+            if not candidates:
                 return ANSWER_CLARIFY
             fields = [{**field, "current": direct[field["id"]]} if field["id"] in direct else field
                       for field in context["fields"]]
@@ -606,10 +614,13 @@ class Provider:
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TimeoutError("Answer transcription timed out")
-            mapped = fill_result(self._formula_completion(
+            mapping = self._formula_completion(
                 None, ANSWER_MAPPING_PROMPT, json.dumps(inputs, ensure_ascii=False, separators=(",", ":")),
                 json_output=True, max_tokens=min(4096, 512 + len(remaining) * 128), timeout=timeout,
-            ), question)
+            )
+            if trace is not None:
+                trace["mapping"] = mapping
+            mapped = checked_answer_mapping(mapping, question, candidates, choices)
             if mapped["status"] == "clarify":
                 return mapped
             direct.update((answer["id"], answer["value"]) for answer in mapped["answers"])
@@ -722,6 +733,86 @@ def blank_rectangles(blocked, limit):
         for y in range(top, top + height):
             occupied[y][left:left + width] = b"\1" * width
     return result
+
+
+def same_written_value(value, written):
+    try:
+        left, right = calculator_notation(value), calculator_notation(written)
+        if left == right:
+            return True
+        names = set()
+        return coefficient_terms(value, {}, names) == coefficient_terms(written, {}, names)
+    except (ValueError, SyntaxError, RecursionError):
+        return False
+
+
+def written_excerpt(value, written):
+    if value == written:
+        return True
+    for match in re.finditer(re.escape(value), written):
+        start, end = match.span()
+        before, after = written[:start], written[end:]
+        if ((before and re.search(r"[\w.\\]$", before)) or
+                (after and re.match(r"[\w.]", after)) or
+                re.search(r"[-−+*/^_\\]\s*$", before) or re.match(r"\s*[-−+*/^_]", after) or
+                any(before.count(left) != before.count(right) for left, right in ("{}", "()", "[]"))):
+            continue
+        return True
+    return False
+
+
+def checked_answer_mapping(content, context, candidates, local_choices):
+    mapping = answer_object(content)
+    if mapping.get("status") == "clarify":
+        return fill_result(content, context)
+    source, proposed = mapping.get("source"), mapping.get("answers")
+    if (set(mapping) - {"source", "answers", "template", "expression"} or type(source) is not int or
+            not 0 <= source < len(candidates) or not isinstance(proposed, dict)):
+        return ANSWER_CLARIFY
+    fields = {field["id"]: field for field in context["fields"] if not field["current"]}
+    if proposed.keys() != fields.keys() or any(not isinstance(value, str) or not value.strip() or
+                                                len(value) > 2048 for value in proposed.values()):
+        return ANSWER_CLARIFY
+    candidate = candidates[source]
+    written, rows = candidate["text"], candidate["rows"]
+    whole_group = len(fields) == 1 and sum(map(len, rows)) > 1
+    values = [written]
+    if not whole_group:
+        values.extend(value.strip() for row in rows for value in row)
+        values.extend(named_entries(written).values())
+    template = mapping.get("template")
+    expression = mapping.get("expression", written)
+    equivalent = {}
+    if (isinstance(template, str) and template in context["question"] and isinstance(expression, str) and
+            expression.strip() and written_excerpt(expression, written)):
+        ids = set(re.findall(r"\[\[(s[0-9]+)\]\]", template))
+        if ids and ids <= fields.keys() and all(fields[key]["format"] == "latex" for key in ids):
+            derived = match_written_coefficients(expression, template, ids)
+            if derived is not None and all(same_written_value(proposed[key], text) for key, text in derived.items()):
+                equivalent = derived
+    try:
+        arranged = ("[" + ",".join("[" + ",".join(calculator_notation(cell) for cell in row) + "]"
+                                  for row in rows) + "]") if rows else None
+    except ValueError:
+        arranged = None
+    for key, proposal in proposed.items():
+        value = proposal.strip()
+        field = fields[key]
+        evidence = [*values, *([local_choices[key].strip()] if key in local_choices else [])]
+        direct_quote = any(value == text or not whole_group and written_excerpt(value, text) for text in evidence)
+        if field["format"] == "choice":
+            valid = value in field["options"] and any(value.casefold() == text.casefold() for text in evidence)
+        elif field["format"] == "latex":
+            try:
+                same_arrangement = bool(arranged and len(fields) == 1 and calculator_notation(value) == arranged)
+            except ValueError:
+                same_arrangement = False
+            valid = key in equivalent or same_arrangement or direct_quote or any(same_written_value(value, text) for text in evidence)
+        else:
+            valid = direct_quote
+        if not valid:
+            return ANSWER_CLARIFY
+    return fill_result(json.dumps({**proposed, **equivalent}), context)
 
 
 def validate_whiteboard_options(value):
@@ -1209,6 +1300,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not_found"})
 
     def do_POST(self):
+        trace = None
+
+        def fail(status, reason):
+            body = {"error": reason}
+            if trace and self.account():
+                body["trace"] = trace
+            self.send_json(status, body)
+
         try:
             if self.path == "/login":
                 ip = self.headers.get("X-Real-IP", self.client_address[0]) if self.client_address[0] in {"127.0.0.1", "::1"} else self.client_address[0]
@@ -1241,6 +1340,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             calculation = value.get("includeCalculation", False)
             if context and type(calculation) is not bool:
                 raise ValueError("Invalid calculation flag")
+            if context:
+                include_trace = value.get("includeTrace", False)
+                if type(include_trace) is not bool:
+                    raise ValueError("Invalid trace flag")
+                if include_trace:
+                    trace = {}
             if shared_formula or context is not None:
                 provider = self.server.ocr_providers.get("deepseek", provider)
             if "provider" in value:
@@ -1260,7 +1365,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if options is not None:
                     operation, args = "whitespace", (png, options)
                 elif context is not None:
-                    operation, args = "recognize_fields", (png, context, boxes, calculation)
+                    operation, args = "recognize_fields", (png, context, boxes, calculation, trace)
                 elif shared_formula:
                     operation, args = "recognize_formula", (png, output_format)
                 else:
@@ -1270,20 +1375,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(401, {"error": "unauthorized"})
                 if selection is not None and not shared_formula and context is None:
                     result = {**result, "provider": selection if actual is provider else "deepseek"}
+                if trace is not None:
+                    result = {**result, "trace": {**trace, "model": actual.model}}
                 return self.send_json(200, result)
             finally:
                 slots.release()
         except (ValueError, KeyError, TypeError, IndexError, UnicodeError):
-            self.send_json(400, {"error": "invalid_request_or_formula"})
+            fail(400, "invalid_request_or_formula")
         except (TimeoutError, socket.timeout):
-            self.send_json(504, {"error": "provider_timeout"})
+            fail(504, "provider_timeout")
         except urllib.error.HTTPError as error:
             error.close()
-            self.send_json(502, {"error": "provider_unavailable"})
+            fail(502, "provider_unavailable")
         except sqlite3.Error:
             self.send_json(503, {"error": "storage_unavailable"})
         except (urllib.error.URLError, OSError):
-            self.send_json(502, {"error": "provider_unavailable"})
+            fail(502, "provider_unavailable")
 
 
 def main():
