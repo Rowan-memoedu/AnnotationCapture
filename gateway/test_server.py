@@ -28,7 +28,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         value = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append({"path": self.path, "authorization": self.headers.get("Authorization"), "body": value})
-        body = json.dumps({"choices": [{"finish_reason": self.server.finish_reason, "message": {"content": getattr(self.server, "content", "\\frac{X+x}{2}"), "reasoning_content": "must remain private"}}]}).encode()
+        content = next(self.server.replies) if hasattr(self.server, "replies") else getattr(self.server, "content", "\\frac{X+x}{2}")
+        body = json.dumps({"choices": [{"finish_reason": self.server.finish_reason, "message": {"content": content, "reasoning_content": "must remain private"}}]}).encode()
         self.send_response(self.server.status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -91,30 +92,55 @@ class GatewayTests(unittest.TestCase):
                 self.assertIs(result()[1], original)
                 self.assertEqual(self.gateway._next_openai_probe, 0)
 
-    def test_handwritten_answers_send_the_actual_layout_and_only_return_empty_fields(self):
+    def test_handwriting_is_read_before_question_context_and_direct_answers_are_preserved(self):
         token = self.login()
         context = {"question": "y = [[s1]], x = [[s2]], units [[s3]]",
                    "fields": [{"id": "s1", "format": "latex", "current": ""},
                               {"id": "s2", "format": "latex", "current": "0"},
                               {"id": "s3", "format": "text", "current": ""}]}
-        payload = {"context": context, "png": png()}
-        result = {"status": "ready", "answers": [{"id": "s3", "value": "cm"}, {"id": "s1", "value": r"\frac{1}{2}"}]}
-        self.upstream.content = json.dumps(result)
+        boxes = [["s1", 50, 125, 100, 250]]
+        payload = {"context": context, "png": png(), "fieldBoxes": boxes}
+        reading = {"inBlanks": {"s1": r"\frac{1}{2}"}, "marked": "", "separate": "y=19, unit cm"}
+        result = {"status": "ready", "answers": [{"id": "s1", "value": r"\frac{1}{2}"}, {"id": "s3", "value": "cm"}]}
+        self.upstream.replies = map(json.dumps, (reading, {"s3": "cm"}))
         self.assertEqual(self.request("/answer-fields", payload, token), (200, result))
-        body = self.upstream.requests[-1]["body"]
+        body, mapping = [request["body"] for request in self.upstream.requests]
         self.assertEqual(body["response_format"], {"type": "json_object"})
         text, image = body["messages"][1]["content"]
-        self.assertEqual(json.loads(text["text"]), context)
+        self.assertEqual(json.loads(text["text"]), {"fieldBoxes": boxes})
         self.assertEqual(image["image_url"]["url"], payload["png"])
-        self.upstream.content = json.dumps({"s3": "cm", "s1": r"\frac{1}{2}"})
-        self.assertEqual(self.request("/answer-fields", payload, token), (200, result))
-        for ids in (["s1"], ["s1", "s1"], ["s1", "s2"], ["s1", "surprise"]):
-            self.upstream.content = json.dumps({"status":"ready", "answers":[{"id":i, "value":"1"} for i in ids]})
+        mapped_text, = mapping["messages"][1]["content"]
+        self.assertEqual(json.loads(mapped_text["text"]), {
+            **context,
+            "fields": [{**context["fields"][0], "current": r"\frac{1}{2}"}, *context["fields"][1:]],
+            "transcription": {"inBlanks": {}, "separate": reading["separate"]},
+        })
+        for invalid in ({"s1": "19", "s3": "cm"}, {"s2": "1", "s3": "cm"}, {"s9": "cm"}, {}):
+            self.upstream.replies = map(json.dumps, (reading, invalid))
             self.assertNotEqual(self.request("/answer-fields", payload, token)[0], 200)
         clarify = {"status":"clarify", "message":"请圈出两个坐标。"}
-        self.upstream.content = json.dumps(clarify)
+        self.upstream.replies = map(json.dumps, (reading, clarify))
         self.assertEqual(self.request("/answer-fields", payload, token), (200, clarify))
         self.assertIn(self.request("/answer-fields", payload)[0], (401, 403))
+
+    def test_rewriting_the_same_question_uses_fresh_ink_and_blank_ink_never_reaches_the_mapper(self):
+        token = self.login()
+        context = {"question": "21 + 4 = [[s1]]", "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        self.upstream.replies = map(json.dumps, (
+            {"inBlanks": {}, "marked": "63", "separate": "25"},
+            {"inBlanks": {}, "marked": "87", "separate": "25"},
+            {"inBlanks": {}, "marked": "", "separate": ""},
+        ))
+        for value in ("63", "87"):
+            self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token),
+                             (200, {"status": "ready", "answers": [{"id": "s1", "value": value}]}))
+        payload = {"context": context, "png": png()}
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertEqual(len(self.upstream.requests), 3)
+        self.upstream.replies = iter(['{"inBlanks":{"s1":"25"},"marked":"","separate":""}', '{"inBlanks":{},"marked":"","separate":25}'])
+        for _ in range(2):
+            self.assertEqual(self.request("/answer-fields", payload, token)[0], 400)
 
     def test_compact_map_rejects_missing_occupied_duplicate_and_invalid_values(self):
         context = {"fields": [{"id": "s1", "current": "", "format": "choice", "options": ["a", "b"]},
@@ -130,17 +156,20 @@ class GatewayTests(unittest.TestCase):
                               {"id": "s2", "format": "latex", "current": ""},
                               {"id": "s3", "format": "text", "current": ""}]}
         boxes = [["s1", 50, 125, 100, 250], ["s2", 300, 125, 370, 250]]
-        self.upstream.content = json.dumps({"s2": r"\frac{1}{3}", "s1": "5", "s3": "cm"})
+        self.upstream.replies = map(json.dumps, (
+            {"inBlanks": {}, "marked": "", "separate": "x/3 + 5x^2, cm"},
+            {"s2": r"\frac{1}{3}", "s1": "5", "s3": "cm"},
+        ))
         payload = {"context": context, "png": png(), "fieldBoxes": boxes, "includeCalculation": True}
         status, result = self.request("/answer-fields", payload, token)
         self.assertEqual(status, 200)
         self.assertEqual({a["id"]: a.get("calculation") for a in result["answers"]},
                          {"s1": "5", "s2": "((1)/(3))", "s3": None})
-        sent = self.upstream.requests[-1]["body"]["messages"][1]["content"][0]
-        self.assertEqual(json.loads(sent["text"]), {**context, "fieldBoxes": boxes})
+        sent = self.upstream.requests[0]["body"]["messages"][1]["content"][0]
+        self.assertEqual(json.loads(sent["text"]), {"fieldBoxes": boxes})
         for invalid in [boxes + [boxes[0]], [["s2", -1, 0, 100, 100]], [["s9", 0, 0, 100, 100]]]:
             self.assertEqual(self.request("/answer-fields", {**payload, "fieldBoxes": invalid}, token)[0], 400)
-        self.assertEqual(len(self.upstream.requests), 1)
+        self.assertEqual(len(self.upstream.requests), 2)
 
     def test_answer_fields_validate_question_shape_before_model_call(self):
         token = self.login()
@@ -149,7 +178,7 @@ class GatewayTests(unittest.TestCase):
                      ("x = [[s1]]", {"id":"s1","format":"latex","current":"0"})):
             self.assertEqual(self.request("/answer-fields", {"png":png(),"context":{"question":q,"fields":[f]}}, token)[0], 400)
         self.assertFalse(self.upstream.requests)
-        self.upstream.content = json.dumps({"status":"ready","answers":[{"id":"s1","value":"unknown"}]})
+        self.upstream.replies = map(json.dumps, ({"inBlanks": {}, "marked": "", "separate": "c"}, {"s1": "unknown"}))
         field = {"id":"s1","format":"choice","current":"","options":["a","b"]}
         self.assertNotEqual(self.request("/answer-fields", {"png":png(),"context":{"question":"[[s1]]","fields":[field]}}, token)[0], 200)
 
