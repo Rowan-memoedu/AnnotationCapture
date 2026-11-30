@@ -267,6 +267,47 @@ describe("formula task boundaries", () => {
             },
         };
     }
+    it("reads a confirmed selection while the archive is pending and keeps the original clipboard revision", async () => {
+        const recognize = vi.fn(async () => ({
+            latex: "x^2+1",
+            model: "fixture",
+        }));
+        const { jobs, create, writes, changeClipboard } = await setup({
+            recognize,
+        });
+        const prepared = jobs.prepare(png(2, 2), "latex")!;
+        await prepared.response;
+        expect(jobs.jobs.size).toBe(0);
+        expect(writes).toEqual([]);
+        changeClipboard();
+        const job = await create();
+        await jobs.run(job.id, undefined, prepared);
+        expect(recognize).toHaveBeenCalledTimes(1);
+        expect(job.status).toBe("review");
+        expect(job.latex).toBe("x^2+1");
+        expect(job.attempts?.[0].requestMs).toEqual(expect.any(Number));
+        expect(writes).toEqual([]);
+    });
+
+    it("can cancel a selection whose archive never completed", async () => {
+        const recognize = vi.fn(async (_png, signal: AbortSignal) => {
+            await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                    once: true,
+                }),
+            );
+            signal.throwIfAborted();
+            return { latex: "x", model: "fixture" };
+        });
+        const { jobs, writes } = await setup({ recognize });
+        const prepared = jobs.prepare(png(2, 2), "latex")!;
+        prepared.cancel();
+        await expect(prepared.response).rejects.toMatchObject({
+            name: "AbortError",
+        });
+        expect(jobs.jobs.size).toBe(0);
+        expect(writes).toEqual([]);
+    });
     it("leaves clipboard untouched with no provider", async () => {
         const { jobs, create, writes } = await setup(null);
         const job = await create();

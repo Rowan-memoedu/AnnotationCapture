@@ -49,6 +49,7 @@ async function waitForNewResult(state, previousCount) {
     const inviteCode = ANNOTATION_TEST_INVITATION_CODE || JSON.parse(fs.readFileSync(process.env.ANNOTATION_INVITE_FILE, 'utf8')).inviteCode;
     const targetMs = Number(process.env.ANNOTATION_RECOGNITION_TARGET_MS || 3000);
     assert.ok(Number.isFinite(targetMs) && targetMs > 0, 'Invalid recognition latency target');
+    const verifyArchiveOverlap = process.env.ANNOTATION_VERIFY_ARCHIVE_OVERLAP === '1';
     const exe = process.env.ANNOTATION_EXE;
     const archive = path.join(profile, 'Archive');
     prepareProfile(profile, { whiteboard: { enabled: false } });
@@ -80,6 +81,31 @@ async function waitForNewResult(state, previousCount) {
             return { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor, png };
         }));
     });
+    if (verifyArchiveOverlap) {
+        await app.evaluate(({ ipcMain }) => {
+            let release;
+            const gate = new Promise(resolve => { release = resolve; });
+            const check = globalThis.formulaArchiveCheck = { release, began: false, prepared: false, completed: false };
+            const archive = ipcMain._invokeHandlers.get('annotation:archive');
+            const prepare = ipcMain._invokeHandlers.get('annotation:formulaPrepare');
+            if (!archive || !prepare) throw new Error('Missing formula archive handlers');
+            ipcMain.removeHandler('annotation:archive');
+            ipcMain.handle('annotation:archive', async (...args) => {
+                const first = !check.began;
+                check.began = true;
+                if (first) await gate;
+                const result = await archive(...args);
+                if (first) check.completed = true;
+                return result;
+            });
+            ipcMain.removeHandler('annotation:formulaPrepare');
+            ipcMain.handle('annotation:formulaPrepare', (...args) => {
+                const id = prepare(...args);
+                if (id && !check.completed) check.prepared = true;
+                return id;
+            });
+        });
+    }
 
     async function openCanvas() {
         const opened = app.waitForEvent('window');
@@ -134,6 +160,21 @@ async function waitForNewResult(state, previousCount) {
         await canvas.mouse.move(x(left + 525), y(top + 125), { steps: 7 });
         const started = Date.now();
         await canvas.mouse.up();
+        if (verifyArchiveOverlap && index === 0) {
+            const deadline = Date.now() + 2500;
+            let preparedBeforeArchive = false;
+            do {
+                preparedBeforeArchive = await app.evaluate(() => {
+                    const check = globalThis.formulaArchiveCheck;
+                    return check.began && check.prepared && !check.completed;
+                });
+                if (!preparedBeforeArchive) await delay(30);
+            } while (!preparedBeforeArchive && Date.now() < deadline);
+            assert.ok(preparedBeforeArchive, 'Recognition was still waiting for the archive');
+            assert.equal((await state()).jobs.length, 0, 'Published a formula before the archive was saved');
+            assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), '');
+            await app.evaluate(() => globalThis.formulaArchiveCheck.release());
+        }
         const job = await waitForNewResult(state, index);
         const elapsedMs = Date.now() - started;
         assert.equal(job.status, test.expectedStatus || 'copied', `${test.name}: ${job.message}; ${job.recognizedLatex}`);
@@ -149,7 +190,7 @@ async function waitForNewResult(state, previousCount) {
         assert.equal(saved.attempts.at(-1).output, job.latex);
         assert.equal(canvas.isClosed(), index >= 2);
         const { requestMs, upstreamMs } = saved.attempts.at(-1);
-        report.push({ name: test.name, status: job.status, transcription: job.recognizedLatex, output: job.latex, elapsedMs, jobMs: job.durationMs, requestMs, upstreamMs, targetMs, captureKept: !canvas.isClosed() });
+        report.push({ name: test.name, status: job.status, transcription: job.recognizedLatex, output: job.latex, elapsedMs, jobMs: job.durationMs, requestMs, upstreamMs, targetMs, captureKept: !canvas.isClosed(), ...(verifyArchiveOverlap && index === 0 ? { startedBeforeArchive: true } : {}) });
         console.log('CALCULATOR_RECOGNITION', JSON.stringify(report.at(-1)));
     }
     const slow = report.filter(test => test.elapsedMs >= targetMs);

@@ -343,11 +343,17 @@ export type AnnotationMessages = {
     typeset: (latex: string, font: FormulaFont, color: string) => string;
     screenshots: () => ScreenFrame[];
     archive: (input: CaptureInput) => ArchiveRecord;
+    formulaPrepare: (
+        png: string,
+        outputFormat: OutputFormat,
+    ) => string | undefined;
+    formulaCancel: (id: string) => void;
     formula: (input: {
         archiveId: string;
         png: string;
         rect: PixelRect;
         outputFormat?: OutputFormat;
+        preparedId?: string;
     }) => FormulaResult;
     state: () => AppState;
     configure: (config: ConfigInput) => PublicConfig;
