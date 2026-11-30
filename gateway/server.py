@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import collections
 import contextlib
+from fractions import Fraction
 import hashlib
 from http.client import HTTPSConnection, HTTPException
 import http.server
@@ -484,6 +486,11 @@ class Provider:
             if key not in in_blanks and empty[key]["format"] != "choice" and WRITTEN_NUMBER.fullmatch(separate):
                 direct[key] = separate
                 remaining.remove(key)
+        if not in_blanks and remaining and all(field["format"] == "latex" for field in empty.values()):
+            matched = match_written_coefficients(separate, context["question"], remaining)
+            if matched is not None:
+                direct.update(matched)
+                remaining.clear()
         if remaining:
             choices = {key: in_blanks[key] for key in remaining if key in in_blanks}
             if not (separate or choices):
@@ -850,6 +857,91 @@ def calculator_notation(latex: str) -> str:
 
     result = sequence()
     return normalize_output(result, "calculator")
+
+
+def coefficient_terms(source, slots, variables):
+    source = calculator_notation(source).replace("^", "**")
+    constant = (None, 0)
+
+    def visit(node):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            literal = ast.get_source_segment(source, node)
+            if literal and re.fullmatch(r"[0-9.]+", literal):
+                return {constant: Fraction(literal)}
+        if isinstance(node, ast.Name):
+            if node.id in slots:
+                return {(slots[node.id], 0): Fraction(1)}
+            if len(node.id) == 1 and (not variables or node.id in variables):
+                variables.add(node.id)
+                return {(None, 1): Fraction(1)}
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            sign = -1 if isinstance(node.op, ast.USub) else 1
+            return {key: value * sign for key, value in visit(node.operand).items()}
+        if isinstance(node, ast.BinOp):
+            left, right = visit(node.left), visit(node.right)
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                sign = -1 if isinstance(node.op, ast.Sub) else 1
+                for key, value in right.items():
+                    left[key] = left.get(key, 0) + sign * value
+                return left
+            if isinstance(node.op, ast.Mult):
+                result = collections.defaultdict(Fraction)
+                for (a, power_a), first in left.items():
+                    for (b, power_b), second in right.items():
+                        if a is not None and b is not None or power_a + power_b > 12:
+                            raise ValueError("Nonlinear coefficient template")
+                        result[a or b, power_a + power_b] += first * second
+                return result
+            if isinstance(node.op, ast.Div) and right.keys() == {constant} and right[constant]:
+                return {key: value / right[constant] for key, value in left.items()}
+            if isinstance(node.op, ast.Pow) and left == {(None, 1): 1} and right.keys() == {constant}:
+                power = right[constant]
+                if power.denominator == 1 and 0 <= power <= 12:
+                    return {(None, int(power)): Fraction(1)}
+        raise ValueError("Unsupported coefficient expression")
+
+    return {key: value for key, value in visit(ast.parse(source, mode="eval").body).items() if value}
+
+
+def match_written_coefficients(written, template, fields):
+    # Use exact matching only when each blank has its own nonoverlapping powers.
+    if not written or max(len(written), len(template)) > 512 or re.search(r"ξ|\\xi\b", template):
+        return None
+    placeholders = re.findall(r"\[\[(s[0-9]+)\]\]", template)
+    if set(placeholders) != fields:
+        return None
+    slots = {"ξ_" + slot: slot for slot in fields}
+    template = re.sub(r"\[\[(s[0-9]+)\]\]", lambda m: f"ξ_{{{m[1]}}}", template)
+    if "=" in template or "=" in written:
+        lhs, sep, template = template.partition("=")
+        written_lhs, written_sep, written = written.partition("=")
+        if not sep or not written_sep or lhs.strip() != written_lhs.strip():
+            return None
+    variables = set()
+    try:
+        target = coefficient_terms(template, slots, variables)
+        source = coefficient_terms(written, {}, variables)
+    except (ValueError, SyntaxError, RecursionError):
+        return None
+    delta = {power: value for (_, power), value in source.items()}
+    for (slot, power), value in target.items():
+        if slot is None:
+            delta[power] = delta.get(power, 0) - value
+    delta = {power: value for power, value in delta.items() if value}
+    mapped, used = {}, set()
+    for slot in sorted(fields, key=lambda slot: int(slot[1:])):
+        factors = {power: value for (key, power), value in target.items() if key == slot}
+        if not factors or used.intersection(factors) or not delta.keys() & factors.keys():
+            return None
+        power, factor = next(iter(factors.items()))
+        value = delta.get(power, 0) / factor
+        if any(delta.get(power, 0) != value * factor for power, factor in factors.items()):
+            return None
+        numerator, denominator = value.numerator, value.denominator
+        mapped[slot] = (str(numerator) if denominator == 1 else
+                        ("-" if numerator < 0 else "") + f"\\frac{{{abs(numerator)}}}{{{denominator}}}")
+        used.update(factors)
+    return mapped if delta.keys() <= used else None
 
 
 def normalize_output(value: str, output_format: str = "latex", detected_type=None) -> str:

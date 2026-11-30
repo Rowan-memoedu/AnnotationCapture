@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, fill_result, normalize_latex, normalize_output, blank_rectangles, calculator_notation
+from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation
 
 
 def png():
@@ -148,6 +148,33 @@ class GatewayTests(unittest.TestCase):
         for content in ['{}', '{"s1":"a","s2":"1"}', '{"s1":"a","s1":"b"}', '{"s1":"c"}', '{"s1":2}']:
             with self.subTest(content=content), self.assertRaises(ValueError):
                 fill_result(content, context)
+
+    def test_exact_coefficient_mapping_does_not_request_a_second_completion(self):
+        token = self.login()
+        for template, written, expected in (
+            ("[[s1]]z^3-[[s2]]z+[[s3]]", r"-8+4z^3-\frac{z}{7}", ["4", r"\frac{1}{7}", "-8"]),
+            ("[[s1]](2a-5)", r"\frac{5-2a}{12}", [r"-\frac{1}{12}"]),
+            ("p=[[s1]]u+[[s2]]", "p=7.4u-2", [r"\frac{37}{5}", "-2"]),
+        ):
+            with self.subTest(template=template):
+                self.upstream.requests.clear()
+                self.upstream.replies = iter([json.dumps({"inBlanks": {}, "marked": written, "separate": "25"})])
+                fields = [{"id": f"s{i+1}", "format": "latex", "current": ""} for i in range(len(expected))]
+                payload = {"context": {"question": template, "fields": fields}, "png": png()}
+                status, result = self.request("/answer-fields", payload, token)
+                self.assertEqual(status, 200)
+                self.assertEqual({a["id"]: a["value"] for a in result["answers"]},
+                                 dict(zip((field["id"] for field in fields), expected)))
+                self.assertEqual(len(self.upstream.requests), 1)
+        for template, written in (
+            ("[[s1]](x+1)+[[s2]]", "8x+3"),
+            ("[[s1]]x^2+[[s2]]x", "5x^2"),
+            ("[[s1]]x^2+[[s2]]x", "3x^2+4y"),
+            ("[[s1]]x^2+[[s2]]x", "3x^2+4x+7"),
+            ("[[s1]]x^2+[[s2]]x", "1/0"),
+        ):
+            with self.subTest(template=template, written=written):
+                self.assertIsNone(match_written_coefficients(written, template, {"s1", "s2"}))
 
     def test_answer_calculator_input_is_derived_locally_and_only_for_mathematical_fields(self):
         token = self.login()
