@@ -272,6 +272,7 @@ export class AnnotationAuth {
         signal: AbortSignal,
         fieldBoxes: WebAnswerImageBox[] = [],
         includeCalculation = false,
+        observe?: (record: { httpStatus: number; response: unknown }) => void,
     ): Promise<RecognizedWebAnswer[]> {
         const session = this.config.session();
         if (!session) throw Error("请先使用邀请码登录");
@@ -288,8 +289,11 @@ export class AnnotationAuth {
                 context,
                 ...(fieldBoxes.length ? { fieldBoxes } : {}),
                 ...(includeCalculation ? { includeCalculation } : {}),
+                ...(observe ? { includeTrace: true } : {}),
             }),
         });
+        const result = await response.json().catch(() => null);
+        observe?.({ httpStatus: response.status, response: result });
         if (this.config.session()?.token !== session.token)
             throw Error("登录状态已变化，请重新识别");
         if (response.status === 401 || response.status === 403) {
@@ -302,7 +306,6 @@ export class AnnotationAuth {
                     ? "识别请求过于频繁，请稍后重试"
                     : "未能取得可用的逐框答案，请重新框选或稍后重试",
             );
-        const result = await response.json();
         if (result?.status === "clarify" && typeof result.message === "string")
             throw Error(result.message.slice(0, 400));
         const remaining = new Map(

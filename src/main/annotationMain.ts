@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -21,7 +21,7 @@ import {
 import minimist from "minimist";
 import {
     type CaptureMode,
-    type WebAnswer,
+    type WebAnswerLog,
     webAnswerImageBoxes,
     webAnswerModes,
 } from "../../lib/annotation";
@@ -102,8 +102,8 @@ const webAnswers = new WebAnswerBridge();
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
 let webAnswerRequest: AbortController | undefined;
-let recognizedWebAnswer:
-    | { id: string; target: WebAnswerTarget; answers: WebAnswer[] }
+let webAnswerAttempt:
+    | { target: WebAnswerTarget; log: WebAnswerLog }
     | undefined;
 let webAnswerRetry = false;
 let panel: BrowserWindow | null = null;
@@ -274,7 +274,7 @@ function prepareCaptureWindow() {
             refreshTray();
         }
         webAnswerTarget = undefined;
-        recognizedWebAnswer = undefined;
+        webAnswerAttempt = undefined;
         webAnswerRequest?.abort();
         clearTimeout(captureStartTimer);
         captureStarting = false;
@@ -736,73 +736,124 @@ handle("openWebAnswerExtension", async () => {
     const error = await shell.openPath(directory);
     if (error) throw Error(error);
 });
-handle("webAnswerRecognize", async ({ png, rect, screenId, mode }) => {
-    const target = webAnswerTarget;
-    if (!activeCapture || !target)
-        throw Error(webAnswerReason || "请重新进入题目批注");
-    if (webAnswerRequest) throw Error("正在填写这道题");
-    if (!webAnswerModes.includes(mode)) throw Error("无效的答案转换格式");
-    const image = nativeImage.createFromBuffer(decodePng(png));
-    const size = image.getSize();
-    if (
-        image.isEmpty() ||
-        rect.width !== size.width ||
-        rect.height !== size.height
-    )
-        throw Error("笔迹图无效");
-    recognizedWebAnswer = undefined;
-    const request = new AbortController();
-    webAnswerRequest = request;
-    const timer = setTimeout(() => request.abort(), 45000);
-    try {
-        const display = screen
-            .getAllDisplays()
-            .find((entry) => entry.id === screenId);
-        const fieldBoxes = display
-            ? webAnswerImageBoxes(target.fieldBoxes, display, rect)
-            : [];
-        const answers = await auth.recognizeFields(
-            png,
-            target.context,
-            request.signal,
-            fieldBoxes,
-            mode !== "latex",
-        );
-        const converted =
-            mode === "latex"
-                ? formatWebAnswers(target, answers)
-                : await calculateWebAnswers(
-                      target,
-                      answers,
-                      mode === "calculatorDecimal"
-                          ? config.public().calculatorDecimalPlaces
-                          : undefined,
-                  );
+handle(
+    "webAnswerRecognize",
+    async ({ archiveId, png, rect, screenId, mode }) => {
+        const target = webAnswerTarget;
+        if (!activeCapture || !target)
+            throw Error(webAnswerReason || "请重新进入题目批注");
+        if (webAnswerRequest) throw Error("正在填写这道题");
+        if (!webAnswerModes.includes(mode)) throw Error("无效的答案转换格式");
+        const ink = decodePng(png);
+        const image = nativeImage.createFromBuffer(ink);
+        const size = image.getSize();
         if (
-            request.signal.aborted ||
-            target !== webAnswerTarget ||
-            !activeCapture
+            image.isEmpty() ||
+            rect.width !== size.width ||
+            rect.height !== size.height
         )
-            throw Error("批注已结束，请重新进入原题");
-        const id = randomUUID();
-        recognizedWebAnswer = { id, target, answers: converted };
-        return id;
-    } finally {
-        clearTimeout(timer);
-        if (webAnswerRequest === request) webAnswerRequest = undefined;
-    }
-});
+            throw Error("笔迹图无效");
+        const now = new Date().toISOString();
+        const log: WebAnswerLog = {
+            archiveId,
+            mode,
+            rect,
+            screenId,
+            stage: "pending",
+            imageSha256: createHash("sha256").update(ink).digest("hex"),
+            startedAt: now,
+            updatedAt: now,
+            siteId: target.siteId,
+            context: target.context,
+            ...(mode === "calculatorDecimal"
+                ? { decimalPlaces: config.public().calculatorDecimalPlaces }
+                : {}),
+        };
+        webAnswerAttempt = { target, log };
+        const request = new AbortController();
+        webAnswerRequest = request;
+        const timer = setTimeout(() => request.abort(), 45000);
+        try {
+            const display = screen
+                .getAllDisplays()
+                .find((entry) => entry.id === screenId);
+            log.fieldBoxes = display
+                ? webAnswerImageBoxes(target.fieldBoxes, display, rect)
+                : [];
+            const recognitionStarted = performance.now();
+            const answers = await auth.recognizeFields(
+                png,
+                target.context,
+                request.signal,
+                log.fieldBoxes,
+                mode !== "latex",
+                (response) => {
+                    log.gateway = response;
+                },
+            );
+            log.recognized = answers;
+            log.elapsedMs = {
+                recognition: performance.now() - recognitionStarted,
+            };
+            const conversionStarted = performance.now();
+            const converted =
+                mode === "latex"
+                    ? formatWebAnswers(target, answers)
+                    : await calculateWebAnswers(
+                          target,
+                          answers,
+                          log.decimalPlaces,
+                      );
+            log.elapsedMs.conversion = performance.now() - conversionStarted;
+            if (
+                request.signal.aborted ||
+                target !== webAnswerTarget ||
+                !activeCapture
+            )
+                throw Error("批注已结束，请重新进入原题");
+            log.converted = converted;
+            return archiveId;
+        } catch (error) {
+            log.stage = "recognition-failed";
+            log.error = error instanceof Error ? error.message : String(error);
+            throw error;
+        } finally {
+            clearTimeout(timer);
+            if (webAnswerRequest === request) webAnswerRequest = undefined;
+        }
+    },
+);
 handle("webAnswerFill", async (id) => {
-    const recognized = recognizedWebAnswer;
-    if (
-        !activeCapture ||
-        !recognized ||
-        recognized.id !== id ||
-        recognized.target !== webAnswerTarget
-    )
+    const attempt = webAnswerAttempt;
+    if (!attempt || attempt.log.archiveId !== id)
         throw Error("批注已结束，请重新进入原题");
-    recognizedWebAnswer = undefined;
-    return webAnswers.fill(recognized.target, recognized.answers);
+    webAnswerAttempt = undefined;
+    const { log, target } = attempt;
+    log.updatedAt = new Date().toISOString();
+    if (log.stage === "recognition-failed") {
+        await archive.saveWebAnswer(log);
+        throw Error(log.error);
+    }
+    log.stage = "filling";
+    await archive.saveWebAnswer(log);
+    const fillingStarted = performance.now();
+    try {
+        if (!activeCapture || target !== webAnswerTarget || !log.converted)
+            throw Error("批注已结束，请重新进入原题");
+        log.receipt = await webAnswers.fill(target, log.converted);
+        if (log.elapsedMs)
+            log.elapsedMs.filling = performance.now() - fillingStarted;
+        log.stage = "filled";
+    } catch (error) {
+        log.stage = "fill-failed";
+        log.error = error instanceof Error ? error.message : String(error);
+        log.updatedAt = new Date().toISOString();
+        await archive.saveWebAnswer(log);
+        throw error;
+    }
+    log.updatedAt = new Date().toISOString();
+    await archive.saveWebAnswer(log);
+    return log.receipt;
 });
 handle("configure", (input) => {
     const rollback = registerShortcuts(input);

@@ -26,6 +26,7 @@ it("resets automatic whiteboard opening once and preserves subsequent changes", 
     expect(upgraded.public()).toMatchObject({
         whiteboard: { autoOpen: false, maxRects: 8 },
         penWidth: 7,
+        exitAfterRecognition: false,
     });
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
         whiteboard: { autoOpen: false },
@@ -35,4 +36,19 @@ it("resets automatic whiteboard opening once and preserves subsequent changes", 
     expect(
         new AnnotationConfig(data, archive).public().whiteboard.autoOpen,
     ).toBe(true);
+});
+
+it("persists both choices for whether selection recognition closes the canvas", () => {
+    const data = mkdtempSync(join(tmpdir(), "annotation-recognition-config-"));
+    const archive = join(data, "Archive");
+    const config = new AnnotationConfig(data, archive);
+    expect(config.public().exitAfterRecognition).toBe(false);
+    config.save({ ...config.public(), exitAfterRecognition: true });
+    expect(
+        new AnnotationConfig(data, archive).public().exitAfterRecognition,
+    ).toBe(true);
+    config.save({ ...config.public(), exitAfterRecognition: false });
+    expect(
+        new AnnotationConfig(data, archive).public().exitAfterRecognition,
+    ).toBe(false);
 });

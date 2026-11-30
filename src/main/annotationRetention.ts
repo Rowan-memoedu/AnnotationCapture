@@ -5,7 +5,7 @@ const day = 24 * 60 * 60 * 1000;
 const interval = 60 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const ownedFile =
-    /^(?:capture\.(?:png|json)|annotations\.json|formula-[a-f0-9-]{36}\.(?:png|json))$/;
+    /^(?:capture\.(?:png|json)|annotations\.json|submission\.json|submission-ink\.png|formula-[a-f0-9-]{36}\.(?:png|json))$/;
 const samePath = (a: string, b: string) =>
     process.platform === "win32"
         ? a.toLowerCase() === b.toLowerCase()

@@ -208,6 +208,9 @@ const calculatorDecimalPlaces = ele("input").class("ac-field").attr({
     step: "1",
     required: true,
 });
+const exitAfterRecognition = input("checkbox").attr({
+    id: "ac-exit-after-recognition",
+});
 const ocrProviderSetting = ele("label")
     .style({ display: "none", flexDirection: "column", gap: "6px" })
     .add([t("识别服务"), ocrProvider]);
@@ -423,6 +426,9 @@ root.add([
             p(t("默认识别输出格式")),
             outputFormat,
             ele("label")
+                .class("ac-pressure-toggle")
+                .add([exitAfterRecognition, t("识别后退出批注")]),
+            ele("label")
                 .attr({ htmlFor: "ac-calculator-decimal-places" })
                 .add(t("计算器小数位数")),
             calculatorDecimalPlaces,
@@ -493,6 +499,8 @@ root.add([
                                     | "intersect"
                                     | "contain",
                                 showMagnifier: showMagnifier.el.checked,
+                                exitAfterRecognition:
+                                    exitAfterRecognition.el.checked,
                                 outputFormat: outputFormat.el
                                     .value as OutputFormat,
                                 calculatorDecimalPlaces:
@@ -651,6 +659,7 @@ async function refresh(settings = false) {
         formulaFont.el.value = state.config.formulaFont;
         lassoRule.el.value = state.config.lassoRule;
         showMagnifier.el.checked = state.config.showMagnifier;
+        exitAfterRecognition.el.checked = state.config.exitAfterRecognition;
         outputFormat.el.value = state.config.outputFormat;
         calculatorDecimalPlaces.el.value = String(
             state.config.calculatorDecimalPlaces,

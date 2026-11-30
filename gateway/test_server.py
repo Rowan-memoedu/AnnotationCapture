@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation
+from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
 
 
 def png():
@@ -20,6 +20,10 @@ def png():
 def handwritten(separate="", *, marked="", in_blanks=None, candidates=None):
     return {"inBlanks": in_blanks or {}, "marked": marked, "candidates": candidates if candidates is not None else
             ([{"text": separate, "rows": []}] if separate else [])}
+
+
+def mapped(answers, **proof):
+    return {"source": 0, "answers": answers, **proof}
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
@@ -107,7 +111,7 @@ class GatewayTests(unittest.TestCase):
         payload = {"context": context, "png": png(), "fieldBoxes": boxes}
         reading = handwritten("y=19, unit cm", in_blanks={"s1": r"\frac{1}{2}"})
         result = {"status": "ready", "answers": [{"id": "s1", "value": r"\frac{1}{2}"}, {"id": "s3", "value": "cm"}]}
-        self.upstream.replies = map(json.dumps, (reading, {"s3": "cm"}))
+        self.upstream.replies = map(json.dumps, (reading, mapped({"s3": "cm"})))
         self.assertEqual(self.request("/answer-fields", payload, token), (200, result))
         body, mapping = [request["body"] for request in self.upstream.requests]
         self.assertEqual(body["response_format"], {"type": "json_object"})
@@ -121,8 +125,8 @@ class GatewayTests(unittest.TestCase):
             "transcription": {"inBlanks": {}, "candidates": reading["candidates"]},
         })
         for invalid in ({"s1": "19", "s3": "cm"}, {"s2": "1", "s3": "cm"}, {"s9": "cm"}, {}):
-            self.upstream.replies = map(json.dumps, (reading, invalid))
-            self.assertNotEqual(self.request("/answer-fields", payload, token)[0], 200)
+            self.upstream.replies = map(json.dumps, (reading, mapped(invalid)))
+            self.assertEqual(self.request("/answer-fields", payload, token)[1].get("status"), "clarify")
         clarify = {"status":"clarify", "message":"请圈出两个坐标。"}
         self.upstream.replies = map(json.dumps, (reading, clarify))
         self.assertEqual(self.request("/answer-fields", payload, token), (200, clarify))
@@ -210,7 +214,7 @@ class GatewayTests(unittest.TestCase):
         stem = "Enter the coordinates. x=[[s1]], y=[[s2]]"
         question = stem + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
         candidates = [{"text": "y=-4, x=3/7", "rows": [["y=-4", "x=3/7"]]}]
-        self.upstream.replies = map(json.dumps, (handwritten(candidates=candidates), {"s1": "3/7", "s2": "-4"}))
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=candidates), mapped({"s1": "3/7", "s2": "-4"})))
         status, result = self.request("/answer-fields", {"context": {"question": question, "fields": fields}, "png": png()}, token)
         self.assertEqual((status, result["status"]), (200, "ready"))
         self.assertEqual(result["answers"], [{"id": "s1", "value": "3/7"}, {"id": "s2", "value": "-4"}])
@@ -239,7 +243,8 @@ class GatewayTests(unittest.TestCase):
         boxes = [["s1", 50, 125, 100, 250], ["s2", 300, 125, 370, 250]]
         self.upstream.replies = map(json.dumps, (
             handwritten("x/3 + 5x^2, cm"),
-            {"s2": r"\frac{1}{3}", "s1": "5", "s3": "cm"},
+            mapped({"s2": r"\frac{1}{3}", "s1": "5", "s3": "cm"},
+                   template="[[s1]]x^2 + [[s2]]x", expression="x/3 + 5x^2"),
         ))
         payload = {"context": context, "png": png(), "fieldBoxes": boxes, "includeCalculation": True}
         status, result = self.request("/answer-fields", payload, token)
@@ -259,9 +264,38 @@ class GatewayTests(unittest.TestCase):
                      ("x = [[s1]]", {"id":"s1","format":"latex","current":"0"})):
             self.assertEqual(self.request("/answer-fields", {"png":png(),"context":{"question":q,"fields":[f]}}, token)[0], 400)
         self.assertFalse(self.upstream.requests)
-        self.upstream.replies = map(json.dumps, (handwritten("c"), {"s1": "unknown"}))
+        self.upstream.replies = map(json.dumps, (handwritten("c"), mapped({"s1": "unknown"})))
         field = {"id":"s1","format":"choice","current":"","options":["a","b"]}
-        self.assertNotEqual(self.request("/answer-fields", {"png":png(),"context":{"question":"[[s1]]","fields":[field]}}, token)[0], 200)
+        self.assertEqual(self.request("/answer-fields", {"png":png(),"context":{"question":"[[s1]]","fields":[field]}}, token)[1]["status"], "clarify")
+
+    def test_question_derived_answers_and_lossy_excerpts_cannot_pass_as_handwriting(self):
+        token = self.login()
+        context = {"question": "Evaluate 9 × 7. Result: [[s1]]",
+                   "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        payload = {"context": context, "png": png(), "includeTrace": True}
+        for written, proposal in ((r"result = -\frac{11}{5}", "63"),
+                                  (r"result = -\frac{11}{5}", "11"),
+                                  ("result = -511", "511"), ("result = 511", "11")):
+            with self.subTest(written=written, proposal=proposal):
+                reading = json.dumps(handwritten(written))
+                mapping = json.dumps(mapped({"s1": proposal}))
+                self.upstream.replies = iter((reading, mapping))
+                status, result = self.request("/answer-fields", payload, token)
+                self.assertEqual((status, result["status"]), (200, "clarify"))
+                self.assertNotIn("answers", result)
+                self.assertEqual(result["trace"], {"reading": reading, "mapping": mapping, "model": "fixture-vision"})
+
+    def test_group_without_delimiters_can_be_formatted_for_one_target(self):
+        token = self.login()
+        context = {"question": "Enter the result as a single object: [[s1]]",
+                   "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        reading = handwritten(candidates=[{"text": "8 -2\n3 7", "rows": [["8", "-2"], ["3", "7"]]}])
+        for value, expected in ((r"\begin{bmatrix}8&-2\\3&7\end{bmatrix}", "ready"),
+                                (r"\begin{bmatrix}8&3\\-2&7\end{bmatrix}", "clarify")):
+            with self.subTest(value=value):
+                self.upstream.replies = map(json.dumps, (reading, mapped({"s1": value})))
+                status, result = self.request("/answer-fields", {"context": context, "png": png()}, token)
+                self.assertEqual((status, result["status"]), (200, expected))
 
     def test_shared_formula_transcribes_with_one_prompt_and_preserves_case(self):
         token = self.login()
@@ -293,6 +327,21 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(latex=latex):
                 with self.assertRaises(ValueError):
                     calculator_notation(latex)
+
+    def test_shared_calculator_keeps_written_values_separate_from_the_expression(self):
+        token = self.login()
+        examples = (
+            (r"\begin{gathered}t^2+\frac{3}{2+5t}-0.79\\t=0.24\end{gathered}", "t^(2)+((3)/(2+5*t))-0.79;t=0.24"),
+            (r"\begin{aligned}z&=x+y\\x&=\frac{4}{7}\\y&=-0.5\end{aligned}", "z=x+y;x=((4)/(7));y=-0.5"),
+            ("t=1.25\nt^2+1", "t^(2)+1;t=1.25"),
+            (r"\begin{gathered}3\begin{pmatrix}a\\2\end{pmatrix}\\a=4\end{gathered}", "3*[[a],[2]];a=4"),
+        )
+        for written, expected in examples:
+            with self.subTest(written=written):
+                self.assertEqual(calculator_selection_notation(written), expected)
+                self.upstream.content = written
+                status, result = self.request("/recognize", {"png": png(), "outputFormat": "calculator", "formulaMode": "shared"}, token)
+                self.assertEqual((status, result["latex"]), (200, expected))
 
     def test_matrix_notation_preserves_rows_columns_and_cell_structure(self):
         cases = {
