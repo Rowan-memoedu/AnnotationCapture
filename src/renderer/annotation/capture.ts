@@ -92,6 +92,8 @@ function inkPng(
     };
     if (guides) {
         const boxes = guides(imageRect);
+        ctx.save();
+        ctx.globalAlpha = 0.35;
         ctx.strokeStyle = "#245db2";
         ctx.fillStyle = "#245db2";
         ctx.lineWidth = 2;
@@ -107,6 +109,7 @@ function inkPng(
                 y >= 20 ? y - 1 : Math.min(crop.height, y + height + 17);
             ctx.fillText(id, x, labelY);
         }
+        ctx.restore();
     }
     ctx.drawImage(
         ink,
