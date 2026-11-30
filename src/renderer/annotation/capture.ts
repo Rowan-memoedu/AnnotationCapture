@@ -274,6 +274,7 @@ export function installCompletion(
             .add(p(t("正在保存批注…")))
             .attr({ id: "ac-saving", role: "status" })
             .addInto();
+        let preparedId: string | undefined;
         try {
             if (!formula || directFormat)
                 await invoke("captureVisibility", false);
@@ -281,7 +282,10 @@ export function installCompletion(
             const png = archivePng(frozen.composite);
             const archived = png.then((image) => saveSnapshot(frozen, image));
             // The archive can fail while the selection dialog is still open.
-            void archived.catch(() => {});
+            let archiveFailed = false;
+            void archived.catch(() => {
+                archiveFailed = true;
+            });
             blocker.remove();
             let selection: FormulaSelection | null = null;
             let keepCapture = false;
@@ -294,6 +298,13 @@ export function installCompletion(
                     );
                 } finally {
                     selectionOpen = false;
+                }
+                if (selection && !archiveFailed) {
+                    preparedId = await invoke(
+                        "formulaPrepare",
+                        selection.png,
+                        selection.outputFormat,
+                    );
                 }
                 keepCapture =
                     selection !== null &&
@@ -316,7 +327,11 @@ export function installCompletion(
                 };
             }
             if (selection)
-                await invoke("formula", { archiveId: record.id, ...selection });
+                await invoke("formula", {
+                    archiveId: record.id,
+                    ...selection,
+                    preparedId,
+                });
             if (keepCapture) {
                 status.el.textContent = "";
                 return;
@@ -328,6 +343,8 @@ export function installCompletion(
             status.class("ac-error");
             status.el.textContent = `${t("未能完成，画布已保留：")}${error instanceof Error ? error.message : String(error)}`;
         } finally {
+            if (preparedId)
+                void invoke("formulaCancel", preparedId).catch(() => {});
             busy = false;
         }
     }

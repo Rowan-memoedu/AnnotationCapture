@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -22,6 +22,7 @@ import {
 import minimist from "minimist";
 import {
     type CaptureMode,
+    type OutputFormat,
     type WebAnswerLog,
     webAnswerImageBoxes,
     webAnswerModes,
@@ -36,7 +37,7 @@ import { ArchiveRetention } from "./annotationRetention";
 import { AnnotationStartup } from "./annotationStartup";
 import { AnnotationUpdater, acknowledgeUpdate } from "./annotationUpdate";
 import { captureDefaults } from "./captureDefaults";
-import { FormulaJobs } from "./formulaJobs";
+import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
 import { screenshotSource } from "./screenshotSource";
@@ -96,6 +97,14 @@ let auth: AnnotationAuth;
 let recognitionSession: Electron.Session;
 let archive: ArchiveStore;
 let jobs: FormulaJobs;
+let pendingFormula:
+    | {
+          id: string;
+          png: string;
+          format: OutputFormat;
+          reading: PreparedFormula;
+      }
+    | undefined;
 let updater: AnnotationUpdater;
 let retention: ArchiveRetention;
 let startup: AnnotationStartup;
@@ -128,6 +137,11 @@ const inkRequests = new Map<string, AbortController>();
 function cancelInk() {
     for (const controller of inkRequests.values()) controller.abort();
     inkRequests.clear();
+}
+
+function cancelPreparedFormula() {
+    pendingFormula?.reading.cancel();
+    pendingFormula = undefined;
 }
 const icon = join(runPath, "assets/logo/64x64.png");
 
@@ -281,6 +295,7 @@ function prepareCaptureWindow() {
         clearTimeout(captureStartTimer);
         captureStarting = false;
         cancelInk();
+        cancelPreparedFormula();
         whitespaceRequest?.abort();
         whitespaceRequest = null;
         captureWindow = null;
@@ -669,15 +684,46 @@ handle("archive", async (input) => {
         throw new Error("截图数据无法解码");
     return archive.save(input);
 });
+handle("formulaPrepare", (png, format) => {
+    if (!activeCapture) throw Error("批注已结束，请重新选择");
+    decodePng(png);
+    cancelPreparedFormula();
+    const reading = jobs.prepare(png, format);
+    if (!reading) return undefined;
+    const id = randomUUID();
+    pendingFormula = { id, png, format, reading };
+    return id;
+});
+handle("formulaCancel", (id) => {
+    if (pendingFormula?.id === id) cancelPreparedFormula();
+});
 handle("formula", async (input) => {
-    const result = await jobs.create(
-        input.archiveId,
-        input.png,
-        input.rect,
-        input.outputFormat,
-    );
-    void jobs.run(result.id, input.png);
-    return result;
+    let reading: PreparedFormula | undefined;
+    if (input.preparedId) {
+        const pending = pendingFormula;
+        if (
+            !pending ||
+            pending.id !== input.preparedId ||
+            pending.png !== input.png ||
+            pending.format !== input.outputFormat
+        )
+            throw Error("识别请求已失效，请重新选择");
+        reading = pending.reading;
+        pendingFormula = undefined;
+    }
+    try {
+        const result = await jobs.create(
+            input.archiveId,
+            input.png,
+            input.rect,
+            input.outputFormat,
+        );
+        void jobs.run(result.id, input.png, reading);
+        return result;
+    } catch (error) {
+        reading?.cancel();
+        throw error;
+    }
 });
 handle("typeset", (latex, font, color) =>
     typesetter.render(latex, font, color),
@@ -899,7 +945,10 @@ handle("capture", (mode = "region") => {
     void capture(undefined, mode);
 });
 handle("login", (code) => auth.login(code));
-handle("logout", () => auth.logout());
+handle("logout", () => {
+    cancelPreparedFormula();
+    return auth.logout();
+});
 handle("refreshLogin", () => auth.refresh());
 handle("openPanel", () => showPanel());
 handle("quit", quitImmediately);

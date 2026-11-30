@@ -6,7 +6,7 @@ import {
     type PixelRect,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
-import type { FormulaProvider } from "./formulaProvider";
+import type { FormulaProvider, Recognition } from "./formulaProvider";
 import { mathAcademyOutput } from "./mathAcademy";
 import {
     calculateWhiteboardFormula,
@@ -17,6 +17,22 @@ export type ClipboardPort = {
     revision: () => Promise<string>;
     writeText: (text: string) => Promise<void>;
 };
+
+export type PreparedFormula = {
+    startedAt: number;
+    revision: Promise<string | null>;
+    response: Promise<Recognition>;
+    requestMs?: number;
+    cancel: () => void;
+};
+
+function calculatorOutput(format: OutputFormat) {
+    return (
+        format === "calculator" ||
+        format === "calculatorCas" ||
+        format === "calculatorDecimal"
+    );
+}
 
 export class FormulaJobs {
     readonly jobs = new Map<string, FormulaResult>();
@@ -70,7 +86,53 @@ export class FormulaJobs {
         return result;
     }
 
-    async run(id: string, png?: string) {
+    prepare(png: string, format: OutputFormat): PreparedFormula | undefined {
+        if (!outputFormats.includes(format)) throw Error("识别输出格式无效");
+        const provider = this.provider();
+        return provider ? this.request(provider, png, format) : undefined;
+    }
+
+    private request(
+        provider: FormulaProvider,
+        png: string,
+        format: OutputFormat,
+        revision = this.clipboard.revision().catch(() => null),
+    ): PreparedFormula {
+        const startedAt = Date.now();
+        const useCalculator = calculatorOutput(format);
+        if (useCalculator) void warmWhiteboardCalculator().catch(() => {});
+        const controller = new AbortController();
+        const requestStart = performance.now();
+        const response = provider
+            .recognize(
+                png,
+                AbortSignal.any([
+                    controller.signal,
+                    AbortSignal.timeout(60000),
+                ]),
+                useCalculator
+                    ? "calculator"
+                    : format === "mathAcademy"
+                      ? "latex"
+                      : format,
+            )
+            .finally(() => {
+                prepared.requestMs = Math.round(
+                    performance.now() - requestStart,
+                );
+            });
+        const prepared: PreparedFormula = {
+            startedAt,
+            revision,
+            response,
+            cancel: () => controller.abort(),
+        };
+        // The request can finish before the capture archive is available.
+        void response.catch(() => {});
+        return prepared;
+    }
+
+    async run(id: string, png?: string, prepared?: PreparedFormula) {
         const result = this.get(id);
         if (this.running.has(id)) return result;
         this.running.add(id);
@@ -79,44 +141,32 @@ export class FormulaJobs {
         result.outputIssue = undefined;
         result.message = "正在识别选定批注…";
         this.changed();
-        const start = Date.now();
+        const start = prepared?.startedAt ?? Date.now();
         let recognizedThisAttempt: string | undefined;
         let modelThisAttempt: string | undefined;
-        let requestMs: number | undefined;
         let upstreamMs: number | undefined;
         try {
-            const provider = this.provider();
-            if (!provider) {
-                result.status = "unconfigured";
-                result.message = "请先使用邀请码登录；截图与公式图已保存";
-                return result;
+            const format = result.outputFormat ?? "latex";
+            if (!prepared) {
+                const provider = this.provider();
+                if (!provider) {
+                    result.status = "unconfigured";
+                    result.message = "请先使用邀请码登录；截图与公式图已保存";
+                    return result;
+                }
+                const revision = this.clipboard.revision().catch(() => null);
+                prepared = this.request(
+                    provider,
+                    png ?? (await this.archives.readFormula(result)),
+                    format,
+                    revision,
+                );
             }
-            const revision = this.clipboard.revision().catch(() => null);
-            const useCalculator =
-                result.outputFormat === "calculator" ||
-                result.outputFormat === "calculatorCas" ||
-                result.outputFormat === "calculatorDecimal";
-            const cas = result.outputFormat !== "calculator";
             const decimalPlaces =
-                result.outputFormat === "calculatorDecimal"
+                format === "calculatorDecimal"
                     ? this.decimalPlaces()
                     : undefined;
-            if (useCalculator) void warmWhiteboardCalculator().catch(() => {});
-            const image = png ?? (await this.archives.readFormula(result));
-            const requestStart = performance.now();
-            const recognized = await provider
-                .recognize(
-                    image,
-                    AbortSignal.timeout(60000),
-                    useCalculator
-                        ? "calculator"
-                        : result.outputFormat === "mathAcademy"
-                          ? "latex"
-                          : result.outputFormat,
-                )
-                .finally(() => {
-                    requestMs = Math.round(performance.now() - requestStart);
-                });
+            const recognized = await prepared.response;
             upstreamMs = recognized.upstreamMs;
             result.latex = recognized.latex;
             result.recognizedLatex = recognized.latex;
@@ -124,7 +174,7 @@ export class FormulaJobs {
             modelThisAttempt = recognized.model;
             result.detectedType = recognized.detectedType;
             result.model = recognized.model;
-            if (useCalculator) {
+            if (calculatorOutput(format)) {
                 if (recognized.calculatorSupported === false) {
                     result.status = "review";
                     result.message = "已识别原式，但计算器暂不支持这种写法";
@@ -133,7 +183,7 @@ export class FormulaJobs {
                 try {
                     result.latex = await calculateWhiteboardFormula(
                         recognized.latex,
-                        cas,
+                        format !== "calculator",
                         decimalPlaces,
                     );
                 } catch (error) {
@@ -158,7 +208,7 @@ export class FormulaJobs {
             result.status = "ready";
             result.message = "识别完成";
             this.changed();
-            const originalRevision = await revision;
+            const originalRevision = await prepared.revision;
             if (
                 originalRevision !== null &&
                 this.latest === id &&
@@ -192,7 +242,7 @@ export class FormulaJobs {
             result.attempts.push({
                 startedAt: new Date(start).toISOString(),
                 durationMs: result.durationMs,
-                requestMs,
+                requestMs: prepared?.requestMs,
                 upstreamMs,
                 status: result.status,
                 message: result.message,
