@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, Provider, PROMPTS, fill_result, normalize_latex, normalize_output, blank_rectangles, calculator_notation
+from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, fill_result, normalize_latex, normalize_output, blank_rectangles, calculator_notation
 
 
 def png():
@@ -74,6 +74,22 @@ class GatewayTests(unittest.TestCase):
         status, value = self.request("/login", {"inviteCode": (account or self.alice)["inviteCode"]})
         self.assertEqual(status, 200)
         return value["token"]
+
+    def test_exhausted_vision_switches_to_existing_deepseek_and_probes_recovery(self):
+        original = self.provider
+        alternate = Provider(self.environment)
+        original.openai_port = 12345
+        self.gateway.ocr_providers["deepseek"] = alternate
+        with patch.object(original, "recognize", side_effect=[OpenAICreditsExhausted(), {"latex": "primary"}]) as send:
+            with patch.object(alternate, "recognize", return_value={"latex": "fallback"}) as fallback:
+                result = lambda: self.gateway.recognize_with_fallback(original, "recognize", png(), "latex")
+                self.assertIs(result()[1], alternate)
+                self.assertIs(result()[1], alternate)
+                self.assertEqual(send.call_count, 1)
+                self.assertEqual(fallback.call_count, 2)
+                self.gateway._next_openai_probe = 1
+                self.assertIs(result()[1], original)
+                self.assertEqual(self.gateway._next_openai_probe, 0)
 
     def test_handwritten_answers_send_the_actual_layout_and_only_return_empty_fields(self):
         token = self.login()

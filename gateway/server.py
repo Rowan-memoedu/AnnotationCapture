@@ -252,6 +252,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class OpenAICreditsExhausted(OSError):
+    pass
+
+
 class Provider:
     def __init__(self, environment=None, *, use_openai=True):
         env = os.environ if environment is None else environment
@@ -307,6 +311,14 @@ class Provider:
                 })
                 with connection.getresponse() as response:
                     if response.status != 200:
+                        if response.status == 429:
+                            try:
+                                error = json.loads(response.read(16384)).get("error", {})
+                            except (ValueError, AttributeError):
+                                error = {}
+                            if isinstance(error, dict) and (error.get("code") or error.get("type")) in (
+                                    "credit_balance_exhausted", "insufficient_quota"):
+                                raise OpenAICreditsExhausted("OpenAI credits exhausted")
                         raise OSError("OpenAI returned an upstream error")
                     raw = response.read(1024 * 1024 + 1)
         except HTTPException as error:
@@ -828,6 +840,9 @@ class Gateway(http.server.ThreadingHTTPServer):
         env = os.environ if environment is None else environment
         self.store, self.provider = store, provider
         self.ocr_providers = {}
+        self._provider_lock = threading.Lock()
+        self._next_openai_probe = 0
+        self._openai_probing = False
         if provider.ready and provider.openai_port is not None:
             self.ocr_providers["openai"] = provider
             configured = Provider(env, use_openai=False)
@@ -845,6 +860,34 @@ class Gateway(http.server.ThreadingHTTPServer):
 
     def provider_status(self):
         return {"providerReady": self.provider.ready, "ocrProviders": list(self.ocr_providers)}
+
+    def recognize_with_fallback(self, provider, operation, *args):
+        alternate = self.ocr_providers.get("deepseek")
+        if provider.openai_port is None or not alternate:
+            return getattr(provider, operation)(*args), provider
+        with self._provider_lock:
+            use_alternate = self._openai_probing or time.monotonic() < self._next_openai_probe
+            probe = bool(self._next_openai_probe) and not use_alternate
+            if probe:
+                self._openai_probing = True
+        if use_alternate:
+            return getattr(alternate, operation)(*args), alternate
+        try:
+            result = getattr(provider, operation)(*args)
+        except OpenAICreditsExhausted:
+            with self._provider_lock:
+                self._next_openai_probe = time.monotonic() + 900
+            return getattr(alternate, operation)(*args), alternate
+        else:
+            with self._provider_lock:
+                self._next_openai_probe = 0
+            return result, provider
+        finally:
+            if probe:
+                with self._provider_lock:
+                    self._openai_probing = False
+                    if self._next_openai_probe:
+                        self._next_openai_probe = time.monotonic() + 900
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):
@@ -959,17 +1002,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.server.store.reserve_usage(account["accountId"], self.server.daily_global, self.server.daily_account):
                     return self.send_json(429, {"error": "daily_limit"})
                 if options is not None:
-                    result = provider.whitespace(png, options)
+                    operation, args = "whitespace", (png, options)
                 elif context is not None:
-                    result = provider.recognize_fields(png, context, boxes, calculation)
+                    operation, args = "recognize_fields", (png, context, boxes, calculation)
                 elif shared_formula:
-                    result = provider.recognize_formula(png, output_format)
+                    operation, args = "recognize_formula", (png, output_format)
                 else:
-                    result = provider.recognize(png, output_format)
+                    operation, args = "recognize", (png, output_format)
+                result, actual = self.server.recognize_with_fallback(provider, operation, *args)
                 if not self.account():
                     return self.send_json(401, {"error": "unauthorized"})
                 if selection is not None and not shared_formula and context is None:
-                    result = {**result, "provider": selection}
+                    result = {**result, "provider": selection if actual is provider else "deepseek"}
                 return self.send_json(200, result)
             finally:
                 slots.release()
