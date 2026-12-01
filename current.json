@@ -1,50 +1,50 @@
 {
   "desktop": {
-    "tag_name": "v0.10.12",
+    "tag_name": "v0.10.13",
     "draft": false,
     "prerelease": false,
-    "source": "f9b59be60596a8373c85a5ce89cdc87515d3280c",
+    "source": "450049d73c198c76675a177824695204dbd9d253",
     "assets": [
       {
-        "name": "AnnotationCapture-0.10.12-windows-x64.zip",
-        "size": 159248786,
-        "digest": "sha256:e074ff6e90ed8601c7d35873beac2f35100133b628dada01063d7edd2c8cdcc6",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.12/AnnotationCapture-0.10.12-windows-x64.zip"
+        "name": "AnnotationCapture-0.10.13-windows-x64.zip",
+        "size": 159249790,
+        "digest": "sha256:adf26ce5aa57991922a7d4adb8043f7de93e17a646b02133f29a694453ba67f3",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.13/AnnotationCapture-0.10.13-windows-x64.zip"
       },
       {
-        "name": "AnnotationCapture-0.10.12-source.zip",
-        "size": 2496269,
-        "digest": "sha256:7e47477e49ab693d668f364b5ab1ee404190b4d0bd244f2ed76f26ff9d8a07f7",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.12/AnnotationCapture-0.10.12-source.zip"
+        "name": "AnnotationCapture-0.10.13-source.zip",
+        "size": 2502368,
+        "digest": "sha256:136775f39c590841918db44a3ad506ca62323e0010c2b9caaa4cad27aec6c5d7",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.13/AnnotationCapture-0.10.13-source.zip"
       },
       {
-        "name": "AnnotationCapture-0.10.12-chrome-edge-extension.zip",
+        "name": "AnnotationCapture-0.10.13-chrome-edge-extension.zip",
         "size": 21609,
-        "digest": "sha256:9d8f19dcdbda1370eb4ddb44c41033de2569f15ef8da0046310940283392cc32",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.12/AnnotationCapture-0.10.12-chrome-edge-extension.zip"
+        "digest": "sha256:e91bcad6150e336f9339c807cabf87e058d1dc2857edc0f433327368aa2419dd",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.13/AnnotationCapture-0.10.13-chrome-edge-extension.zip"
       },
       {
         "name": "build-info.json",
         "size": 805,
-        "digest": "sha256:d19bf9cc1d26485524abfbe68e8bc5fa8491f87164c65020af95480f0fcd4cf6",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.12/build-info.json"
+        "digest": "sha256:1928ffee95a152415253ec2dfda75b8192e7a4e64660a1c82f030287878adcec",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.13/build-info.json"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 329,
-        "digest": "sha256:3fa0f1034900d4427d1bbb992cc9f7729091ca26926b7494cb9b2667d867bf6f",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.12/SHA256SUMS.txt"
+        "digest": "sha256:33bc37dc7700876c4a917d451a6e9e891eeb616e25ac50bc46016c8798fbaebb",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.13/SHA256SUMS.txt"
       }
     ]
   },
   "schema": 1,
-  "version": "0.10.12",
-  "source": "f9b59be60596a8373c85a5ce89cdc87515d3280c",
+  "version": "0.10.13",
+  "source": "450049d73c198c76675a177824695204dbd9d253",
   "whiteboard": {
-    "source": "9d61d4a6a3d4db5d0f144dee0fcead21a24d8479",
-    "url": "https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/web/9d61d4a6a3d4db5d0f144dee0fcead21a24d8479/whiteboard.html",
-    "sha256": "cea49d4b4894247f3beef3e222bb0b2e507f4667103701c40df03c6c09cad97d",
-    "size": 26502,
+    "source": "450049d73c198c76675a177824695204dbd9d253",
+    "url": "https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/web/450049d73c198c76675a177824695204dbd9d253/whiteboard.html",
+    "sha256": "1eaadbd0476b4af26c3dfa1a2d519c2ebd3ba7d4da865b478f83fd922709001c",
+    "size": 26567,
     "protocol": 1
   },
   "gateway": {
