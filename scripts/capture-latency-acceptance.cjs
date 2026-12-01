@@ -1,10 +1,14 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { createConnection } = require('node:net');
+const { userInfo } = require('node:os');
 const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { prepareProfile, isolateWindow } = require('./acceptance-window.cjs');
 const root = process.env.ANNOTATION_EVIDENCE || 'D:/Artifacts/AnnotationCapture/whiteboard-latency';
 const report = [];
 const nativeFrames = process.argv.includes('--native');
 const verify = process.argv.includes('--verify');
+const startup = process.argv.includes('--startup');
 let app;
 async function shutdown() {
     if (!app) return;
@@ -13,12 +17,43 @@ async function shutdown() {
     await current.evaluate(({ app }) => { setTimeout(() => app.exit(), 0); });
     await closed;
 }
-async function run(warm) {
+async function browserPeer(hostExecutable) {
+    const identity = `${process.env.USERDOMAIN || ''}\\${userInfo().username}|${hostExecutable}`.toLowerCase();
+    const hash = createHash('sha256').update(identity).digest('hex').slice(0, 32);
+    const peer = createConnection(`\\\\.\\pipe\\AnnotationCapture.MathAcademy.${hash}`);
+    await new Promise((resolve, reject) => { peer.once('connect', resolve); peer.once('error', reject); });
+    const request = new Promise((resolve, reject) => {
+        let buffer = Buffer.alloc(0);
+        peer.on('error', reject);
+        peer.on('data', chunk => {
+            buffer = Buffer.concat([buffer, chunk]);
+            if (buffer.length < 4) return;
+            const end = 4 + buffer.readUInt32LE(0);
+            if (buffer.length >= end) resolve(JSON.parse(buffer.subarray(4, end).toString('utf8')));
+        });
+    });
+    return {
+        request,
+        reply(id) {
+            const data = Buffer.from(JSON.stringify({ id, result: {
+                token: 'cold-start-fixture', context: { question: '1 + 1', fields: [] },
+                fieldBoxSpace: 'screen', fieldBoxes: [[1, 1, 2, 2]],
+            } }));
+            const header = Buffer.alloc(4);
+            header.writeUInt32LE(data.length);
+            peer.write(Buffer.concat([header, data]));
+        },
+        close: () => peer.destroy(),
+    };
+}
+async function run(warm, coldCase) {
     console.log('LATENCY_RUN', warm ? 'preloaded' : 'new-window');
     const data = path.join(root, `${warm ? 'warm' : 'cold'}-${Date.now()}`);
     prepareProfile(data, { whiteboard: { enabled: false, maxRects: 5, includeTaskbar: true, includeWindowChrome: true } });
-    app = await _electron.launch({ executablePath: process.env.ANNOTATION_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
-        args: [...(process.env.ANNOTATION_EXE ? [] : ['.']), '--userData', data, '--testMode', ...(warm ? ['--warmCapture'] : [])], timeout: 30000 });
+    const executable = process.env.ANNOTATION_EXE || path.resolve('node_modules/electron/dist/electron.exe');
+    app = await _electron.launch({ executablePath: executable,
+        args: [...(process.env.ANNOTATION_EXE ? [] : ['.']), '--userData', data, '--testMode', ...(warm ? ['--warmCapture'] : []),
+            ...(coldCase === 'browser-binding' ? ['--academyTest'] : [])], timeout: 30000 });
     let panel;
     const panelDeadline = Date.now() + 20000;
     while (!panel && Date.now() < panelDeadline) {
@@ -54,7 +89,7 @@ async function run(warm) {
             if (globalThis.stalledScreenshots > 0) {
                 globalThis.stalledScreenshots--;
                 (globalThis.stalledCaptureWindows ??= []).push(args[0].sender.id);
-                return new Promise(() => {});
+                return new Promise(resolve => (globalThis.stalledReplies ??= []).push(resolve));
             }
             if (globalThis.failScreenshot) throw new Error('simulated screen capture failure');
             const start = performance.now(), frames = await screenshot(...args);
@@ -89,8 +124,24 @@ async function run(warm) {
             return { id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor, png: nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 255), { width, height }).toDataURL() };
         }));
     });
+    if (coldCase === 'native-helper') await app.evaluate(({ desktopCapturer }) => {
+        const childProcess = process.getBuiltinModule('node:child_process');
+        const spawn = childProcess.spawn;
+        globalThis.frameHelpers = 0;
+        globalThis.thumbnailRequests = 0;
+        childProcess.spawn = function (file, ...args) {
+            const child = spawn.call(this, file, ...args);
+            if (String(file).endsWith('ScreenFrame.exe') && ++globalThis.frameHelpers === 1)
+                child.stdin.write = () => true;
+            return child;
+        };
+        desktopCapturer.getSources = () => {
+            globalThis.thumbnailRequests++;
+            return new Promise(() => {});
+        };
+    });
     const ready = [], exits = [], frames = [], visibility = [];
-    for (let i = 0; i < (verify ? 10 : 4); i++) {
+    for (let i = 0; i < (coldCase ? 1 : verify ? 10 : 4); i++) {
         let page;
         if (warm) {
             const deadline = Date.now() + 20000;
@@ -103,11 +154,37 @@ async function run(warm) {
             await page.waitForSelector('#ac-completion');
             assert.equal(await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url).isVisible(), page.url()), false);
         }
+        const peer = coldCase === 'browser-binding'
+            ? await browserPeer(await app.evaluate(({ app }) => {
+                const path = process.getBuiltinModule('node:path');
+                return path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'out', 'native'),
+                    'MathAcademyHost.exe');
+            }))
+            : undefined;
         const pending = warm ? Promise.resolve(page) : app.waitForEvent('window');
         const started = performance.now();
-        await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
-        page = await pending; await page.waitForFunction(() => document.body.dataset.acReady === 'true', undefined, {polling: 8});
-        ready.push(performance.now() - started);
+        const mode = coldCase === 'browser-binding' ? 'region' : coldCase === 'region-ocr' ? 'ocr' : 'full';
+        try {
+            await panel.evaluate(mode => require('electron').ipcRenderer.invoke('annotation:capture', mode), mode);
+            page = await pending; await page.waitForFunction(() => document.body.dataset.acReady === 'true', undefined, {polling: 8});
+            ready.push(performance.now() - started);
+            if (peer) {
+                const bind = await peer.request;
+                assert.equal(bind.action, 'bind');
+                peer.reply(bind.id);
+                const result = await page.evaluate(() => require('electron').ipcRenderer.invoke('annotation:webAnswerTarget'));
+                assert.deepEqual(result.boxes, [[1, 1, 2, 2]], 'capture opens while the browser is binding, then uses its original target');
+            }
+        } finally {
+            peer?.close();
+        }
+        if (coldCase === 'native-helper') {
+            const { helpers, thumbnails } = await app.evaluate(() => ({
+                helpers: globalThis.frameHelpers, thumbnails: globalThis.thumbnailRequests,
+            }));
+            assert.equal(thumbnails, 0, 'a replacement native helper should recover the first screenshot');
+            assert.ok(helpers > 1, 'the stalled helper was replaced');
+        }
         if (nativeFrames) frames.push(await app.evaluate(() => globalThis.nativeSample));
         await isolateWindow(app, page);
         // Every prepared renderer starts with a fresh canvas and archive identity.
@@ -129,11 +206,11 @@ async function run(warm) {
                 hiddenToCloseMs: times.closed - times.hidden,
             });
         }
-        console.log('LATENCY_SAMPLE', JSON.stringify({ warm, sample: i, readyMs: ready.at(-1), archiveAndCloseMs: exits.at(-1) }));
+        console.log('LATENCY_SAMPLE', JSON.stringify({ warm, coldCase, sample: i, readyMs: ready.at(-1), archiveAndCloseMs: exits.at(-1) }));
     }
-    if (verify) await verifyRecovery(panel);
+    if (verify && !coldCase) await verifyRecovery(panel);
     await shutdown();
-    report.push({ mode: warm ? 'preloaded' : 'new-window', readyMs: ready, archiveAndCloseMs: exits, frames, visibility });
+    report.push({ mode: coldCase ?? (warm ? 'preloaded' : 'new-window'), readyMs: ready, archiveAndCloseMs: exits, frames, visibility });
 }
 async function verifyRecovery(panel) {
     const currentCapture = () => app.windows().find(page => !page.isClosed() && page.url().includes('capture.html'));
@@ -178,6 +255,9 @@ async function verifyRecovery(panel) {
     const attempts = await app.evaluate(() => globalThis.stalledCaptureWindows);
     assert.equal(attempts.length, 2, 'two stalled attempts produce a final error');
     assert.notEqual(attempts[0], attempts[1], 'the retry uses a fresh renderer');
+    await app.evaluate(() => {
+        for (const reply of globalThis.stalledReplies.splice(0)) reply([]);
+    });
 
     await app.evaluate(() => {
         globalThis.failScreenshot = true;
@@ -213,6 +293,24 @@ async function verifyRecovery(panel) {
     console.log('CAPTURE_RECOVERY_PASSED');
 }
 (async () => {
+    if (startup) {
+        assert.ok(nativeFrames && process.platform === 'win32', '--startup requires --native on Windows');
+        const failures = [];
+        for (const coldCase of ['region-ocr', 'browser-binding', 'native-helper']) {
+            try {
+                await run(false, coldCase);
+            } catch (error) {
+                failures.push(error);
+                console.error('COLD_CAPTURE_FAILED', coldCase, error);
+                await shutdown();
+            }
+        }
+        if (failures.length) throw new AggregateError(failures, 'First capture acceptance failed');
+        assert.ok(report.every(sample => sample.frames[0].transport === 'native-raw'));
+        fs.writeFileSync(path.join(root, 'startup-report.json'), JSON.stringify({ passed: true, report }, null, 2));
+        console.log('COLD_CAPTURE_PASSED', JSON.stringify(report));
+        return;
+    }
     if (!nativeFrames) await run(false);
     await run(true);
     const median = xs => { const sorted=[...xs].sort((a,b)=>a-b); return (sorted[Math.floor((xs.length-1)/2)]+sorted[Math.floor(xs.length/2)])/2; };
