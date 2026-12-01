@@ -10,6 +10,13 @@ let app, panel, current;
 const checks = [], errors = [], timings = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function fixture(value) { await app.evaluate((_e, value) => Object.assign(globalThis.boardFixture, value), value); }
+const replies = () => app.evaluate(() => globalThis.boardFixture.replies);
+async function waitForReply(previous) {
+    const deadline = Date.now() + 6000;
+    while (await replies() === previous && Date.now() < deadline) await delay(30);
+    assert.equal(await replies(), previous + 1);
+    await delay(350);
+}
 async function configure(whiteboard) { await panel.evaluate(async whiteboard => {
     const ipc = require('electron').ipcRenderer, state = await ipc.invoke('annotation:state');
     await ipc.invoke('annotation:configure', { ...state.config, whiteboard: { ...state.config.whiteboard, ...whiteboard } });
@@ -57,7 +64,7 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
             ...(process.env.ANNOTATION_SCALE ? ['--force-device-scale-factor=' + process.env.ANNOTATION_SCALE] : [])], timeout: 30000 });
     panel = await app.firstWindow(); await panel.waitForSelector('#ac-save-settings'); await isolateWindow(app, panel);
     await app.evaluate(({ ipcMain, nativeImage, screen }) => {
-        globalThis.boardFixture = { fail: false, saveDelay: 0, detectionDelay: 0, rects: [], calls: 0, inputs: [] };
+        globalThis.boardFixture = { fail: false, saveDelay: 0, detectionDelay: 0, rects: [], calls: 0, replies: 0, inputs: [] };
         const original = ipcMain._invokeHandlers.get('annotation:archive');
         ipcMain.removeHandler('annotation:archive');
         ipcMain.handle('annotation:archive', async (e, input) => {
@@ -69,7 +76,7 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
         ipcMain.removeHandler('annotation:detectWhitespace');
         ipcMain.handle('annotation:detectWhitespace', async () => {
             const s = globalThis.boardFixture; s.calls++; const rects = s.rects;
-            await new Promise(r => setTimeout(r, s.detectionDelay)); return { rects };
+            await new Promise(r => setTimeout(r, s.detectionDelay)); s.replies++; return { rects };
         });
         ipcMain.removeHandler('annotation:formula');
         ipcMain.handle('annotation:formula', (_e, input) => { globalThis.boardFixture.inputs.push(input); return { id: 'fixture' }; });
@@ -145,22 +152,6 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     page = await open(); await page.locator('#ac-whiteboard').click();
     await delay(2000); objects = await checkpoint(page); assert.equal(boards(objects).length, 1); assert.equal(boards(objects)[0].acFixed, false);
     checks.push('pending model response never replaces a manual fallback'); await finish(page);
-    // Automatic layout may finish during a stroke. It must leave the live ink and canvas alone until release.
-    await fixture({ detectionDelay: 1000, rects: [{ x: .1, y: .12, width: .25, height: .4 }] });
-    page = await open();
-    await page.mouse.move(540, 410); await page.mouse.down(); await page.mouse.move(620, 440, { steps: 8 });
-    await page.waitForFunction(() => {
-        const canvas = document.querySelector('.upper-canvas');
-        return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v > 50);
-    });
-    await delay(1350);
-    assert.equal(await page.locator('#ac-whiteboard-remove').isVisible(), false);
-    await page.mouse.move(700, 470, { steps: 8 }); await page.mouse.up();
-    await page.locator('#ac-whiteboard-remove').waitFor({ state: 'visible' });
-    objects = await checkpoint(page);
-    assert.equal(boards(objects).length, 1);
-    assert.equal(objects.filter(object => !object.acWhiteboard && object.type === 'Path').length, 1);
-    checks.push('automatic whiteboard result waits for active ink to finish'); await finish(page);
     await configure({ autoOpen: false });
     await fixture({ detectionDelay: 0, rects: [{ x: .1, y: .15, width: .25, height: .4 }, { x: .65, y: .15, width: .25, height: .4 }] });
     page = await open(); await page.waitForFunction(() => document.querySelector('#ac-whiteboard-status').textContent === '空白区域已就绪');
@@ -204,6 +195,7 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     await closed2; timings.push({ hideMs, delayedSaveMs: performance.now() - started });
     checks.push('invalid model data falls back; Esc hides before delayed save; failure restores editable canvas');
     await fixture({saveDelay:0, detectionDelay:2200, rects:[{x:.08,y:.14,width:.3,height:.5}]});
+    const beforeSmart = await replies();
     page=await open();
     assert.equal(await page.locator('#draw_whiteboard_i > button').count(),4);
     await option(page,'smart');
@@ -213,7 +205,7 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     const across=async fraction=>point(page,penSize[0]*fraction,penSize[1]*.4);
     await page.mouse.move(...await across(.45)); await page.mouse.down();
     await page.mouse.move(...await across(.50),{steps:5});
-    await delay(2300);
+    await waitForReply(beforeSmart);
     assert.equal(await page.locator('#ac-whiteboard-remove').isVisible(),false);
     await page.mouse.move(...await across(.56),{steps:5}); await page.mouse.up();
     await page.waitForSelector('#ac-whiteboard-remove');
@@ -269,6 +261,7 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     await panel.reload();
     await panel.waitForSelector('#ac-whiteboard-auto-open:checked');
     await fixture({ detectionDelay: 2200, rects: [{ x: .22, y: .23, width: .56, height: .46 }] });
+    const beforeAuto = await replies();
     page = await open();
     const backdrop = await page.locator('#main_photo').evaluate(c => ({ w: c.width, h: c.height }));
     const pixel = (x, y) => point(page, backdrop.w * x, backdrop.h * y);
@@ -277,9 +270,11 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     await page.mouse.move(...await pixel(.35, .44));
     await page.mouse.down();
     await page.mouse.move(...await pixel(.42, .44), { steps: 5 });
-    await page.waitForSelector('#ac-whiteboard-remove');
+    await waitForReply(beforeAuto);
+    assert.equal(await page.locator('#ac-whiteboard-remove').isVisible(), false);
     await page.mouse.move(...await pixel(.56, .44), { steps: 5 });
     await page.mouse.up();
+    await page.waitForSelector('#ac-whiteboard-remove');
     const auto = await checkpoint(page);
     assert.equal(auto.length, 3);
     assert.ok(auto[0].acWhiteboard && auto[0].acFixed, 'Smart board lies below saved ink');
