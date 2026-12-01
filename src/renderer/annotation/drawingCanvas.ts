@@ -66,6 +66,18 @@ export class DrawingCanvas extends Canvas {
         return this.contact !== undefined;
     }
 
+    async waitForStrokeEnd() {
+        while (this.hasStroke) {
+            await new Promise<void>((resolve) =>
+                this.upperCanvasEl.addEventListener(
+                    "ac-stroke-end",
+                    () => resolve(),
+                    { once: true },
+                ),
+            );
+        }
+    }
+
     override _isMainEvent(event: TPointerEvent) {
         // Fabric and its brushes must accept every sample from the pen that
         // owns the stroke, even when Chromium marks it non-primary.

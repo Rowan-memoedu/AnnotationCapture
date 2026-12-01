@@ -1,18 +1,35 @@
 import { button, p, view } from "dkh-ui";
-import { type Canvas, Control, FabricObject, Path, Point, Rect } from "fabric";
+import { Control, FabricObject, Path, Point, Rect } from "fabric";
 import type { PixelRect, PublicConfig } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
-import {
-    intersectRect,
-    planWhiteboardRects,
-    refineWhiteboardRects,
-    whiteboardRects,
-} from "../../../lib/whiteboard";
+import { intersectRect } from "../../../lib/whiteboard";
 
+import { encodeCanvasPng } from "./canvasPng";
 import { pointerPatch } from "./cursorOverlay";
+import type { DrawingCanvas } from "./drawingCanvas";
 import type { Position } from "./lassoGeometry";
 import { whiteboardLasso } from "./whiteboardLasso";
+import type { LayoutRequest } from "./whiteboardLayout.worker";
+import LayoutWorker from "./whiteboardLayout.worker?worker&inline";
+
+async function calculateLayout(request: LayoutRequest, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const worker = new LayoutWorker();
+    try {
+        return await new Promise<PixelRect[]>((resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+                once: true,
+            });
+            worker.onmessage = (event: MessageEvent<PixelRect[]>) =>
+                resolve(event.data);
+            worker.onerror = () => reject(Error("Whiteboard layout failed"));
+            worker.postMessage(request, [request.image.data.buffer]);
+        });
+    } finally {
+        worker.terminate();
+    }
+}
 
 type Board = (Rect | Path) & {
     acWhiteboard: true;
@@ -31,7 +48,7 @@ export function isWhiteboard(object: unknown): object is Board {
 }
 
 export function installWhiteboard(
-    canvas: Canvas,
+    canvas: DrawingCanvas,
     source: HTMLCanvasElement,
     create: HTMLButtonElement,
     area: () => PixelRect,
@@ -58,6 +75,7 @@ export function installWhiteboard(
         return patch;
     }
     let generation = 0;
+    let layoutRequest: AbortController | undefined;
     let waiting = false;
     let autoOpenPending = false;
     let endLasso: (() => void) | undefined;
@@ -319,10 +337,13 @@ export function installWhiteboard(
         sync();
     });
     canvas.on("object:added", ({ target }) => {
+        if (!isWhiteboard(target)) return;
         protect(target);
         sync();
     });
-    canvas.on("object:removed", sync);
+    canvas.on("object:removed", ({ target }) => {
+        if (isWhiteboard(target)) sync();
+    });
     canvas.on("object:modified", ({ target }) => {
         if (!isWhiteboard(target) || target.acFixed) return;
         const a = area();
@@ -347,6 +368,7 @@ export function installWhiteboard(
     });
     async function initialize(config: PublicConfig, full: boolean) {
         const current = ++generation;
+        layoutRequest?.abort();
         candidates = [];
         detection = full && config.whiteboard.enabled ? "loading" : "off";
         autoOpenPending = detection === "loading" && config.whiteboard.autoOpen;
@@ -360,8 +382,11 @@ export function installWhiteboard(
                 : "";
         sync();
         if (detection !== "loading") return;
-        // Wait until the capture is drawable; model latency never gates the pen.
         await new Promise((resolve) => setTimeout(resolve, 0));
+        await canvas.waitForStrokeEnd();
+        if (generation !== current) return;
+        const controller = new AbortController();
+        layoutRequest = controller;
         try {
             const preview = document.createElement("canvas");
             const scale = Math.min(
@@ -384,84 +409,26 @@ export function installWhiteboard(
                         tile.tile.width * scale,
                         tile.tile.height * scale,
                     );
-            const result = await invoke(
-                "detectWhitespace",
-                preview.toDataURL(),
-            );
+            const png = await encodeCanvasPng(preview);
+            controller.signal.throwIfAborted();
+            const result = await invoke("detectWhitespace", png);
+            await canvas.waitForStrokeEnd();
             if (generation !== current) return;
-            candidates = whiteboardRects(
-                result.rects,
-                config.whiteboard.maxRects,
-                source.width,
-                source.height,
+            const rects = await calculateLayout(
+                {
+                    result,
+                    image: preview
+                        .getContext("2d")!
+                        .getImageData(0, 0, preview.width, preview.height),
+                    width: source.width,
+                    height: source.height,
+                    maxRects: config.whiteboard.maxRects,
+                },
+                controller.signal,
             );
-            candidates =
-                result.protected !== undefined
-                    ? planWhiteboardRects(
-                          whiteboardRects(
-                              result.protected,
-                              32,
-                              source.width,
-                              source.height,
-                              0,
-                          ),
-                          preview
-                              .getContext("2d")!
-                              .getImageData(
-                                  0,
-                                  0,
-                                  preview.width,
-                                  preview.height,
-                              ),
-                          source.width,
-                          source.height,
-                          config.whiteboard.maxRects,
-                          whiteboardRects(
-                              result.unprotected || [],
-                              20,
-                              source.width,
-                              source.height,
-                              0,
-                          ),
-                          result.contentRegions === undefined
-                              ? undefined
-                              : whiteboardRects(
-                                    result.contentRegions,
-                                    64,
-                                    source.width,
-                                    source.height,
-                                    0,
-                                ),
-                          result.solid === undefined
-                              ? undefined
-                              : whiteboardRects(
-                                    result.solid,
-                                    32,
-                                    source.width,
-                                    source.height,
-                                    0,
-                                ),
-                      )
-                    : refineWhiteboardRects(
-                          candidates,
-                          preview
-                              .getContext("2d")!
-                              .getImageData(
-                                  0,
-                                  0,
-                                  preview.width,
-                                  preview.height,
-                              ),
-                          source.width,
-                          source.height,
-                          (result.unprotected || []).map((r) => ({
-                              x: r.x * source.width,
-                              y: r.y * source.height,
-                              width: r.width * source.width,
-                              height: r.height * source.height,
-                          })),
-                          config.whiteboard.maxRects,
-                      );
+            await canvas.waitForStrokeEnd();
+            if (generation !== current) return;
+            candidates = rects;
             detection = "ready";
             const autoRects = autoOpenPending ? detectedRects(area()) : [];
             autoOpenPending = false;
@@ -476,11 +443,15 @@ export function installWhiteboard(
                 );
         } catch {
             if (generation !== current) return;
+            await canvas.waitForStrokeEnd();
+            if (generation !== current) return;
             detection = "error";
             autoOpenPending = false;
             if (waiting) choose("smart");
             else if (!boards().length && !endLasso)
                 hint.el.textContent = t("空白识别不可用，点击可使用中央白板");
+        } finally {
+            if (layoutRequest === controller) layoutRequest = undefined;
         }
         sync();
     }
@@ -500,6 +471,7 @@ export function installWhiteboard(
         stopEditing,
         invalidate: () => {
             generation++;
+            layoutRequest?.abort();
             autoOpenPending = false;
             candidates = [];
             detection = "off";

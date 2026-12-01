@@ -29,7 +29,8 @@ import type { CaptureMode } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { ele2jsKeyCode, jsKeyCodeDisplay } from "../../../lib/key";
 import open_with from "../../../lib/open_with";
-import store from "../../../lib/store/renderStore";
+import { xget, xset } from "../../../lib/store/parse";
+import renderStore from "../../../lib/store/renderStore";
 import { t } from "../../../lib/translate/translate";
 import { installCompletion } from "../annotation/capture";
 import { DrawingCanvas } from "../annotation/drawingCanvas";
@@ -83,10 +84,26 @@ import type {
     功能,
     功能列表,
 } from "../../ShareTypes.js";
-import xhistory from "../lib/history";
 
 type SrcPoint = { x: number; y: number } & { readonly _: unique symbol };
 
+const captureSettings = renderStore.getAll() as unknown as Record<
+    string,
+    unknown
+>;
+const store: typeof renderStore = {
+    ...renderStore,
+    get: (path) => xget(captureSettings, path),
+    set(path, value) {
+        if (
+            (value === null || typeof value !== "object") &&
+            Object.is(xget(captureSettings, path), value)
+        )
+            return;
+        xset(captureSettings, path, value);
+        renderStore.set(path, value);
+    },
+};
 initStyle(store);
 
 function iconEl(src: IconType) {
@@ -107,6 +124,7 @@ function toolbarIcon(name: IconType, label: string) {
 function hideStationaryCursor() {
     document.body.classList.add("ac-stationary-cursor");
 }
+let pointerOverToolbar = false;
 window.addEventListener(
     "pointermove",
     (event) => {
@@ -1292,9 +1310,9 @@ function getClipPhotoSVG() {
 function getClipPhoto() {
     if (!finalRect) finalRect = [0, 0, mainCanvas.width, mainCanvas.height];
 
-    if (typeof fabricCanvas !== "undefined") {
+    if (fabricCanvas.getActiveObject()) {
         fabricCanvas.discardActiveObject();
-        fabricCanvas.renderAll();
+        fabricCanvas.requestRenderAll();
     }
 
     const tmpCanvas = document.createElement("canvas");
@@ -1312,16 +1330,17 @@ function getClipPhoto() {
         tmpCanvas.width,
         tmpCanvas.height,
     );
-    tmpctx.drawImage(
-        fabricCanvas.toCanvasElement(1, {
-            left: finalRect[0],
-            top: finalRect[1],
-            width: finalRect[2],
-            height: finalRect[3],
-        }),
-        0,
-        0,
-    );
+    if (fabricCanvas.size())
+        tmpctx.drawImage(
+            fabricCanvas.toCanvasElement(1, {
+                left: finalRect[0],
+                top: finalRect[1],
+                width: finalRect[2],
+                height: finalRect[3],
+            }),
+            0,
+            0,
+        );
     // A remembered free-selection tool is not an actual polygon. Full-screen
     // annotation starts with the whole frame and no free-selection vertices.
     if (!isRect && freeSelect.length >= 3) {
@@ -1917,7 +1936,7 @@ function mouseBar(finalRect: rect, e: SrcPoint) {
 }
 
 function ckx(e: SrcPoint) {
-    if (!g光标参考线) return;
+    if (!g光标参考线 || pointerOverToolbar) return;
     const { x, y } = src2cXY(e);
     const w = lineW();
     const vc = visibleCanvasRect();
@@ -2463,9 +2482,12 @@ function movePoly(
  * 保存历史
  */
 function hisPush() {
-    const canvas = fabricCanvas?.toJSON() || {};
-    undoStack.setData({ rect: finalRect, canvas: canvas });
-    undoStack.apply();
+    const snapshot = structuredClone({
+        rect: finalRect,
+        canvas: fabricCanvas.toJSON(),
+    });
+    if (undoIndex < undoStack.length - 1) undoStack.push(undoStack[undoIndex]);
+    undoIndex = undoStack.push(snapshot) - 1;
 }
 /**
  * 更改历史指针
@@ -2474,12 +2496,11 @@ function hisPush() {
 function undo(v: boolean) {
     formulaInk?.cancel();
     pendingCanvasWork = pendingCanvasWork.then(async () => {
-        if (v) {
-            undoStack.undo();
-        } else {
-            undoStack.unundo();
-        }
-        const c = undoStack.getData();
+        undoIndex = Math.min(
+            undoStack.length - 1,
+            Math.max(0, undoIndex + (v ? -1 : 1)),
+        );
+        const c = structuredClone(undoStack[undoIndex]);
         finalRect = c.rect;
         drawClipRect();
         followBar();
@@ -2734,13 +2755,8 @@ function freeDrawCursor() {
         } else {
             svg = `<svg width="${svgW}" height="${svgW}" xmlns="http://www.w3.org/2000/svg"><line x1="0" x2="${svgW}" y1="${hW}" y2="${hW}" stroke="#000"/><line y1="0" y2="${svgW}" x1="${hW}" x2="${hW}" stroke="#000"/><circle style="stroke-width:1;stroke:#000;fill:none" cx="${hW}" cy="${hW}" r="${r}"/></svg>`;
         }
-        const d = document.createElement("div");
-        d.innerHTML = svg;
-        const s = new XMLSerializer().serializeToString(
-            d.querySelector("svg") as SVGElement,
-        );
-        const cursorUrl = `data:image/svg+xml;base64,${window.btoa(s)}`;
-        fabricCanvas.freeDrawingCursor = `url(" ${cursorUrl} ") ${hW} ${hW}, auto`;
+        const cursorUrl = `data:image/svg+xml;base64,${window.btoa(svg)}`;
+        fabricCanvas.freeDrawingCursor = `url("${cursorUrl}") ${hW} ${hW}, crosshair`;
     } else {
         fabricCanvas.freeDrawingCursor = "auto";
     }
@@ -3891,7 +3907,9 @@ const clipSelectLineY = x选区参考线.y.map(() =>
 const clipSelectLines = [...clipSelectLineX, ...clipSelectLineY];
 /** 光标参考线：左右横线、上下竖线 */
 const clipCkx = Array.from({ length: 4 }, () =>
-    view().style({ background: c参考线颜色.光标参考线 }),
+    view()
+        .class("ac-cursor-guide")
+        .style({ background: c参考线颜色.光标参考线 }),
 );
 /** 自动框选提示 */
 const clipEdge = view().style({
@@ -4075,10 +4093,13 @@ let theColor: [number, number, number, number] | null = null;
 let theTextColor: [string, string] = ["", ""];
 type colorFormat = setting["取色器"]["默认格式"];
 type colorRGBA = [number, number, number, number];
-const undoStack = new xhistory<{ rect: rect; canvas: object }>([], {
-    rect: [0, 0, mainCanvas.width, mainCanvas.height] as rect,
-    canvas: {},
-});
+const undoStack: { rect: rect; canvas: object }[] = [
+    {
+        rect: [0, 0, mainCanvas.width, mainCanvas.height] as rect,
+        canvas: {},
+    },
+];
+let undoIndex = 0;
 let direction:
     | ""
     | "move"
@@ -4933,20 +4954,48 @@ hotkeys(store.get("其他快捷键.复制颜色"), () => {
 });
 
 let pointerFramePending = false;
+document.addEventListener(
+    "pointerover",
+    (event) => {
+        pointerOverToolbar =
+            event.target instanceof Element &&
+            !!event.target.closest(
+                "#tool_bar, #draw_bar, #ac-completion, #ac-toolbar-ball, #clip_wh, #ac-formula-editor",
+            );
+        mouseBarEl.el.classList.toggle("mouse_bar_hide", pointerOverToolbar);
+        if (pointerOverToolbar && g光标参考线)
+            for (const line of clipCkx) setElBox(line.el, 0, 0, 0, 0);
+    },
+    true,
+);
 document.onpointermove = (e) => {
     if (selectionPointer !== null && e.pointerId !== selectionPointer) return;
     nowMouseE = e;
     if (pointerFramePending) return;
+    if (
+        clipEl.style.pointerEvents === "none" &&
+        !g光标参考线 &&
+        !drawBarMovingXY &&
+        (rightKey ||
+            pointerOverToolbar ||
+            mouseBarEl.el.style.display === "none")
+    )
+        return;
     pointerFramePending = true;
     requestAnimationFrame(() => {
         pointerFramePending = false;
         const ev = nowMouseE;
-        renderClip(ev);
+        if (clipEl.style.pointerEvents !== "none") renderClip(ev);
+        else if (g光标参考线) ckx(e2srcPoint(ev));
         if (drawBarMovingXY) {
             drawBar.style.left = `${ev.clientX - drawBarMovingXY[0]}px`;
             drawBar.style.top = `${ev.clientY - drawBarMovingXY[1]}px`;
         }
-        if (!rightKey && mouseBarEl.el.style.display !== "none") {
+        if (
+            !rightKey &&
+            !pointerOverToolbar &&
+            mouseBarEl.el.style.display !== "none"
+        ) {
             // 鼠标跟随栏
             mouseBar(finalRect, e2srcPoint(ev));
 
@@ -4975,13 +5024,6 @@ document.onpointermove = (e) => {
             mouseBarEl.style({
                 transform: `translate(${_x}px, ${_y}px)`,
             });
-
-            const isDrawBar = drawBar.contains(ev.target as HTMLElement);
-            const isToolBar = toolBar.contains(ev.target as HTMLElement);
-            mouseBarEl.el.classList.toggle(
-                "mouse_bar_hide",
-                isDrawBar || isToolBar,
-            );
         }
     });
 };
@@ -5360,7 +5402,7 @@ fabricCanvas.on("path:created", ({ path }) => {
         brush.eraseScribble(path)
     )
         hisPush();
-    else if (formulaInk) formulaInk.pathCreated(path);
+    else if (formulaInk?.isActive()) formulaInk.pathCreated(path);
     else hisPush();
 });
 const completion = installCompletion(
@@ -5482,3 +5524,4 @@ completion.toolbar.el.prepend(inkSelection.rules.el);
 renderOn("annotation_finish", () => {
     void completion.finish(false);
 });
+renderSend("annotation_capture_ready", []);

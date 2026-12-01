@@ -9,8 +9,8 @@ export type PressureInk = {
     sensitivity: number;
 };
 
-export function pressurePathData(ink: PressureInk): TSimplePathData {
-    const outline = getStroke(ink.points, {
+function pressureOutline(ink: PressureInk) {
+    return getStroke(ink.points, {
         size: ink.width,
         thinning: (ink.sensitivity / 100) * 0.9,
         simulatePressure: false,
@@ -18,6 +18,22 @@ export function pressurePathData(ink: PressureInk): TSimplePathData {
         smoothing: 0.5,
         last: true,
     });
+}
+
+export function pressurePreviewPath(ink: PressureInk): Path2D {
+    const outline = pressureOutline(ink);
+    const path = new Path2D();
+    if (outline.length) {
+        path.moveTo(outline[0][0], outline[0][1]);
+        for (let i = 1; i < outline.length; i++)
+            path.lineTo(outline[i][0], outline[i][1]);
+        path.closePath();
+    }
+    return path;
+}
+
+export function pressurePathData(ink: PressureInk): TSimplePathData {
+    const outline = pressureOutline(ink);
     if (!outline.length) return [];
     return [
         ["M", outline[0][0], outline[0][1]],

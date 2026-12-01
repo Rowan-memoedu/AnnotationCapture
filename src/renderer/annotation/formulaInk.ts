@@ -1,15 +1,11 @@
 import { button, image } from "dkh-ui";
-import {
-    type Canvas,
-    config,
-    FabricObject,
-    loadSVGFromString,
-    util,
-} from "fabric";
+import { config, FabricObject, loadSVGFromString, util } from "fabric";
 import type { FormulaFont } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
 import { getImgUrl } from "../root/root";
+import { encodeCanvasPng } from "./canvasPng";
+import type { DrawingCanvas } from "./drawingCanvas";
 import { inkColor, isPressurePath, isPressureTap } from "./pressureInk";
 
 type Formula = {
@@ -35,7 +31,7 @@ config.NUM_FRACTION_DIGITS = 8;
 
 /** Owns only formula ink. Normal drawing, archive and clipboard remain separate. */
 export function installFormulaInk(
-    canvas: Canvas,
+    canvas: DrawingCanvas,
     history: () => void,
     pencil: () => void,
 ) {
@@ -164,10 +160,6 @@ export function installFormulaInk(
         true,
     );
     function pathCreated(path: FabricObject) {
-        if (!active) {
-            history();
-            return;
-        }
         const ink = path as InkObject;
         ink.acInk = crypto.randomUUID();
         ink.acBatch = batch;
@@ -204,14 +196,14 @@ export function installFormulaInk(
         fingerprints: string[],
         stamp: number,
     ) {
-        const valid =
-            revision === stamp &&
-            objects.every(
-                (object, i) =>
-                    canvas.getObjects().includes(object) &&
-                    JSON.stringify(object.toObject()) === fingerprints[i],
-            );
-        if (!valid && revision === stamp)
+        if (revision !== stamp) return false;
+        const present = new Set(canvas.getObjects());
+        const valid = objects.every(
+            (object, i) =>
+                present.has(object) &&
+                JSON.stringify(object.toObject()) === fingerprints[i],
+        );
+        if (!valid)
             status.textContent = t("笔迹已变化，未应用过期结果；可重新转换");
         return valid;
     }
@@ -222,6 +214,7 @@ export function installFormulaInk(
         bounds: { left: number; top: number; width: number; height: number },
     ) {
         const svg = await invoke("typeset", latex, chosenFont, color);
+        await canvas.waitForStrokeEnd();
         const result = await loadSVGFromString(svg);
         const group = util.groupSVGElements(
             result.objects.filter((o): o is FabricObject => !!o),
@@ -243,6 +236,7 @@ export function installFormulaInk(
         return group;
     }
     async function transform() {
+        await canvas.waitForStrokeEnd();
         flushTaps();
         const all = canvas.getObjects() as InkObject[];
         const first = all.find(
@@ -281,12 +275,13 @@ export function installFormulaInk(
             ? String(inkColor(first))
             : "#ff0000";
         try {
+            const selected = new Set<object>(objects);
             const ink = canvas.toCanvasElement(1, {
                 left,
                 top,
                 width,
                 height,
-                filter: (o) => objects.includes(o as InkObject),
+                filter: (o) => selected.has(o),
             });
             const white = document.createElement("canvas");
             white.width = width;
@@ -296,7 +291,10 @@ export function installFormulaInk(
             ctx.fillRect(0, 0, width, height);
             ctx.drawImage(ink, 0, 0);
             status.textContent = t("正在识别并排版，原笔迹暂时保留");
-            const result = await invoke("inkRecognize", id, white.toDataURL());
+            const png = await encodeCanvasPng(white);
+            if (stamp !== revision) return;
+            const result = await invoke("inkRecognize", id, png);
+            await canvas.waitForStrokeEnd();
             if (!current(objects, fingerprints, stamp)) return;
             const group = await groupFor(result.latex, chosenFont, color, {
                 left: left + 8,
@@ -304,6 +302,7 @@ export function installFormulaInk(
                 width: width - 16,
                 height: height - 16,
             });
+            await canvas.waitForStrokeEnd();
             if (!current(objects, fingerprints, stamp)) return;
             group.acFormula = {
                 latex: result.latex,
@@ -397,6 +396,7 @@ export function installFormulaInk(
                     height: original.height,
                 },
             );
+            await canvas.waitForStrokeEnd();
             if (!current([original], [fingerprint], stamp)) return;
             replacement.set({
                 left: original.left,

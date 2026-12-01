@@ -124,6 +124,7 @@ let activeCapture = false;
 let captureStarting = false;
 let captureSaving = false;
 let captureReady: Promise<void> | null = null;
+let rendererReady: (() => void) | undefined;
 let captureStartTimer: NodeJS.Timeout | undefined;
 let queuedCapture: { imagePath?: string; mode: CaptureMode } | undefined;
 const frameReaders = new Map<number, ReturnType<typeof prepareFrameReader>>();
@@ -303,6 +304,7 @@ function prepareCaptureWindow() {
         whitespaceRequest = null;
         captureWindow = null;
         captureReady = null;
+        rendererReady = undefined;
         activeCapture = false;
         captureSaving = false;
     });
@@ -315,7 +317,13 @@ function prepareCaptureWindow() {
             );
         else win.destroy();
     });
-    captureReady = load(win, "capture.html");
+    const initialized = new Promise<void>((resolve, reject) => {
+        rendererReady = resolve;
+        win.once("closed", () => reject(Error("Capture renderer closed")));
+    });
+    captureReady = Promise.all([load(win, "capture.html"), initialized]).then(
+        () => {},
+    );
     return captureReady;
 }
 function frameReader(id: number) {
@@ -342,11 +350,6 @@ function failCapture(win: BrowserWindow, title: string, message: string) {
     showPanel();
     void dialog.showMessageBox({ type: "error", title, message });
 }
-function prepareRecognitionConnection() {
-    if (auth?.public().loggedIn)
-        recognitionSession.preconnect({ url: serviceUrl });
-}
-
 async function capture(
     imagePath?: string,
     mode: CaptureMode = "region",
@@ -365,7 +368,6 @@ async function capture(
         return;
     }
     captureStarting = true;
-    prepareRecognitionConnection();
     const point = recovery?.point ?? screen.getCursorScreenPoint();
     const binding =
         recovery?.binding ?? bindCaptureQuestion(point, imagePath, mode);
@@ -379,8 +381,6 @@ async function capture(
             if (startingWindow !== captureWindow) return;
             webAnswerTarget = "target" in bound ? bound.target : undefined;
             webAnswerReason = "message" in bound ? bound.message : "";
-            if (webAnswerTarget)
-                void warmWhiteboardCalculator().catch(() => {});
         });
         captureStartTimer = setTimeout(() => {
             if (startingWindow !== captureWindow || !captureStarting) return;
@@ -531,6 +531,9 @@ ipcMain.on("store", (event, message) => {
 mainOn("runPath", () => runPath);
 mainOn("userDataPath", () => dataRoot);
 mainOn("systemLan", () => "zh-HANS");
+mainOn("annotation_capture_ready", (_, event) => {
+    if (event.sender === captureWindow?.webContents) rendererReady?.();
+});
 function showCaptureWindow() {
     if (captureSaving) return;
     const win = captureWindow;
@@ -789,10 +792,7 @@ handle("state", () => ({
     jobs: [...jobs.jobs.values()].reverse(),
     shortcutError,
 }));
-handle("captureConfig", () => {
-    prepareRecognitionConnection();
-    return config.public();
-});
+handle("captureConfig", () => config.public());
 handle("webAnswerTarget", async () => {
     const win = captureWindow;
     await webAnswerBinding;
@@ -867,6 +867,8 @@ handle(
                 recognition: 0,
             };
             log.elapsedMs = elapsedMs;
+            if (mode !== "latex")
+                void warmWhiteboardCalculator().catch(() => {});
             const answers = await auth
                 .recognizeFields(
                     png,

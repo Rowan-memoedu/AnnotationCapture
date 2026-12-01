@@ -15,6 +15,7 @@ import {
 } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
+import { encodeCanvasPng } from "./canvasPng";
 import { annotationStyles } from "./styles";
 
 export type CaptureSnapshot = {
@@ -25,31 +26,6 @@ export type CaptureSnapshot = {
     screenId: number;
     annotations?: object;
 };
-
-async function archivePng(canvas: HTMLCanvasElement): Promise<string> {
-    const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve),
-    );
-    if (!blob) {
-        const context = canvas.getContext("2d");
-        if (
-            canvas.width &&
-            canvas.height &&
-            context &&
-            !context.isContextLost()
-        ) {
-            const png = canvas.toDataURL("image/png");
-            if (png.startsWith("data:image/png;base64,iVBORw0KGgo")) return png;
-        }
-        throw new Error("截图编码失败");
-    }
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
-    });
-}
 
 type FormulaSelection = {
     png: string;
@@ -279,7 +255,7 @@ export function installCompletion(
             if (!formula || directFormat)
                 await invoke("captureVisibility", false);
             const frozen = await snapshot(formula);
-            const png = archivePng(frozen.composite);
+            const png = encodeCanvasPng(frozen.composite, true);
             const archived = png.then((image) => saveSnapshot(frozen, image));
             // The archive can fail while the selection dialog is still open.
             let archiveFailed = false;
@@ -424,7 +400,7 @@ export function installCompletion(
             };
             const [recognized, archived] = await Promise.allSettled([
                 invoke("webAnswerRecognize", submission),
-                archivePng(frozen.composite).then((image) =>
+                encodeCanvasPng(frozen.composite, true).then((image) =>
                     saveSnapshot(frozen, image, submission),
                 ),
             ]);
