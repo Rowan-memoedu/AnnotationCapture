@@ -5,7 +5,7 @@ const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { prepareProfile, isolateWindow } = require('./acceptance-window.cjs');
 const root = process.env.ANNOTATION_EVIDENCE || 'D:/Artifacts/AnnotationCapture/whiteboard';
 const data = path.join(root, `profile-${Date.now()}`);
-prepareProfile(data, { whiteboard: { autoOpen: true } });
+prepareProfile(data, { whiteboard: { autoOpen: true }, exitAfterRecognition: true });
 let app, panel, current;
 const checks = [], errors = [], timings = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -145,6 +145,22 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     page = await open(); await page.locator('#ac-whiteboard').click();
     await delay(2000); objects = await checkpoint(page); assert.equal(boards(objects).length, 1); assert.equal(boards(objects)[0].acFixed, false);
     checks.push('pending model response never replaces a manual fallback'); await finish(page);
+    // Automatic layout may finish during a stroke. It must leave the live ink and canvas alone until release.
+    await fixture({ detectionDelay: 1000, rects: [{ x: .1, y: .12, width: .25, height: .4 }] });
+    page = await open();
+    await page.mouse.move(540, 410); await page.mouse.down(); await page.mouse.move(620, 440, { steps: 8 });
+    await page.waitForFunction(() => {
+        const canvas = document.querySelector('.upper-canvas');
+        return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v > 50);
+    });
+    await delay(1350);
+    assert.equal(await page.locator('#ac-whiteboard-remove').isVisible(), false);
+    await page.mouse.move(700, 470, { steps: 8 }); await page.mouse.up();
+    await page.locator('#ac-whiteboard-remove').waitFor({ state: 'visible' });
+    objects = await checkpoint(page);
+    assert.equal(boards(objects).length, 1);
+    assert.equal(objects.filter(object => !object.acWhiteboard && object.type === 'Path').length, 1);
+    checks.push('automatic whiteboard result waits for active ink to finish'); await finish(page);
     await configure({ autoOpen: false });
     await fixture({ detectionDelay: 0, rects: [{ x: .1, y: .15, width: .25, height: .4 }, { x: .65, y: .15, width: .25, height: .4 }] });
     page = await open(); await page.waitForFunction(() => document.querySelector('#ac-whiteboard-status').textContent === '空白区域已就绪');

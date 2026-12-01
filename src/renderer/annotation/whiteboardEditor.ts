@@ -1,5 +1,5 @@
 import { type Position, polylineMatchesLasso } from "./lassoGeometry";
-import { type PressurePoint, pressurePathData } from "./pressureGeometry";
+import { type PressurePoint, pressurePreviewPath } from "./pressureGeometry";
 import { readScribble, scribbleTargets } from "./scribbleErase";
 import {
     arrowPoints,
@@ -218,17 +218,15 @@ function remove(indices: Set<number>) {
 }
 
 function itemPath(item: Stroke) {
-    const path = new Path2D();
-    const [first] = item.points;
-    if (item.pressure) {
-        const segments = pressurePathData({
+    if (item.pressure)
+        return pressurePreviewPath({
             version: 1,
             points: item.points,
             width: item.width,
             sensitivity: 50,
         });
-        return new Path2D(segments.map((part) => part.join(" ")).join(" "));
-    }
+    const path = new Path2D();
+    const [first] = item.points;
     const points = samples(item);
     path.moveTo(points[0].x, points[0].y);
     if (points.length === 1) path.lineTo(first[0] + 0.01, first[1]);
@@ -259,6 +257,7 @@ function hitInk(item: Stroke) {
     };
 }
 
+const committedPaths = new WeakMap<Stroke, Path2D>();
 function draw(item: Item, highlighted = false, surface = context) {
     surface.fillStyle = surface.strokeStyle = highlighted
         ? "#2e67cf"
@@ -274,7 +273,11 @@ function draw(item: Item, highlighted = false, surface = context) {
     } else {
         surface.lineWidth = item.width;
         surface.lineCap = surface.lineJoin = "round";
-        const path = itemPath(item);
+        let path = committedPaths.get(item);
+        if (!path) {
+            path = itemPath(item);
+            if (item !== stroke) committedPaths.set(item, path);
+        }
         if (item.pressure) surface.fill(path);
         else surface.stroke(path);
     }

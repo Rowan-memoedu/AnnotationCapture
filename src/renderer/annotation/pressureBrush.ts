@@ -9,12 +9,12 @@ import {
     type TSimplePathData,
     util,
 } from "fabric";
+import { pressurePreviewPath } from "./pressureGeometry";
 import {
     createPressurePath,
     isPressurePath,
     type PressureInk,
     type PressurePoint,
-    pressurePathData,
 } from "./pressureInk";
 import { readScribble, scribbleTargets } from "./scribbleErase";
 
@@ -217,8 +217,7 @@ export class PressureBrush extends PencilBrush {
         this.canvas.clearContext(ctx);
         this._saveAndTransform(ctx);
         ctx.fillStyle = this.inkColor;
-        const data = util.joinPath(pressurePathData(this.ink));
-        ctx.fill(new Path2D(data));
+        ctx.fill(pressurePreviewPath(this.ink));
         ctx.restore();
     }
 

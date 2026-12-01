@@ -24,14 +24,13 @@ async function converted(page){await page.waitForFunction(()=>document.querySele
  app=await _electron.launch({executablePath:process.env.ANNOTATION_EXE||path.resolve('node_modules/electron/dist/electron.exe'),args:[...(process.env.ANNOTATION_EXE?[]:['.']),'--userData',data,'--testMode',...(process.env.ANNOTATION_SCALE?['--force-device-scale-factor='+process.env.ANNOTATION_SCALE]:[])],timeout:30000});
  panel=await app.firstWindow();await panel.waitForSelector('#ac-save-settings');await isolateWindow(app,panel);
  await app.evaluate(({ipcMain,nativeImage,screen,clipboard})=>{
-  globalThis.inkFixture={calls:0,cancelled:0,delay:20,latex:'x+1',fail:false,inputs:[]};
+  globalThis.inkFixture={calls:0,replies:0,cancelled:0,delay:20,latex:'x+1',fail:false,inputs:[]};
   ipcMain.removeHandler('annotation:inkRecognize');ipcMain.removeHandler('annotation:inkCancel');ipcMain.removeHandler('annotation:screenshots');
-  ipcMain.handle('annotation:inkRecognize',async(_e,id,png)=>{const s=globalThis.inkFixture;const im=nativeImage.createFromDataURL(png);s.calls++;s.inputs.push({id,size:im.getSize()});const {delay,latex,fail}=s;await new Promise(r=>setTimeout(r,delay));if(fail)throw new Error('Controlled recognition failure');return {latex,model:'fixture'};});
+  ipcMain.handle('annotation:inkRecognize',async(_e,id,png)=>{const s=globalThis.inkFixture;const im=nativeImage.createFromDataURL(png);s.calls++;s.inputs.push({id,size:im.getSize()});const {delay,latex,fail}=s;await new Promise(r=>setTimeout(r,delay));s.replies++;if(fail)throw new Error('Controlled recognition failure');return {latex,model:'fixture'};});
   ipcMain.handle('annotation:inkCancel',()=>{globalThis.inkFixture.cancelled++;});
   ipcMain.handle('annotation:screenshots',()=>screen.getAllDisplays().map(d=>{const width=Math.round(d.size.width*d.scaleFactor),height=Math.round(d.size.height*d.scaleFactor);return {id:d.id,bounds:d.bounds,scaleFactor:d.scaleFactor,png:nativeImage.createFromBitmap(Buffer.alloc(width*height*4,255),{width,height}).toDataURL()};}));
-  clipboard.writeText('formula-pen-must-not-copy');
   globalThis.inkClipboardWrites=0;
-  for(const method of ['writeText','writeImage','write','clear']){const original=clipboard[method];clipboard[method]=function(...args){globalThis.inkClipboardWrites++;return original.apply(this,args);};}
+  for(const method of ['writeText','writeImage','write','clear']) clipboard[method]=()=>{globalThis.inkClipboardWrites++;};
  });
  const samples=[];
  for(const font of ['stix2','newcm']) {
@@ -72,6 +71,26 @@ async function converted(page){await page.waitForFunction(()=>document.querySele
  await fixture({delay:1000});page=await open();await page.locator('#ac-formula-pen').click();await write(page);await page.locator('#ac-typeset').click();await page.keyboard.press('Control+z');await delay(1500);const stale=await finish(page);assert.ok(!stale.canvas.objects.some(o=>o.acFormula));assert.equal(stale.canvas.objects.filter(o=>o.acInk).length,4);checks.push('late response after undo is discarded');
  // Two batches, duplicate trigger, and active writing while processing.
  await fixture({delay:1200});page=await open();await page.locator('#ac-formula-pen').click();await write(page);calls=(await fixture()).calls;await page.locator('#ac-typeset').click();await page.locator('#ac-typeset').click();await write(page,350,150);await page.locator('#ac-typeset').click();await delay(2000);const batches=await finish(page);assert.equal((await fixture()).calls,calls+2);assert.equal(batches.canvas.objects.filter(o=>o.acFormula).length,2);checks.push('separate batches and duplicate suppression');
+ // A ready OCR result must wait for the ordinary pencil to lift before changing the canvas.
+ const replies = (await fixture({delay:1000})).replies;
+ page=await open();await page.locator('#ac-formula-pen').click();await write(page);
+ const baseInk = await page.locator('#draw_photo').evaluate(canvas=>canvas.toDataURL());
+ await page.locator('#ac-typeset').click();await page.locator('#draw_free').click();
+ await page.mouse.move(650,470);await page.mouse.down();await page.mouse.move(710,500,{steps:8});
+ await page.waitForFunction(()=>{
+  const canvas=document.querySelector('.upper-canvas');
+  return canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>50);
+ });
+ const heldDeadline=Date.now()+5000;
+ while ((await fixture()).replies===replies && Date.now()<heldDeadline) await delay(30);
+ assert.equal((await fixture()).replies,replies+1);
+ await delay(450);
+ assert.equal(await page.locator('#draw_photo').evaluate(canvas=>canvas.toDataURL()),baseInk);
+ await page.mouse.move(790,530,{steps:8});await page.mouse.up();await converted(page);
+ const concurrent=(await finish(page)).canvas.objects;
+ assert.equal(concurrent.filter(o=>o.acFormula).length,1);
+ assert.equal(concurrent.filter(o=>!o.acFormula&&!o.acInk&&o.type==='Path').length,1);
+ checks.push('ordinary ink previews before release and survives a pending formula response');
  // Esc must not wait for the OCR request, nor resurrect a closed canvas.
  await fixture({delay:5000});page=await open();await page.locator('#ac-formula-pen').click();await write(page);await page.locator('#ac-typeset').click();const started=Date.now();const exiting=await finish(page);assert.ok(Date.now()-started<3000);assert.equal(exiting.canvas.objects.filter(o=>o.acInk).length,5);assert.ok((await fixture()).cancelled>=1);checks.push('Esc cancels pending OCR and archives source without waiting');
  await fixture({delay:20});await panel.reload();await panel.waitForSelector('#ac-formula-font');await panel.locator('#ac-formula-font').selectOption('newcm');await panel.locator('#ac-pen-color').fill('#2266cc');await panel.locator('#ac-pen-width-setting').fill('6');await panel.locator('#ac-save-settings').click();await panel.waitForFunction(()=>document.querySelector('#ac-panel-status').textContent.includes('设置已保存'));await panel.reload();await panel.waitForSelector('#ac-formula-font');assert.equal(await panel.locator('#ac-formula-font').inputValue(),'newcm');page=await open('region');await page.locator('#ac-formula-pen').click();await write(page);await page.locator('#ac-typeset').click();await converted(page);const custom=(await finish(page)).canvas.objects.find(o=>o.acFormula).acFormula;assert.equal(custom.font,'newcm');assert.equal(custom.color,'#2266cc');assert.ok(custom.source.every(o=>o.stroke==='#2266cc'&&o.strokeWidth===6));checks.push('saved font, color and width apply to formula pen');
