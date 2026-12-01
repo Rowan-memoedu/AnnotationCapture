@@ -1,8 +1,29 @@
 import type { Socket } from "node:net";
 import { expect, it, vi } from "vitest";
-import { webAnswerImageBoxes } from "../../lib/annotation";
+import { guideCoversEntry, webAnswerImageBoxes } from "../../lib/annotation";
 import { WebAnswerBridge } from "../../src/main/webAnswerBridge";
 import { formatWebAnswers } from "../../src/main/webAnswerFormats";
+
+it("only paints guides with local ink and leaves a crossing expression intact", () => {
+    const width = 160;
+    const height = 100;
+    const data = new Uint8ClampedArray(width * height * 4);
+    const ink = { width, height, data };
+    const write = (left: number, right: number, row: number) => {
+        for (let x = left; x < right; x++)
+            data[(row * width + x) * 4 + 3] = 255;
+    };
+    const guide = { x: 55, y: 24, width: 20, height: 20 };
+    write(54, 77, 34);
+    write(20, 32, 34);
+    write(103, 125, 34);
+    expect(guideCoversEntry(ink, guide)).toBe(true);
+    expect(guideCoversEntry(ink, { ...guide, y: 62 })).toBe(false);
+
+    write(42, 53, 28);
+    write(81, 93, 34);
+    expect(guideCoversEntry(ink, guide)).toBe(false);
+});
 
 it("keeps formula conversion specific to Math Academy, including old extensions", async () => {
     const bridge = new WebAnswerBridge();

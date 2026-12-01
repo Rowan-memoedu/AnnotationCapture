@@ -41,7 +41,6 @@ async function main() {
             const button = document.querySelector("button");
             window.grades = 0;
             button.onclick = () => { window.grades++; };
-            for (const input of inputs) input.oninput = () => { button.disabled = inputs.some(i => !i.value); };
             window.studentLesson = { step: { id: "current", questionWidget: {
                 submitButton: button, answerSubmitted: false,
                 getStudentAnswer: () => ({ freeResponseAnswers: inputs.map(i => i.value) }),
@@ -60,6 +59,8 @@ async function main() {
         assert.equal(receipt.filled, 2);
         assert.deepEqual(receipt.readback.map(a => a.value), ["2","5"]);
         assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","0","5"]);
+        assert.equal(await page.locator("button").isDisabled(), true);
+        assert.ok(receipt.timings.confirmMs < 150, JSON.stringify(receipt.timings));
         assert.equal(await page.evaluate(() => window.grades), 0);
         await page.goto("https://www.mathacademy.com/tasks/another-fixture");
         await assert.rejects(bridge.fill(binding, [{id:"s1",value:"7"}]));

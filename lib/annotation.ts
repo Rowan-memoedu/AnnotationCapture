@@ -90,7 +90,10 @@ export type WebAnswerSubmission = {
     screenId: number;
     mode: WebAnswerMode;
 };
-export type WebAnswerRecognition = WebAnswerSubmission & { archiveId: string };
+export type WebAnswerRecognition = WebAnswerSubmission & {
+    archiveId: string;
+    guideIds?: string[];
+};
 export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
     archiveId: string;
     stage:
@@ -322,6 +325,46 @@ export function inkBounds(
         width: right - left + 1,
         height: bottom - top + 1,
     };
+}
+
+export function guideCoversEntry(
+    ink: { data: Uint8ClampedArray; width: number; height: number },
+    field: PixelRect,
+): boolean {
+    const { x, y, width, height } = field;
+    const right = x + width;
+    const bottom = y + height;
+    const gap = Math.max(4, Math.ceil(height * 0.4));
+    const overlap = Math.max(8, Math.ceil(height * 0.25));
+    const start = Math.max(0, x - gap - overlap);
+    const end = Math.min(ink.width, right + gap + overlap);
+    const scanTop = Math.max(0, y - gap);
+    const scanBottom = Math.min(ink.height, bottom + gap);
+    let first = -1;
+    let last = -1;
+    let inside = false;
+    let touchesField = false;
+    for (let column = start; column < end; column++) {
+        let present = false;
+        let insideColumn = false;
+        for (let row = scanTop; row < scanBottom; row++) {
+            if (ink.data[(row * ink.width + column) * 4 + 3] <= 8) continue;
+            present = true;
+            if (column >= x && column < right && row >= y && row < bottom)
+                insideColumn = true;
+        }
+        if (!present) continue;
+        if (last < 0 || column - last > gap) {
+            first = column;
+            touchesField = false;
+        }
+        touchesField ||= insideColumn;
+        inside ||= insideColumn;
+        last = column;
+        if (touchesField && first <= x - overlap && last >= right + overlap)
+            return false;
+    }
+    return inside;
 }
 
 export type AnnotationMessages = {

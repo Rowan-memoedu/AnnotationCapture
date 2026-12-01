@@ -338,33 +338,36 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         }
         const written = [];
         const writeStarted = performance.now();
-        const stillCurrent = () => (quiz ? assessment.question === quiz && assessment.questionDiv === root
-            : activity.step === step && (!part || step.question === part)) &&
-            !widget.answerSubmitted && visible(root);
+        const stillCurrent = () =>
+            document.getElementById((quiz ? "question-" : "step-") + questionId) === root &&
+            (quiz ? assessment.question === quiz && assessment.questionDiv === root
+                : activity.step === step && (part ? step.question === part : step.questionWidget === widget)) &&
+            !widget.answerSubmitted;
         try {
             for (const [c, value] of planned) {
+                if (!stillCurrent() || !root.contains(c.el))
+                    throw Error("填写期间网页已换题");
+                if (c.read() !== "")
+                    throw Error("填写期间网页答案发生了变化");
                 written.push([c, value]);
                 c.write(value);
-                if (c.read() !== value) throw Error("控件写入后回读不一致");
             }
             const writeEnded = performance.now();
             let readback;
             const verify = () => {
-                if (!stillCurrent())
+                if (!stillCurrent() || controls.some(c => !root.contains(c.el)))
                     throw Error("填写期间网页已换题");
-                const enabled = quiz || (part
-                    ? multistep.submitButtonEnabled === true &&
-                      !widget.submitButton.classList.contains("disabledButton")
-                    : !widget.submitButton.disabled);
-                if (!enabled) return false;
-                const values = quiz ? quiz.freeResponseAnswers : answer().freeResponseAnswers;
-                if (quiz && Array.isArray(pending.freeResponseAnswers)) {
+                const freeResponse = Array.isArray(pending.freeResponseAnswers);
+                const values = freeResponse
+                    ? quiz ? quiz.freeResponseAnswers : answer().freeResponseAnswers
+                    : undefined;
+                if (freeResponse && !Array.isArray(values)) return false;
+                if (quiz && freeResponse) {
                     // The quiz parser drops empty slots from its saved answer array.
                     const entered = quizParser.getEnteredAnswers();
-                    if (!Array.isArray(values) || values.length !== entered.length ||
+                    if (values.length !== entered.length ||
                         entered.some((value, i) => value !== values[i])) return false;
-                } else if (Array.isArray(pending.freeResponseAnswers) &&
-                    (!Array.isArray(values) || values.length > controls.length))
+                } else if (freeResponse && values.length > controls.length)
                     return false;
                 const confirmed = [];
                 for (const [i, c] of controls.entries()) {
@@ -382,8 +385,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             };
             if (!verify()) {
                 await new Promise((resolve, reject) => {
-                    // Native controls signal readiness by enabling the button.
-                    // Also recheck widgets that update only JavaScript state.
+                    // Recheck both rendered controls and widgets that update only JavaScript state.
                     const observer = new MutationObserver(() => check());
                     const poll = setInterval(check, 60);
                     const deadline = setTimeout(() => check(true), 3000);
@@ -403,9 +405,12 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                         if (error) reject(error);
                         else resolve();
                     }
-                    observer.observe(widget.submitButton, {
+                    observer.observe(root, {
                         attributes: true,
-                        attributeFilter: ["disabled", "class", "aria-disabled"],
+                        attributeFilter: ["disabled", "class", "aria-disabled", "hidden"],
+                        childList: true,
+                        characterData: true,
+                        subtree: true,
                     });
                     check();
                 });
@@ -424,7 +429,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         } catch (error) {
             if (stillCurrent()) {
                 for (const [c, value] of written.reverse())
-                    if (c.format !== "choice" && c.read() === value)
+                    if (c.format !== "choice" && root.contains(c.el) && c.read() === value)
                         c.write("");
             }
             throw error;

@@ -1,6 +1,7 @@
 import { button, ele, p, view } from "dkh-ui";
 import {
     type ArchiveRecord,
+    guideCoversEntry,
     inkBounds,
     type OutputFormat,
     outputFormatLabels,
@@ -32,6 +33,7 @@ type FormulaSelection = {
     rect: PixelRect;
     outputFormat: OutputFormat;
     imageRect: PixelRect;
+    guideIds?: string[];
 };
 
 function inkPng(
@@ -64,6 +66,7 @@ function inkPng(
         width: crop.width,
         height: crop.height,
     };
+    const guideIds = [];
     if (guides) {
         const boxes = guides(imageRect);
         ctx.save();
@@ -78,6 +81,16 @@ function inkPng(
             const y = (top * crop.height) / 1000;
             const width = ((right - left) * crop.width) / 1000;
             const height = ((bottom - top) * crop.height) / 1000;
+            if (
+                !guideCoversEntry(pixels, {
+                    x: Math.round(imageRect.x + x - rect.x),
+                    y: Math.round(imageRect.y + y - rect.y),
+                    width: Math.ceil(width),
+                    height: Math.ceil(height),
+                })
+            )
+                continue;
+            guideIds.push(id);
             ctx.strokeRect(x, y, width, height);
             const labelY =
                 y >= 20 ? y - 1 : Math.min(crop.height, y + height + 17);
@@ -96,7 +109,7 @@ function inkPng(
         source.width,
         source.height,
     );
-    return { png: crop.toDataURL(), imageRect };
+    return { png: crop.toDataURL(), imageRect, guideIds };
 }
 export function installCompletion(
     snapshot: (formula: boolean, fullInk?: boolean) => Promise<CaptureSnapshot>,
@@ -358,7 +371,10 @@ export function installCompletion(
                               absolute(rect),
                           )
                     : undefined;
-            let selection: Pick<FormulaSelection, "png" | "imageRect"> | null;
+            let selection: Pick<
+                FormulaSelection,
+                "png" | "imageRect" | "guideIds"
+            > | null;
             let mode: WebAnswerMode = "latex";
             if (input === "region") {
                 selectionOpen = true;
@@ -390,13 +406,14 @@ export function installCompletion(
             if (!selection) throw Error(t("请先写下最终答案"));
             await invoke("captureVisibility", false);
             hidden = true;
-            const { imageRect, png } = selection;
+            const { imageRect, png, guideIds } = selection;
             const submission = {
                 archiveId: crypto.randomUUID(),
                 png,
                 rect: absolute(imageRect),
                 screenId: frozen.screenId,
                 mode,
+                guideIds,
             };
             const [recognized, archived] = await Promise.allSettled([
                 invoke("webAnswerRecognize", submission),
