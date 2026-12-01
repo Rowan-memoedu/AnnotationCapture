@@ -11,6 +11,7 @@ const root = process.env.ANNOTATION_EVIDENCE || 'D:/Artifacts/AnnotationCapture/
 const capturePage = page => page.url().endsWith('/capture.html');
 const strokes = 96;
 const pressureCase = process.argv.includes('--pressure');
+const timeoutCase = process.argv.includes('--timeouts');
 
 async function verifyToolbarCursor(page) {
     return page.evaluate(async () => {
@@ -87,11 +88,15 @@ async function run(slowSettings) {
         args: [...(process.env.ANNOTATION_EXE ? [] : ['.']), '--background', '--testMode', '--warmCapture', '--userData', profile],
     });
     try {
-        const initial = await app.evaluate(({ app, BrowserWindow, globalShortcut, ipcMain, dialog }, { slow, pressure }) => {
+        const initial = await app.evaluate(({ app, BrowserWindow, globalShortcut, ipcMain, dialog }, { slow, pressure, timeouts }) => {
             const isCapture = win => win.webContents.getURL().endsWith('/capture.html');
             const windows = BrowserWindow.getAllWindows();
             const settingsDelay = new Int32Array(new SharedArrayBuffer(4));
             globalThis.result = { phase: 'waiting', settingsRequests: 0, frameRequests: 0 };
+            if (timeouts) {
+                process.getSystemMemoryInfo = () => ({ total: 32_000_000, free: 8_000_000, swapTotal: 48_000_000, swapFree: 12_000_000 });
+                globalThis.stalledFrames = [];
+            }
             if (pressure) {
                 process.getSystemMemoryInfo = () => ({ total: 32_000_000, free: 600_000, swapTotal: 70_000_000, swapFree: 1_400_000 });
                 windows.filter(win => !win.isVisible()).forEach(win => win.destroy());
@@ -119,6 +124,9 @@ async function run(slowSettings) {
             ipcMain.removeHandler('annotation:screenshots');
             ipcMain.handle('annotation:screenshots', async (...args) => {
                 globalThis.result.frameRequests++;
+                if (timeouts && globalThis.stalledFrames.length < 2) {
+                    return new Promise(resolve => globalThis.stalledFrames.push({ resolve, id: args[0].sender.id }));
+                }
                 const frames = await screenshots(...args);
                 globalThis.result.native = frames.every(frame => !!frame.rgba);
                 return frames;
@@ -149,7 +157,7 @@ async function run(slowSettings) {
                 registered: globalShortcut.isRegistered('Alt+F14'),
                 trayOnly: windows.every(win => win.isDestroyed() || (!win.isVisible() && isCapture(win))),
             };
-        }, { slow: slowSettings, pressure: pressureCase });
+        }, { slow: slowSettings, pressure: pressureCase, timeouts: timeoutCase });
         assert.ok(initial.registered && initial.trayOnly, JSON.stringify(initial));
         await app.evaluate(() => { globalThis.requestAt = performance.now(); });
         uIOhook.keyTap(UiohookKey.F14, [UiohookKey.Alt]);
@@ -164,6 +172,36 @@ async function run(slowSettings) {
             assert.equal(waiting.rendererLoads, 1);
             assert.match(waiting.captureNotice, /正在准备截图/);
         }
+        let timeoutDiagnostic;
+        if (timeoutCase) {
+            const terminal = await waitFor(() => app.evaluate(async ({ app, BrowserWindow, ipcMain }) => {
+                const state = await ipcMain._invokeHandlers.get('annotation:state')({ sender: { getURL: () => 'file://fixture' } });
+                if (!state.captureNotice?.includes('截图等待超时')) return;
+                const fs = process.getBuiltinModule('node:fs');
+                const path = process.getBuiltinModule('node:path');
+                const file = path.join(app.getPath('userData'), 'last-capture-startup-error.json');
+                if (!fs.existsSync(file) || !fs.statSync(file).size) return;
+                return {
+                    phase: globalThis.result.phase,
+                    panelOpened: BrowserWindow.getAllWindows().some(win => win.webContents.getURL().endsWith('/annotation.html')),
+                    attempts: globalThis.stalledFrames.map(frame => frame.id),
+                    diagnostic: JSON.parse(fs.readFileSync(file, 'utf8')),
+                };
+            }), 25_000);
+            console.log('TERMINAL_TIMEOUT', JSON.stringify(terminal));
+            assert.equal(terminal.phase, 'waiting', 'A terminal failure does not open a modal');
+            assert.equal(terminal.panelOpened, false, 'A tray-only failure does not open settings');
+            assert.equal(new Set(terminal.attempts).size, 2);
+            assert.equal(terminal.diagnostic.reason, 'timeout');
+            assert.equal(terminal.diagnostic.phase, 'frame');
+            timeoutDiagnostic = terminal.diagnostic;
+            await app.evaluate(() => {
+                globalThis.result.frameRequests = 0;
+                globalThis.requestAt = performance.now();
+                for (const frame of globalThis.stalledFrames) frame.resolve([]);
+            });
+            uIOhook.keyTap(UiohookKey.F14, [UiohookKey.Alt]);
+        }
         const result = await waitFor(async () => {
             const state = await app.evaluate(() => globalThis.result);
             return state.phase !== 'waiting' && state;
@@ -176,13 +214,13 @@ async function run(slowSettings) {
         if (slowSettings) assert.equal(result.settingsRequests, 1);
         const page = await waitFor(() => app.windows().find(capturePage));
         await page.waitForFunction(() => document.body.dataset.acReady === 'true');
-        const cursor = slowSettings || pressureCase ? undefined : await verifyToolbarCursor(page);
+        const cursor = slowSettings || pressureCase || timeoutCase ? undefined : await verifyToolbarCursor(page);
         if (cursor) {
             assert.equal(cursor.canvasAtRest, 'none');
             assert.match(cursor.controlAtRest, /^(auto|default|pointer)$/);
             assert.ok(cursor.guideOnCanvas && cursor.guideImmediatelyHidden, JSON.stringify(cursor));
         }
-        const drawn = slowSettings || pressureCase ? undefined : await drawStrokes(page);
+        const drawn = slowSettings || pressureCase || timeoutCase ? undefined : await drawStrokes(page);
         const closing = page.waitForEvent('close', { timeout: 15000 });
         await page.keyboard.press('Escape');
         await closing;
@@ -192,7 +230,7 @@ async function run(slowSettings) {
             assert.ok(drawn.historyCopies <= strokes);
             console.log('DRAWING_PERFORMANCE', JSON.stringify(drawn));
         }
-        return { ...initial, ...result, cursor, drawn, slowSettings, pressureCase };
+        return { ...initial, ...result, cursor, drawn, slowSettings, pressureCase, timeoutDiagnostic };
     } finally {
         const launched = app.process();
         if (launched.exitCode === null && launched.signalCode === null) {
@@ -213,7 +251,8 @@ async function run(slowSettings) {
     assert.equal(process.platform, 'win32');
     fs.mkdirSync(root, { recursive: true });
     const result = [];
-    for (const slowSettings of pressureCase ? [false] : [false, true])
+    assert.ok(!(pressureCase && timeoutCase));
+    for (const slowSettings of pressureCase || timeoutCase ? [false] : [false, true])
         result.push(await run(slowSettings));
     fs.writeFileSync(path.join(root, 'report.json'), JSON.stringify({ passed: true, result }, null, 2));
 })().catch(error => { console.error(error); process.exitCode = 1; });
