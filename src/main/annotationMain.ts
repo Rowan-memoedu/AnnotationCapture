@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -12,6 +13,7 @@ import {
     globalShortcut,
     ipcMain,
     Menu,
+    Notification,
     nativeImage,
     screen,
     session,
@@ -37,6 +39,10 @@ import { ArchiveRetention } from "./annotationRetention";
 import { AnnotationStartup } from "./annotationStartup";
 import { AnnotationUpdater, acknowledgeUpdate } from "./annotationUpdate";
 import { captureDefaults } from "./captureDefaults";
+import {
+    captureMemoryConstrained,
+    watchCaptureStartup,
+} from "./captureWatchdog";
 import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
@@ -125,7 +131,14 @@ let captureStarting = false;
 let captureSaving = false;
 let captureReady: Promise<void> | null = null;
 let rendererReady: (() => void) | undefined;
-let captureStartTimer: NodeJS.Timeout | undefined;
+let captureOpening:
+    | {
+          watchdog: ReturnType<typeof watchCaptureStartup>;
+          restorePanel?: BrowserWindow;
+          retry?: () => void;
+      }
+    | undefined;
+let captureNotice = "";
 let queuedCapture: { imagePath?: string; mode: CaptureMode } | undefined;
 const frameReaders = new Map<number, ReturnType<typeof prepareFrameReader>>();
 const frameHelper = app.isPackaged
@@ -150,10 +163,18 @@ const icon = join(runPath, "assets/logo/64x64.png");
 function refreshTray() {
     if (!tray) return;
     tray.setToolTip(
-        webAnswerRetry ? "网页填答未完成，点击返回批注" : "AnnotationCapture",
+        webAnswerRetry
+            ? "网页填答未完成，点击返回批注"
+            : captureNotice || "AnnotationCapture",
     );
     tray.setContextMenu(
         Menu.buildFromTemplate([
+            ...(captureNotice
+                ? [
+                      { label: captureNotice, enabled: false },
+                      { type: "separator" as const },
+                  ]
+                : []),
             ...(webAnswerRetry
                 ? [
                       {
@@ -296,7 +317,8 @@ function prepareCaptureWindow() {
         webAnswerBinding = undefined;
         webAnswerAttempt = undefined;
         webAnswerRequest?.abort();
-        clearTimeout(captureStartTimer);
+        captureOpening?.watchdog.stop();
+        captureOpening = undefined;
         captureStarting = false;
         cancelInk();
         cancelPreparedFormula();
@@ -308,14 +330,23 @@ function prepareCaptureWindow() {
         activeCapture = false;
         captureSaving = false;
     });
-    win.webContents.on("render-process-gone", () => {
-        if (activeCapture || captureStarting)
+    win.webContents.on("render-process-gone", (_event, details) => {
+        if (win !== captureWindow) return;
+        if (activeCapture) {
+            failCapture(win, "批注窗口异常退出，本次未归档的笔迹可能丢失。");
+        } else if (captureStarting) {
+            if (
+                details.reason !== "oom" &&
+                !captureUnderMemoryPressure() &&
+                retryCapture(win)
+            )
+                return;
             failCapture(
                 win,
-                "批注窗口异常退出",
-                "本次尚未完成归档的批注可能丢失；已归档图片仍保留。",
+                "截图画布进程异常退出，可再次按截图快捷键。",
+                "renderer-exit",
             );
-        else win.destroy();
+        } else win.destroy();
     });
     const initialized = new Promise<void>((resolve, reject) => {
         rendererReady = resolve;
@@ -334,7 +365,14 @@ function frameReader(id: number) {
     return reader;
 }
 function prewarmCapture() {
-    if (quitting || (args.testMode && !args.warmCapture)) return;
+    if (
+        quitting ||
+        (args.testMode && !args.warmCapture) ||
+        (!captureWindow &&
+            !(args.testMode && args.warmCapture) &&
+            captureUnderMemoryPressure())
+    )
+        return;
     if (process.platform === "win32")
         for (const display of screen.getAllDisplays()) frameReader(display.id);
     const ready = prepareCaptureWindow();
@@ -343,12 +381,69 @@ function prewarmCapture() {
         if (win === captureWindow && !captureStarting) win?.destroy();
     });
 }
-function failCapture(win: BrowserWindow, title: string, message: string) {
-    if (win !== captureWindow) return;
-    queuedCapture = undefined;
+function captureUnderMemoryPressure() {
+    return (
+        process.platform === "win32" &&
+        captureMemoryConstrained(process.getSystemMemoryInfo())
+    );
+}
+function setCaptureNotice(message: string, notify = false) {
+    if (captureNotice !== message) {
+        captureNotice = message;
+        refreshTray();
+        changed();
+    }
+    if (!notify || args.testMode) return;
+    if (process.platform === "win32")
+        tray?.displayBalloon({
+            title: "AnnotationCapture",
+            content: message,
+            iconType: "warning",
+            noSound: true,
+        });
+    else if (Notification.isSupported())
+        new Notification({
+            title: "AnnotationCapture",
+            body: message,
+            silent: true,
+        }).show();
+}
+function retryCapture(win: BrowserWindow) {
+    const retry = captureOpening?.retry;
+    if (!retry) return false;
     win.destroy();
-    showPanel();
-    void dialog.showMessageBox({ type: "error", title, message });
+    retry();
+    return true;
+}
+function failCapture(
+    win: BrowserWindow | undefined,
+    message: string,
+    reason?: "timeout" | "renderer-exit" | "load-error" | "capture-error",
+    restorePanel = captureOpening?.restorePanel,
+) {
+    if (win && win !== captureWindow) return;
+    if (reason) {
+        const memory = process.getSystemMemoryInfo();
+        const diagnostic = {
+            at: new Date().toISOString(),
+            version: app.getVersion(),
+            reason,
+            ...(captureOpening?.watchdog.snapshot() ?? { phase: "renderer" }),
+            freeMemoryMb: Math.round(memory.free / 1024),
+            ...(process.platform === "win32"
+                ? { memoryConstrained: captureMemoryConstrained(memory) }
+                : {}),
+        };
+        void writeFile(
+            join(dataRoot, "last-capture-startup-error.json"),
+            JSON.stringify(diagnostic),
+        ).catch(() => {});
+    }
+    queuedCapture = undefined;
+    captureStarting = false;
+    win?.destroy();
+    if (restorePanel && !restorePanel.isDestroyed()) restorePanel.show();
+    setCaptureNotice(message, true);
 }
 async function capture(
     imagePath?: string,
@@ -356,6 +451,7 @@ async function capture(
     recovery?: {
         point: Electron.Point;
         binding: ReturnType<typeof bindCaptureQuestion>;
+        restorePanel?: BrowserWindow;
     },
 ) {
     if (updater?.installing || quitting) return;
@@ -368,9 +464,15 @@ async function capture(
         return;
     }
     captureStarting = true;
+    if (!recovery) setCaptureNotice("");
     const point = recovery?.point ?? screen.getCursorScreenPoint();
     const binding =
         recovery?.binding ?? bindCaptureQuestion(point, imagePath, mode);
+    const restorePanel = recovery
+        ? recovery.restorePanel
+        : panel?.isVisible()
+          ? panel
+          : undefined;
     panel?.hide();
     let win = captureWindow;
     try {
@@ -382,22 +484,40 @@ async function capture(
             webAnswerTarget = "target" in bound ? bound.target : undefined;
             webAnswerReason = "message" in bound ? bound.message : "";
         });
-        captureStartTimer = setTimeout(() => {
-            if (startingWindow !== captureWindow || !captureStarting) return;
-            if (!recovery) {
-                startingWindow.destroy();
-                void capture(imagePath, mode, { point, binding });
-                return;
-            }
-            failCapture(
-                startingWindow,
-                "无法开始截图",
-                "截图等待超时，请重试。",
-            );
-        }, 4000);
+        captureOpening = {
+            restorePanel,
+            retry: recovery
+                ? undefined
+                : () =>
+                      void capture(imagePath, mode, {
+                          point,
+                          binding,
+                          restorePanel,
+                      }),
+            watchdog: watchCaptureStartup({
+                constrained: captureUnderMemoryPressure,
+                waiting: () => setCaptureNotice("正在准备截图，画布尚未就绪。"),
+                expired: (phase, constrained) => {
+                    if (
+                        !constrained &&
+                        phase !== "renderer" &&
+                        retryCapture(startingWindow)
+                    )
+                        return;
+                    failCapture(
+                        startingWindow,
+                        constrained
+                            ? "系统可用内存不足，未能打开批注画布。可再次按截图快捷键。"
+                            : "截图等待超时。可再次按截图快捷键。",
+                        "timeout",
+                    );
+                },
+            }),
+        };
         const display = screen.getDisplayNearestPoint(point);
         await ready;
         if (win !== captureWindow) return;
+        captureOpening?.watchdog.advance(imagePath ? "paint" : "frame");
         const bounds = win.getBounds();
         if (
             bounds.x !== display.bounds.x ||
@@ -414,15 +534,12 @@ async function capture(
             mode,
         ]);
     } catch (error) {
-        if (win) failCapture(win, "无法开始截图", String(error));
-        else {
-            captureStarting = false;
-            void dialog.showMessageBox({
-                type: "error",
-                title: "无法开始截图",
-                message: String(error),
-            });
-        }
+        failCapture(
+            win ?? undefined,
+            String(error),
+            "load-error",
+            restorePanel,
+        );
     }
 }
 
@@ -551,14 +668,16 @@ function showCaptureWindow() {
 }
 mainOn("clip_show", (_, event) => {
     if (event.sender !== captureWindow?.webContents) return;
-    clearTimeout(captureStartTimer);
+    captureOpening?.watchdog.stop();
+    captureOpening = undefined;
     captureStarting = false;
     activeCapture = true;
+    setCaptureNotice("");
     showCaptureWindow();
 });
 mainOn("annotation_capture_failed", ([message], event) => {
     if (captureStarting && event.sender === captureWindow?.webContents)
-        failCapture(captureWindow, "无法开始截图", message);
+        failCapture(captureWindow, message, "capture-error");
 });
 mainOn("clip_close", (_, event) => {
     if (event.sender === captureWindow?.webContents) finishCapture();
@@ -628,7 +747,7 @@ handle("detectWhitespace", async (png) => {
     }
 });
 
-handle("screenshots", async () => {
+async function takeScreenshots() {
     const displays = screen.getAllDisplays();
     const pointer = screen.getCursorScreenPoint();
     function frameInfo(d: Electron.Display) {
@@ -645,14 +764,15 @@ handle("screenshots", async () => {
         };
     }
     if (process.platform === "win32") {
+        const timeout = captureUnderMemoryPressure() ? 3000 : undefined;
         const frames = await Promise.allSettled(
             displays.map(async (d) => {
                 const rect = screen.dipToScreenRect(null, d.bounds);
                 const reader = frameReader(d.id);
-                const rgba = await reader.read(rect).catch(() => {
+                const rgba = await reader.read(rect, timeout).catch(() => {
                     // Restart the native helper before waiting on desktopCapturer.
                     reader.stop();
-                    return frameReader(d.id).read(rect);
+                    return frameReader(d.id).read(rect, timeout);
                 });
                 return {
                     ...frameInfo(d),
@@ -702,6 +822,12 @@ handle("screenshots", async () => {
             png: source.thumbnail.toDataURL(),
         };
     });
+}
+handle("screenshots", async () => {
+    const opening = captureOpening;
+    const frames = await takeScreenshots();
+    if (opening === captureOpening) opening?.watchdog.advance("paint");
+    return frames;
 });
 handle("archive", async (input) => {
     if (nativeImage.createFromBuffer(decodePng(input.png)).isEmpty())
@@ -791,6 +917,7 @@ handle("state", () => ({
     login: auth.public(),
     jobs: [...jobs.jobs.values()].reverse(),
     shortcutError,
+    captureNotice,
 }));
 handle("captureConfig", () => config.public());
 handle("webAnswerTarget", async () => {

@@ -57,7 +57,7 @@ export function prepareFrameReader(executable: string) {
             return available;
         },
         stop,
-        read(rect: PixelRect) {
+        read(rect: PixelRect, timeoutMs?: number) {
             if (!available || pending)
                 return Promise.reject(
                     new Error("Native screen reader is not ready"),
@@ -71,7 +71,10 @@ export function prepareFrameReader(executable: string) {
                     resolve,
                     reject,
                     // The first frame may still be waiting for the helper to start.
-                    timeout: setTimeout(stop, hasFrame ? 350 : 1200),
+                    timeout: setTimeout(
+                        stop,
+                        timeoutMs ?? (hasFrame ? 350 : 1200),
+                    ),
                 };
                 child.stdin.write(`${x} ${y} ${width} ${height}\n`);
             });

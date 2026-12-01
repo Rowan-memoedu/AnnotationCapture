@@ -63,6 +63,7 @@ async function run(warm, coldCase) {
     assert.ok(panel); await panel.waitForSelector('#ac-save-settings'); await isolateWindow(app, panel);
     if (nativeFrames) await app.evaluate(({ ipcMain, BrowserWindow, dialog }) => {
         // Exercise the installed capture path without saving desktop pixels or taking focus.
+        process.getSystemMemoryInfo = () => ({ total: 32_000_000, free: 8_000_000, swapTotal: 48_000_000, swapFree: 12_000_000 });
         globalThis.captureSample = {};
         const capture = ipcMain._invokeHandlers.get('annotation:capture');
         ipcMain.removeHandler('annotation:capture');
@@ -215,6 +216,7 @@ async function run(warm, coldCase) {
 async function verifyRecovery(panel) {
     const currentCapture = () => app.windows().find(page => !page.isClosed() && page.url().includes('capture.html'));
     const open = mode => panel.evaluate(mode => require('electron').ipcRenderer.invoke('annotation:capture', mode), mode);
+    const notice = () => panel.evaluate(async () => (await require('electron').ipcRenderer.invoke('annotation:state')).captureNotice);
     const waitUntil = async condition => {
         const deadline = Date.now() + 10000;
         while (Date.now() < deadline) {
@@ -251,7 +253,20 @@ async function verifyRecovery(panel) {
         globalThis.stalledCaptureWindows = [];
     });
     await open('full');
-    assert.match(await waitUntil(() => app.evaluate(() => globalThis.captureError)), /截图等待超时/);
+    assert.match(await waitUntil(async () => {
+        const message = await notice();
+        return message?.includes('截图等待超时') && message;
+    }), /截图等待超时/);
+    assert.equal(await app.evaluate(() => globalThis.captureError), undefined, 'the terminal timeout must not open a modal');
+    const diagnostic = await waitUntil(() => app.evaluate(({ app }) => {
+        const fs = process.getBuiltinModule('node:fs');
+        const path = process.getBuiltinModule('node:path');
+        const file = path.join(app.getPath('userData'), 'last-capture-startup-error.json');
+        return fs.existsSync(file) && fs.statSync(file).size && JSON.parse(fs.readFileSync(file, 'utf8'));
+    }));
+    assert.equal(diagnostic.reason, 'timeout');
+    assert.equal(diagnostic.phase, 'frame');
+    assert.equal(diagnostic.memoryConstrained, false);
     const attempts = await app.evaluate(() => globalThis.stalledCaptureWindows);
     assert.equal(attempts.length, 2, 'two stalled attempts produce a final error');
     assert.notEqual(attempts[0], attempts[1], 'the retry uses a fresh renderer');
@@ -264,7 +279,11 @@ async function verifyRecovery(panel) {
         globalThis.captureError = undefined;
     });
     await open('full');
-    assert.match(await waitUntil(() => app.evaluate(() => globalThis.captureError)), /simulated screen capture failure/);
+    assert.match(await waitUntil(async () => {
+        const message = await notice();
+        return message?.includes('simulated screen capture failure') && message;
+    }), /simulated screen capture failure/);
+    assert.equal(await app.evaluate(() => globalThis.captureError), undefined);
     await app.evaluate(() => {
         globalThis.failScreenshot = false;
         globalThis.pauseArchive = true;

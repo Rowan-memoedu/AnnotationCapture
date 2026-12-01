@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -9,6 +10,7 @@ const { prepareProfile } = require('./acceptance-window.cjs');
 const root = process.env.ANNOTATION_EVIDENCE || 'D:/Artifacts/AnnotationCapture/background-capture';
 const capturePage = page => page.url().endsWith('/capture.html');
 const strokes = 96;
+const pressureCase = process.argv.includes('--pressure');
 
 async function verifyToolbarCursor(page) {
     return page.evaluate(async () => {
@@ -85,11 +87,24 @@ async function run(slowSettings) {
         args: [...(process.env.ANNOTATION_EXE ? [] : ['.']), '--background', '--testMode', '--warmCapture', '--userData', profile],
     });
     try {
-        const initial = await app.evaluate(({ app, BrowserWindow, globalShortcut, ipcMain, dialog }, slow) => {
+        const initial = await app.evaluate(({ app, BrowserWindow, globalShortcut, ipcMain, dialog }, { slow, pressure }) => {
             const isCapture = win => win.webContents.getURL().endsWith('/capture.html');
             const windows = BrowserWindow.getAllWindows();
             const settingsDelay = new Int32Array(new SharedArrayBuffer(4));
             globalThis.result = { phase: 'waiting', settingsRequests: 0, frameRequests: 0 };
+            if (pressure) {
+                process.getSystemMemoryInfo = () => ({ total: 32_000_000, free: 600_000, swapTotal: 70_000_000, swapFree: 1_400_000 });
+                windows.filter(win => !win.isVisible()).forEach(win => win.destroy());
+                globalThis.result.rendererLoads = 0;
+                const load = BrowserWindow.prototype.loadFile;
+                BrowserWindow.prototype.loadFile = async function (file, ...args) {
+                    if (!file.endsWith('capture.html')) return load.call(this, file, ...args);
+                    globalThis.result.rendererLoads++;
+                    await new Promise(resolve => setTimeout(resolve, 6500));
+                    if (this.isDestroyed()) throw Error('Delayed capture window was destroyed');
+                    return load.call(this, file, ...args);
+                };
+            }
             if (slow) {
                 // Exercise renderer creation with the tray and shortcuts ready.
                 windows.filter(isCapture).forEach(win => win.destroy());
@@ -134,10 +149,21 @@ async function run(slowSettings) {
                 registered: globalShortcut.isRegistered('Alt+F14'),
                 trayOnly: windows.every(win => win.isDestroyed() || (!win.isVisible() && isCapture(win))),
             };
-        }, slowSettings);
+        }, { slow: slowSettings, pressure: pressureCase });
         assert.ok(initial.registered && initial.trayOnly, JSON.stringify(initial));
         await app.evaluate(() => { globalThis.requestAt = performance.now(); });
         uIOhook.keyTap(UiohookKey.F14, [UiohookKey.Alt]);
+        if (pressureCase) {
+            await delay(4600);
+            const waiting = await app.evaluate(async ({ ipcMain }) => {
+                const state = await ipcMain._invokeHandlers.get('annotation:state')({ sender: { getURL: () => 'file://fixture' } });
+                return { ...globalThis.result, captureNotice: state.captureNotice };
+            });
+            console.log('PRESSURE_WAITING', JSON.stringify(waiting));
+            assert.equal(waiting.phase, 'waiting');
+            assert.equal(waiting.rendererLoads, 1);
+            assert.match(waiting.captureNotice, /正在准备截图/);
+        }
         const result = await waitFor(async () => {
             const state = await app.evaluate(() => globalThis.result);
             return state.phase !== 'waiting' && state;
@@ -146,16 +172,17 @@ async function run(slowSettings) {
         assert.equal(result.phase, 'shown');
         assert.equal(result.frameRequests, 1);
         assert.equal(result.native, true);
+        if (pressureCase) assert.equal(result.rendererLoads, 1);
         if (slowSettings) assert.equal(result.settingsRequests, 1);
         const page = await waitFor(() => app.windows().find(capturePage));
         await page.waitForFunction(() => document.body.dataset.acReady === 'true');
-        const cursor = slowSettings ? undefined : await verifyToolbarCursor(page);
+        const cursor = slowSettings || pressureCase ? undefined : await verifyToolbarCursor(page);
         if (cursor) {
             assert.equal(cursor.canvasAtRest, 'none');
             assert.match(cursor.controlAtRest, /^(auto|default|pointer)$/);
             assert.ok(cursor.guideOnCanvas && cursor.guideImmediatelyHidden, JSON.stringify(cursor));
         }
-        const drawn = slowSettings ? undefined : await drawStrokes(page);
+        const drawn = slowSettings || pressureCase ? undefined : await drawStrokes(page);
         const closing = page.waitForEvent('close', { timeout: 15000 });
         await page.keyboard.press('Escape');
         await closing;
@@ -165,11 +192,20 @@ async function run(slowSettings) {
             assert.ok(drawn.historyCopies <= strokes);
             console.log('DRAWING_PERFORMANCE', JSON.stringify(drawn));
         }
-        return { ...initial, ...result, cursor, drawn, slowSettings };
+        return { ...initial, ...result, cursor, drawn, slowSettings, pressureCase };
     } finally {
-        const closed = app.waitForEvent('close', { timeout: 10000 });
-        await app.evaluate(({ app }) => { setTimeout(() => app.exit(), 0); }).catch(() => {});
-        await closed;
+        const launched = app.process();
+        if (launched.exitCode === null && launched.signalCode === null) {
+            const exited = once(launched, 'exit').then(() => true);
+            await Promise.race([
+                app.evaluate(({ app }) => { setTimeout(() => app.exit(), 0); }).catch(() => {}),
+                delay(1000),
+            ]);
+            if (!(await Promise.race([exited, delay(4000, false)]))) {
+                launched.kill();
+                assert.ok(await Promise.race([exited, delay(4000, false)]), 'Isolated acceptance instance still running');
+            }
+        }
     }
 }
 
@@ -177,6 +213,7 @@ async function run(slowSettings) {
     assert.equal(process.platform, 'win32');
     fs.mkdirSync(root, { recursive: true });
     const result = [];
-    for (const slowSettings of [false, true]) result.push(await run(slowSettings));
+    for (const slowSettings of pressureCase ? [false] : [false, true])
+        result.push(await run(slowSettings));
     fs.writeFileSync(path.join(root, 'report.json'), JSON.stringify({ passed: true, result }, null, 2));
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -264,7 +264,9 @@ pnpm run release:win
 
 `node scripts/capture-latency-acceptance.cjs --native --verify` 用实际 Windows 截屏测量从请求到画布显示、从 Esc 到窗口隐藏，验证启动超时后自动重试、两次超时后恢复手动开启，以及保存期间的再次开启。加上 `--startup` 可单独验证三个独立进程的首次截图，包括网页扩展仍在绑定题目时打开画布，以及首个 Windows 截屏进程无响应时更换进程并自动恢复。延迟测试在屏幕外显示验收窗口，真实桌面像素仅用于内存测量。归档写入和失败恢复由 `scripts/edge-acceptance.cjs` 使用测试图片核验。
 
-`node scripts/background-capture-acceptance.cjs` 在 Windows 上验证仅托盘启动后的第一次全局快捷键。脚本同时检查设置读取延迟时的首次启动，以及固定笔迹序列的处理时间和撤销快照复制次数。截图像素仅保存在验收进程内存中。
+`node scripts/background-capture-acceptance.cjs` 在 Windows 上验证仅托盘启动后的第一次全局快捷键。脚本同时检查设置读取延迟时的首次启动，以及固定笔迹序列的处理时间和撤销快照复制次数。加 `--pressure` 验证低内存下保留原画布启动、显示等待状态并恢复截图。截图像素仅保存在验收进程内存中。
+
+截图超时或失败通过托盘和已打开的设置页显示。数据目录的 `last-capture-startup-error.json` 只记录失败阶段、耗时、版本和当时的可用内存。
 
 `scripts/upgrade-acceptance.cjs` 从旧版正式 ZIP 启动，在同一程序路径覆盖新版，检查默认/自定义数据目录、原归档哈希、设置、首次邀请码登录及重复覆盖后免登录。需要分别指定旧、新 ZIP 和私密邀请码文件，可通过 `ANNOTATION_OLD_ZIP`、`ANNOTATION_NEW_ZIP`、`ANNOTATION_INVITE_FILE` 配置。
 

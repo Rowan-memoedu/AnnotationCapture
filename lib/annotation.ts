@@ -252,6 +252,7 @@ export type AppState = {
     login: LoginState;
     jobs: FormulaResult[];
     shortcutError: string;
+    captureNotice?: string;
 };
 export type StartupState = {
     supported: boolean;

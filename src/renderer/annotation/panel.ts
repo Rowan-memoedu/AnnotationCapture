@@ -32,6 +32,14 @@ const root = view("y")
 const notice = p()
     .class("ac-status")
     .attr({ id: "ac-panel-status", role: "status", ariaLive: "polite" });
+const captureStatus = p()
+    .class("ac-status")
+    .attr({
+        id: "ac-panel-capture-status",
+        role: "status",
+        ariaLive: "polite",
+        hidden: true,
+    });
 const resultList = view("y").style({ gap: "16px" }).attr({ id: "ac-results" });
 const archivePath = input()
     .class("ac-field")
@@ -356,6 +364,7 @@ root.add([
                 ]),
         ]),
     notice,
+    captureStatus,
     view()
         .class("ac-card")
         .attr({ id: "ac-login-card" })
@@ -623,6 +632,8 @@ function resultCard(result: FormulaResult) {
 }
 async function refresh(settings = false) {
     const state: AppState = await invoke("state");
+    captureStatus.el.textContent = state.captureNotice ?? "";
+    captureStatus.el.hidden = !state.captureNotice;
     automaticUpdates.el.checked = state.update.enabled;
     updateStatus.el.textContent = `${state.config.version} · ${state.update.message}`;
     updateStatus.el.classList.toggle(
