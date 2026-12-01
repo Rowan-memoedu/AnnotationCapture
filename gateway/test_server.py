@@ -158,6 +158,64 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 fill_result(content, context)
 
+    def test_empty_field_guides_do_not_discard_a_separately_written_answer(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "latex", "current": ""}]
+        context = {"question": "Enter the simplified expression.\n[[s1]]", "fields": fields}
+        payload = {"context": context, "png": png(), "fieldBoxes": [["s1", 30, 50, 90, 110]]}
+        expression = r"\frac{u+5}{3}"
+        reading = handwritten(in_blanks={"s1": " "}, candidates=[
+            {"text": "w=5u-9", "rows": []},
+            {"text": expression, "rows": []},
+        ])
+        self.upstream.replies = iter([json.dumps(reading)])
+        self.assertEqual(self.request("/answer-fields", payload, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": expression}]}))
+        self.assertEqual(len(self.upstream.requests), 1)
+
+        reading["candidates"].append({"text": "7u-3", "rows": []})
+        self.upstream.replies = map(json.dumps, (reading, {"status": "clarify", "message": "Ambiguous writing"}))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+    def test_overlapping_guides_keep_complete_unframed_entries_in_layout_order(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        centers = [["s1", 120, 520], ["s2", 120, 100]]
+        question = "Enter both expressions.\n[[s2]]\n[[s1]]" + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        boxes = [[key, x - 20, y - 25, x + 20, y + 25] for key, x, y in centers]
+        payload = {"context": {"question": question, "fields": fields}, "png": png(), "fieldBoxes": boxes}
+        upper, lower = r"\sin(a)+a^3-4", r"2\sqrt{a}+7"
+        reading = handwritten(in_blanks={"s1": "a", "s2": "a"}, candidates=[
+            {"text": "x=9", "rows": []},
+            {"text": f"{upper}; {lower}", "rows": [[upper], [lower]]},
+        ])
+        reading["overlaps"] = ["s1", "s2"]
+        self.upstream.replies = iter([json.dumps(reading)])
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual({answer["id"]: answer["value"] for answer in result["answers"]},
+                         {"s1": lower, "s2": upper})
+        self.assertEqual(len(self.upstream.requests), 1)
+
+        # A genuine direct answer takes precedence over a group of similar-looking scratch work.
+        reading.pop("overlaps")
+        self.upstream.replies = iter([json.dumps(reading)])
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"],
+                         [{"id": key, "value": "a"} for key in ("s1", "s2")])
+
+        separated = {"type": "json_object", "candidates": [
+            {"text": lower, "rows": [[lower]], "at": [280, 620]},
+            {"text": "p=6", "rows": []},
+            {"text": upper, "rows": [[upper]], "at": [300, 330]},
+        ]}
+        self.upstream.replies = iter([json.dumps(separated)])
+        self.assertCountEqual(self.request("/answer-fields", payload, token)[1]["answers"],
+                              [{"id": "s1", "value": lower}, {"id": "s2", "value": upper}])
+
+        separated["candidates"][2]["at"] = [800, 330]
+        self.upstream.replies = map(json.dumps, (separated, {"status": "clarify", "message": "Unrelated entries"}))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
     def test_exact_coefficient_mapping_does_not_request_a_second_completion(self):
         token = self.login()
         for template, written, expected in (

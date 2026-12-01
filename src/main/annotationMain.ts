@@ -945,7 +945,7 @@ handle("openWebAnswerExtension", async () => {
 });
 handle(
     "webAnswerRecognize",
-    async ({ archiveId, png, rect, screenId, mode }) => {
+    async ({ archiveId, png, rect, screenId, mode, guideIds }) => {
         const win = captureWindow;
         await webAnswerBinding;
         const target = webAnswerTarget;
@@ -987,7 +987,9 @@ handle(
                 .getAllDisplays()
                 .find((entry) => entry.id === screenId);
             log.fieldBoxes = display
-                ? webAnswerImageBoxes(target.fieldBoxes, display, rect)
+                ? webAnswerImageBoxes(target.fieldBoxes, display, rect).filter(
+                      ([id]) => guideIds === undefined || guideIds.includes(id),
+                  )
                 : [];
             const recognitionStarted = performance.now();
             const elapsedMs: NonNullable<WebAnswerLog["elapsedMs"]> = {
@@ -1058,18 +1060,17 @@ handle("webAnswerFill", async (id) => {
         if (!activeCapture || target !== webAnswerTarget || !log.converted)
             throw Error("批注已结束，请重新进入原题");
         log.receipt = await webAnswers.fill(target, log.converted);
-        if (log.elapsedMs)
-            log.elapsedMs.filling = performance.now() - fillingStarted;
         log.stage = "filled";
     } catch (error) {
         log.stage = "fill-failed";
         log.error = error instanceof Error ? error.message : String(error);
+        throw error;
+    } finally {
+        if (log.elapsedMs)
+            log.elapsedMs.filling = performance.now() - fillingStarted;
         log.updatedAt = new Date().toISOString();
         await archive.saveWebAnswer(log);
-        throw error;
     }
-    log.updatedAt = new Date().toISOString();
-    await archive.saveWebAnswer(log);
     return log.receipt;
 });
 handle("configure", (input) => {

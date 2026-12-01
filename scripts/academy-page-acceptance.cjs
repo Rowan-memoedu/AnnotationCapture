@@ -29,10 +29,6 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             submitButton.onclick = () => {
                 window.clicks++;
             };
-            for (const input of inputs)
-                input.oninput = () => {
-                    submitButton.disabled = !inputs.every((i) => i.value);
-                };
             window.studentLesson = {
                 step: {
                     id: "current",
@@ -85,6 +81,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.equal(receipt.filled, 2);
         assert.deepEqual(receipt.readback, [{id:"s1",value:"7"},{id:"s3",value:"cm"}]);
         for (const part of ["prepareMs","writeMs","confirmMs"]) assert.ok(Number.isFinite(receipt.timings[part]) && receipt.timings[part]>=0);
+        assert.ok(receipt.timings.confirmMs < 150, JSON.stringify(receipt.timings));
+        assert.equal(await page.locator("button").isDisabled(), true);
         assert.deepEqual(await read(), ["old", "7", "0", "cm"]);
         assert.ok((await fill(answers)).error);
         await page.evaluate(() => {
@@ -104,6 +102,33 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.ok((await page.evaluate(() => window.academyQuestion())).error);
         await page.evaluate(() => {
             delete window.reportOverride;
+        });
+        const delayed = await page.evaluate(async (snapshot) => {
+            const root = document.querySelector("#step-current");
+            const inputs = [...root.querySelectorAll("input")];
+            const answers = ["2", "4", "m"];
+            // Simulate a relayout and delayed acceptance in the site's answer model.
+            window.reportOverride = [];
+            inputs[0].oninput = () => { root.hidden = true; };
+            const waiting = window.academyQuestion(
+                snapshot,
+                answers.map((value, index) => ({ id: `s${index + 1}`, value })),
+                true,
+            );
+            const writtenWhileUnconfirmed = inputs.map(input => input.value);
+            await new Promise(resolve => setTimeout(resolve, 80));
+            window.reportOverride = answers;
+            root.hidden = false;
+            return { writtenWhileUnconfirmed, receipt: await waiting };
+        }, empty.snapshot);
+        assert.deepEqual(delayed.writtenWhileUnconfirmed, ["2", "4", "m"]);
+        assert.equal(delayed.receipt.filled, 3);
+        assert.ok(delayed.receipt.timings.confirmMs >= 50);
+        await page.evaluate(() => {
+            delete window.reportOverride;
+            const inputs = document.querySelectorAll("#step-current input");
+            inputs[0].oninput = null;
+            for (const input of inputs) input.value = "";
         });
         assert.deepEqual(
             await fill(
