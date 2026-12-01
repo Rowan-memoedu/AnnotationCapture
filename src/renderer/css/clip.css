@@ -275,7 +275,7 @@ body input {
 .ac-diamond-icon > .icon {
     transform: rotate(45deg) scale(0.86);
 }
-.ac-stationary-cursor, .ac-stationary-cursor * {
+.ac-stationary-cursor :is(#main_photo, #clip_photo, .upper-canvas) {
     cursor: none !important;
 }
 

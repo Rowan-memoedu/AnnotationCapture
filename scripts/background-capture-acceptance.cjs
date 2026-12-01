@@ -10,6 +10,27 @@ const root = process.env.ANNOTATION_EVIDENCE || 'D:/Artifacts/AnnotationCapture/
 const capturePage = page => page.url().endsWith('/capture.html');
 const strokes = 96;
 
+async function verifyToolbarCursor(page) {
+    return page.evaluate(async () => {
+        const canvas = document.querySelector('.upper-canvas');
+        const control = document.querySelector('#draw_free');
+        const canvasAtRest = getComputedStyle(canvas).cursor;
+        const controlAtRest = getComputedStyle(control).cursor;
+        const bounds = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        canvas.dispatchEvent(new PointerEvent('pointermove', {
+            bubbles: true, clientX: bounds.left + bounds.width / 2,
+            clientY: bounds.top + bounds.height / 2, movementX: 1,
+        }));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const guide = [...document.querySelectorAll('.ac-cursor-guide')];
+        const visible = line => line.offsetWidth > 0 && line.offsetHeight > 0;
+        const guideOnCanvas = guide.some(visible);
+        control.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        return { canvasAtRest, controlAtRest, guideOnCanvas, guideImmediatelyHidden: guide.length === 4 && !guide.some(visible) };
+    });
+}
+
 async function waitFor(check, timeout = 10000) {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
@@ -54,6 +75,9 @@ async function drawStrokes(page) {
 async function run(slowSettings) {
     const profile = fs.mkdtempSync(path.join(root, slowSettings ? 'delayed-' : 'normal-'));
     prepareProfile(profile, { whiteboard: { enabled: false } });
+    fs.writeFileSync(path.join(profile, 'config.json'), JSON.stringify({
+        框选: { 参考线: { 光标: true } },
+    }));
     const executable = process.env.ANNOTATION_EXE || path.resolve('node_modules/electron/dist/electron.exe');
     const app = await _electron.launch({
         executablePath: executable,
@@ -125,6 +149,12 @@ async function run(slowSettings) {
         if (slowSettings) assert.equal(result.settingsRequests, 1);
         const page = await waitFor(() => app.windows().find(capturePage));
         await page.waitForFunction(() => document.body.dataset.acReady === 'true');
+        const cursor = slowSettings ? undefined : await verifyToolbarCursor(page);
+        if (cursor) {
+            assert.equal(cursor.canvasAtRest, 'none');
+            assert.match(cursor.controlAtRest, /^(auto|default|pointer)$/);
+            assert.ok(cursor.guideOnCanvas && cursor.guideImmediatelyHidden, JSON.stringify(cursor));
+        }
         const drawn = slowSettings ? undefined : await drawStrokes(page);
         const closing = page.waitForEvent('close', { timeout: 15000 });
         await page.keyboard.press('Escape');
@@ -135,7 +165,7 @@ async function run(slowSettings) {
             assert.ok(drawn.historyCopies <= strokes);
             console.log('DRAWING_PERFORMANCE', JSON.stringify(drawn));
         }
-        return { ...initial, ...result, drawn, slowSettings };
+        return { ...initial, ...result, cursor, drawn, slowSettings };
     } finally {
         const closed = app.waitForEvent('close', { timeout: 10000 });
         await app.evaluate(({ app }) => { setTimeout(() => app.exit(), 0); }).catch(() => {});

@@ -213,8 +213,10 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     const across=async fraction=>point(page,penSize[0]*fraction,penSize[1]*.4);
     await page.mouse.move(...await across(.45)); await page.mouse.down();
     await page.mouse.move(...await across(.50),{steps:5});
-    await page.waitForSelector('#ac-whiteboard-remove');
+    await delay(2300);
+    assert.equal(await page.locator('#ac-whiteboard-remove').isVisible(),false);
     await page.mouse.move(...await across(.56),{steps:5}); await page.mouse.up();
+    await page.waitForSelector('#ac-whiteboard-remove');
     const writing=(await checkpoint(page)).filter(o=>!o.acWhiteboard);
     assert.ok(writing.some(o=>o.width>penSize[0]*.095),'stroke spans the arrival of the smart board');
     assert.equal(await page.locator('#ac-whiteboard-adjust').isVisible(),false);
