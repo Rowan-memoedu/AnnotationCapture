@@ -112,6 +112,7 @@ let captureWindow: BrowserWindow | null = null;
 const webAnswers = new WebAnswerBridge();
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
+let webAnswerBinding: Promise<void> | undefined;
 let webAnswerRequest: AbortController | undefined;
 let webAnswerAttempt:
     | { target: WebAnswerTarget; log: WebAnswerLog }
@@ -290,6 +291,8 @@ function prepareCaptureWindow() {
             refreshTray();
         }
         webAnswerTarget = undefined;
+        webAnswerReason = "";
+        webAnswerBinding = undefined;
         webAnswerAttempt = undefined;
         webAnswerRequest?.abort();
         clearTimeout(captureStartTimer);
@@ -347,7 +350,10 @@ function prepareRecognitionConnection() {
 async function capture(
     imagePath?: string,
     mode: CaptureMode = "region",
-    retryOnTimeout = true,
+    recovery?: {
+        point: Electron.Point;
+        binding: ReturnType<typeof bindCaptureQuestion>;
+    },
 ) {
     if (updater?.installing || quitting) return;
     if (captureSaving) {
@@ -360,27 +366,27 @@ async function capture(
     }
     captureStarting = true;
     prepareRecognitionConnection();
-    const point = screen.getCursorScreenPoint();
+    const point = recovery?.point ?? screen.getCursorScreenPoint();
     const binding =
-        imagePath || mode === "ocr"
-            ? Promise.resolve({
-                  message: "请在受支持网站的题目页开始本次批注",
-              })
-            : webAnswers.bind(point).then(
-                  (target) => ({ target }),
-                  (error: Error) => ({ message: error.message }),
-              );
+        recovery?.binding ?? bindCaptureQuestion(point, imagePath, mode);
     panel?.hide();
     let win = captureWindow;
     try {
         const ready = prepareCaptureWindow();
         win = captureWindow!;
         const startingWindow = win;
+        webAnswerBinding = binding.then((bound) => {
+            if (startingWindow !== captureWindow) return;
+            webAnswerTarget = "target" in bound ? bound.target : undefined;
+            webAnswerReason = "message" in bound ? bound.message : "";
+            if (webAnswerTarget)
+                void warmWhiteboardCalculator().catch(() => {});
+        });
         captureStartTimer = setTimeout(() => {
             if (startingWindow !== captureWindow || !captureStarting) return;
-            if (retryOnTimeout) {
+            if (!recovery) {
                 startingWindow.destroy();
-                void capture(imagePath, mode, false);
+                void capture(imagePath, mode, { point, binding });
                 return;
             }
             failCapture(
@@ -389,14 +395,9 @@ async function capture(
                 "截图等待超时，请重试。",
             );
         }, 4000);
-        const display = screen.getDisplayNearestPoint(
-            screen.getCursorScreenPoint(),
-        );
-        const [, bound] = await Promise.all([ready, binding]);
+        const display = screen.getDisplayNearestPoint(point);
+        await ready;
         if (win !== captureWindow) return;
-        webAnswerTarget = "target" in bound ? bound.target : undefined;
-        if (webAnswerTarget) void warmWhiteboardCalculator().catch(() => {});
-        webAnswerReason = "message" in bound ? bound.message : "";
         const bounds = win.getBounds();
         if (
             bounds.x !== display.bounds.x ||
@@ -423,6 +424,21 @@ async function capture(
             });
         }
     }
+}
+
+function bindCaptureQuestion(
+    point: Electron.Point,
+    imagePath: string | undefined,
+    mode: CaptureMode,
+) {
+    return imagePath || mode === "ocr"
+        ? Promise.resolve({
+              message: "请在受支持网站的题目页开始本次批注",
+          })
+        : webAnswers.bind(point).then(
+              (target) => ({ target }),
+              (error: Error) => ({ message: error.message }),
+          );
 }
 
 function finishCapture() {
@@ -629,7 +645,12 @@ handle("screenshots", async () => {
         const frames = await Promise.allSettled(
             displays.map(async (d) => {
                 const rect = screen.dipToScreenRect(null, d.bounds);
-                const rgba = await frameReader(d.id).read(rect);
+                const reader = frameReader(d.id);
+                const rgba = await reader.read(rect).catch(() => {
+                    // Restart the native helper before waiting on desktopCapturer.
+                    reader.stop();
+                    return frameReader(d.id).read(rect);
+                });
                 return {
                     ...frameInfo(d),
                     width: rect.width,
@@ -772,8 +793,10 @@ handle("captureConfig", () => {
     prepareRecognitionConnection();
     return config.public();
 });
-handle("webAnswerTarget", () =>
-    webAnswerTarget
+handle("webAnswerTarget", async () => {
+    const win = captureWindow;
+    await webAnswerBinding;
+    return win === captureWindow && webAnswerTarget
         ? {
               boxes: webAnswerTarget.fieldBoxes,
               displays: screen
@@ -784,8 +807,8 @@ handle("webAnswerTarget", () =>
                       scaleFactor,
                   })),
           }
-        : { reason: webAnswerReason || "未绑定网页题目" },
-);
+        : { reason: webAnswerReason || "未绑定网页题目" };
+});
 handle("openWebAnswerExtension", async () => {
     const directory = app.isPackaged
         ? join(process.resourcesPath, "math-academy-extension")
@@ -796,8 +819,10 @@ handle("openWebAnswerExtension", async () => {
 handle(
     "webAnswerRecognize",
     async ({ archiveId, png, rect, screenId, mode }) => {
+        const win = captureWindow;
+        await webAnswerBinding;
         const target = webAnswerTarget;
-        if (!activeCapture || !target)
+        if (win !== captureWindow || !activeCapture || !target)
             throw Error(webAnswerReason || "请重新进入题目批注");
         if (webAnswerRequest) throw Error("正在填写这道题");
         if (!webAnswerModes.includes(mode)) throw Error("无效的答案转换格式");
