@@ -32,14 +32,13 @@ const root = view("y")
 const notice = p()
     .class("ac-status")
     .attr({ id: "ac-panel-status", role: "status", ariaLive: "polite" });
-const captureStatus = p()
-    .class("ac-status")
-    .attr({
-        id: "ac-panel-capture-status",
-        role: "status",
-        ariaLive: "polite",
-        hidden: true,
-    });
+const captureStatus = p().class("ac-status");
+captureStatus.attr({
+    id: "ac-panel-capture-status",
+    role: "status",
+    ariaLive: "polite",
+    hidden: true,
+});
 const resultList = view("y").style({ gap: "16px" }).attr({ id: "ac-results" });
 const archivePath = input()
     .class("ac-field")
