@@ -398,6 +398,47 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], result["answers"])
         self.assertEqual(len(self.upstream.requests), 3)
 
+    def test_staggered_fields_do_not_inherit_the_order_of_a_grouped_transcription(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        centers = [["s1", 950, 85], ["s2", 45, 360]]
+        stem = "Fill the two missing terms.\n<row><cell>[[s1]]</cell></row>\n<row><cell>[[s2]]</cell></row>"
+        question = stem + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        payload = {"context": {"question": question, "fields": fields}, "png": png(), "includeTrace": True}
+        lower, upper = "3e^{4u}", "(u-v)e^{4u-v}"
+        grouped = {**handwritten(candidates=[
+            {"text": rf"{lower} \quad {upper}", "rows": [[lower, upper]], "at": [20, 700]},
+        ]), "preferred": 0}
+        lower_entry = {"text": lower, "rows": [[lower]], "at": [28, 740]}
+        upper_entry = {"text": upper, "rows": [[upper]], "at": [327, 375]}
+        changed = upper.replace("4u-v", "4u-5")
+        combined_column = {**grouped, "candidates": [{**grouped["candidates"][0], "rows": [[lower], [upper]]}]}
+
+        for first, review, expected in (
+            (grouped, handwritten(candidates=[lower_entry, upper_entry]), "ready"),
+            (combined_column, handwritten(candidates=[upper_entry, lower_entry]), "ready"),
+            (grouped, grouped, "clarify"),
+            (grouped, handwritten(candidates=[lower_entry, {**upper_entry, "at": [327, 739]}]), "clarify"),
+            (grouped, handwritten(candidates=[lower_entry, {**upper_entry, "text": changed, "rows": [[changed]]}]), "clarify"),
+        ):
+            with self.subTest(first=first, review=review):
+                self.upstream.replies = map(json.dumps, (first, review))
+                status, result = self.request("/answer-fields", payload, token)
+                self.assertEqual((status, result["status"]), (200, expected))
+                self.assertIn("review", result["trace"])
+                self.assertNotIn("mapping", result["trace"])
+                if expected == "ready":
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": upper}, {"id": "s2", "value": lower}])
+                else:
+                    self.assertNotIn("answers", result)
+                    self.assertIn("空位", result["message"])
+                text, ink = self.upstream.requests[-1]["body"]["messages"][1]["content"]
+                body = json.loads(text["text"])
+                self.assertEqual(body["staggeredFields"], ["s1", "s2"])
+                self.assertEqual(body["previousReading"], first)
+                self.assertEqual(ink["image_url"]["url"], payload["png"])
+        self.assertEqual(len(self.upstream.requests), 10)
+
     def test_independent_candidate_sources_are_grounded_per_field(self):
         token = self.login()
         fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
