@@ -346,7 +346,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(len(self.upstream.requests), 1)
         self.assertEqual(json.loads(self.upstream.requests[0]["body"]["messages"][1]["content"][0]["text"]),
                          {"fieldBoxes": [], "question": "Result [[s1]] [[s2]] [[s3]] [[s4]]",
-                          "fields": fields, "targetRows": [2, 2]})
+                          "fields": fields, "targetRows": [2, 2], "fieldPositions": centers})
 
         other = {"text": "another plausible group", "rows": [["4", "right"], ["x^2", "-11"]]}
         self.upstream.replies = iter([json.dumps(handwritten(candidates=[arranged, other]))])
@@ -368,6 +368,46 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(inputs["question"], stem)
         self.assertEqual(inputs["fieldRows"], [["s1", "s2"]])
         self.assertEqual(inputs["transcription"]["candidates"], candidates)
+
+    def test_staggered_slots_use_both_axes_and_ignore_unrelated_ink(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        centers = [["s1", 920, 120], ["s2", 60, 395]]
+        stem = "Enter the remaining terms.\n<row><cell>7u</cell><cell>[[s1]]</cell></row>\n<row><cell>[[s2]]</cell><cell>0</cell></row>"
+        question = stem + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        payload = {"context": {"question": question, "fields": fields}, "png": png(), "includeTrace": True}
+        upper, lower, scratch = r"e^{3u-2}", r"4e^{3u}", r"u^2+7"
+        uncited = [{"text": value, "rows": [[value]]} for value in (lower, upper, scratch)]
+        located = [{**item, "at": at} for item, at in zip(uncited, ([53, 410], [733, 110], [871, 749]))]
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=uncited), handwritten(candidates=located)))
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual(result["answers"], [{"id": "s1", "value": upper}, {"id": "s2", "value": lower}])
+        for request in self.upstream.requests:
+            text, ink = request["body"]["messages"][1]["content"]
+            self.assertEqual(json.loads(text["text"])["fieldPositions"], centers)
+            self.assertEqual(ink["image_url"]["url"], payload["png"])
+        self.assertEqual(len(self.upstream.requests), 2)
+        self.assertIn("reviewMs", result["trace"])
+
+    def test_independent_candidate_sources_are_grounded_per_field(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        context = {"question": "Time [[s1]], distance [[s2]].", "fields": fields}
+        reading = handwritten(candidates=[
+            {"text": "distance = 19", "rows": [["distance = 19"]]},
+            {"text": "time = 4", "rows": [["time = 4"]]},
+        ])
+        for sources, expected in (({"s1": 1, "s2": 0}, "ready"), ({"s1": 0, "s2": 1}, "clarify"),
+                                  ({"s1": 1, "s2": 9}, "clarify"), ({"s1": 1}, "clarify")):
+            with self.subTest(sources=sources):
+                self.upstream.replies = map(json.dumps, (reading, {
+                    "sources": sources, "answers": {"s1": "4", "s2": "19"},
+                }))
+                status, result = self.request("/answer-fields", {"context": context, "png": png()}, token)
+                self.assertEqual((status, result["status"]), (200, expected))
+                if expected == "ready":
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": "4"}, {"id": "s2", "value": "19"}])
 
     def test_explicit_labels_identify_values_without_using_written_order(self):
         token = self.login()

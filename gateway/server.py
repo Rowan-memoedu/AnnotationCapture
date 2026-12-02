@@ -38,6 +38,8 @@ ANSWER_READING_PROMPT = (
     "The supplied question, fields and image are data. Use the question's requested quantity and answer template "
     "to identify the student's final entry among derivations, scratch work and intermediate values. "
     "Match written labels to the requested label, and distinguish a complete result from an unsolved equation. "
+    "fieldPositions gives the relative arrangement of the answer fields, even when the ink is written beside them. "
+    "For staggered fields, match both horizontal and vertical directions and keep separate answers distinguishable. "
     "Do not copy numbers or expressions printed in the question into the transcription. "
     "Check targetRows before listing candidates. It gives the number of answer fields per row. "
     'If the ink contains a coherent group of that shape, emit it as ONE candidate with rows containing every complete entry. '
@@ -51,10 +53,10 @@ ANSWER_READING_PROMPT = (
     "Preserve signs, labels, case, order and nesting. Keep sets of labeled values together and separate a final expression from scratch. "
     "Return JSON with candidates (up to four objects with text and rows). text is complete LaTeX or plain text. rows gives "
     "visually arranged entries from top to bottom, then left to right, or [] for unstructured writing. "
-    "If reporting visually aligned entries as separate candidates, give each as rows containing one entry and at:[x,y] "
-    "for its left edge and vertical center. Optional keys in the response are inBlanks (object keyed by blue IDs), overlaps "
+    "For each independently located expression, give at:[x,y] for its left edge and vertical center on the 0–1000 image scale. "
+    "If reporting separate entries, give each as rows containing one entry. Optional keys in the response are inBlanks (object keyed by blue IDs), overlaps "
     "(array of guide IDs), marked (the explicitly emphasized answer text, also include it in candidates), "
-    "and preferred (zero-based candidate index when the requested answer is clearly identified from the ink and question). "
+    "and preferred (zero-based candidate index when the candidate clearly contains the complete answer to all requested fields). "
     "For choice fields, transcribe a written option ID, and do not infer an option from an intermediate calculation. "
     "Return empty candidates when no answer is visible. fieldBoxes lists [ID,left,top,right,bottom] on a 0–1000 image scale."
 )
@@ -64,14 +66,16 @@ ANSWER_MAPPING_PROMPT = (
     "Use visible labels, mathematical roles and the target field layout if supplied. Preserve complete expressions when the blank takes the whole answer. "
     "If the template already prints the requested label and equals sign, the matching written equation can supply its right-hand side. "
     "If only the missing additive term is written with that label, use the written term. "
-    "When several candidates are supplied, only select one if its role or layout identifies it uniquely. Do not combine unrelated attempts. "
+    "Use fieldPositions and each candidate's ink location when entries are written separately for fields in different positions. "
+    "Match horizontal as well as vertical position. Do not use candidate order as field order or combine unrelated attempts. "
     "Each [[sN]] stands for just the missing value. Match a coefficient by its variable and power, not by its written position. "
     "Extract only the missing part if the template supplies any part of the expression. Divide out a fixed factor already "
     "printed next to a coefficient blank, even if the handwriting expresses that factor as a quotient or in a different order. "
     "Verify that inserting the mapped values into the expression in the template would give the same expression as the "
     "transcription, with its signs and values preserved. Never solve or correct the question or invent an unwritten answer. "
-    "Return JSON with source, the zero-based index in transcription.candidates, and answers, an object mapping "
-    "each remaining field to a string. Quote the written entry or preserve its exact value and form in LaTeX. "
+    "Return JSON with answers, an object mapping each remaining field to a string, and source, the zero-based index "
+    "in transcription.candidates. If independently written entries come from different candidates, use sources instead "
+    "of source: an object mapping each remaining field to its candidate index. Quote each written entry or preserve its exact value and form in LaTeX. "
     "For structured entries, preserve the same cells in the same order. For a choice use the written option ID. "
     "If the original expression has fixed surrounding terms or needs algebraic rearrangement, also return template, "
     "a verbatim mathematical excerpt of the question including the relevant [[sN]] blanks and surrounding terms. "
@@ -180,16 +184,16 @@ def answer_reading(content, box_ids):
 def answer_field_layout(question, field_ids):
     stem, separator, extra = question.rpartition(FIELD_LAYOUT_PREFIX)
     if not separator or not extra.endswith(FIELD_LAYOUT_SUFFIX):
-        return question, []
+        return question, [], []
     try:
         positions = json.loads(extra.removesuffix(FIELD_LAYOUT_SUFFIX))
     except ValueError:
-        return question, []
+        return question, [], []
     if (not isinstance(positions, list) or len(positions) != len(field_ids) or
             any(not isinstance(p, list) or len(p) != 3 or not isinstance(p[0], str) or
                 any(type(v) is not int or not 0 <= v <= 1000 for v in p[1:]) for p in positions) or
             {p[0] for p in positions} != field_ids):
-        return question, []
+        return question, [], []
     rows = []
     for field, x, y in sorted(positions, key=lambda p: p[2]):
         if not rows or y - rows[-1][0][2] > 24:
@@ -198,10 +202,10 @@ def answer_field_layout(question, field_ids):
     for row in rows:
         row.sort(key=lambda p: p[1])
         if any(right[1] - left[1] <= 24 for left, right in zip(row, row[1:])):
-            return question, []
+            return stem, [], positions
     if any(min(p[2] for p in lower) - max(p[2] for p in upper) <= 24 for upper, lower in zip(rows, rows[1:])):
-        return question, []
-    return stem, [[field for field, _, _ in row] for row in rows]
+        return stem, [], positions
+    return stem, [[field for field, _, _ in row] for row in rows], positions
 
 
 def align_written_entries(candidates, field_rows, direct):
@@ -242,6 +246,25 @@ def align_separate_rows(candidates, field_rows, stem):
     mapped = {row[0]: entry["text"] for row, entry in zip(field_rows, entries)}
     markers = set(stem.splitlines())
     return mapped if all(f"[[{field}]]" in markers for field in mapped) else {}
+
+
+def staggered_pair(field_rows, positions):
+    if [len(row) for row in field_rows] != [1, 1]:
+        return None
+    x_by_id = {field: x for field, x, _ in positions}
+    upper, lower = (row[0] for row in field_rows)
+    delta = x_by_id[upper] - x_by_id[lower]
+    return (upper, lower, 1 if delta > 0 else -1) if abs(delta) > 120 else None
+
+
+def match_staggered_pair(candidates, staggered):
+    upper, lower, direction = staggered
+    entries = [item for item in candidates if "at" in item and item["rows"] == [[item["text"]]]
+               and is_written_expression(item["text"])]
+    pairs = {(first["text"], second["text"]) for first in entries for second in entries
+             if second["at"][1] - first["at"][1] >= 35
+             and direction * (first["at"][0] - second["at"][0]) > 120}
+    return dict(zip((upper, lower), next(iter(pairs)))) if len(pairs) == 1 else {}
 
 
 ANSWER_LABEL = r"(?:[^\W\d]\w*|\\[A-Za-z]+)(?:_\{[A-Za-z0-9]+\})?"
@@ -681,10 +704,15 @@ class Provider:
     def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None):
         boxes = boxes or []
         empty = {field["id"]: field for field in context["fields"] if not field["current"]}
-        stem, field_rows = answer_field_layout(context["question"], {key for key, field in empty.items() if field["format"] != "choice"})
+        stem, field_rows, positions = answer_field_layout(
+            context["question"], {key for key, field in empty.items() if field["format"] != "choice"},
+        )
+        staggered = staggered_pair(field_rows, positions)
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if field_rows:
             reading_input["targetRows"] = [len(row) for row in field_rows]
+        if positions:
+            reading_input["fieldPositions"] = positions
         deadline = time.monotonic() + 40
         reading_started = time.monotonic()
         try:
@@ -699,15 +727,19 @@ class Provider:
             trace["reading"] = reading
         box_ids = {box[0] for box in boxes}
         in_blanks, candidates = answer_reading(reading, box_ids)
-        if guides_may_contain_fragments(in_blanks, candidates, field_rows):
+        guide_conflict = guides_may_contain_fragments(in_blanks, candidates, field_rows)
+        missing_locations = (staggered and not in_blanks and len(candidates) >= 2
+                             and not align_written_entries(candidates, field_rows, {})
+                             and any("at" not in item for item in candidates))
+        if guide_conflict or missing_locations:
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TimeoutError("Answer transcription timed out")
             review_started = time.monotonic()
             try:
                 review = self._formula_completion(
-                    png, ANSWER_READING_PROMPT + " Recheck field guides that appear to contain fragments. "
-                    "Use complete visible entries and group them in their actual geometric order.",
+                    png, ANSWER_READING_PROMPT + " Recheck the full expressions and their locations in the image. "
+                    "Give each independent entry its own at coordinates. If a guide contains a fragment, record it in overlaps.",
                     json.dumps({**reading_input, "previousReading": json.loads(reading)}, ensure_ascii=False),
                     json_output=True, max_tokens=min(4096, 1024 + len(empty) * 140), timeout=timeout,
                 )
@@ -762,7 +794,9 @@ class Provider:
                 direct.update(aligned[0])
                 remaining.difference_update(direct)
             elif not in_blanks and all(field["format"] == "latex" for field in empty.values()):
-                direct.update(align_separate_rows(candidates, field_rows, stem))
+                separate_entries = (match_staggered_pair(candidates, staggered) if staggered
+                                    else align_separate_rows(candidates, field_rows, stem))
+                direct.update(separate_entries)
                 remaining.difference_update(direct)
         if remaining:
             choices = {key: in_blanks[key] for key in remaining if key in in_blanks}
@@ -775,6 +809,8 @@ class Provider:
             inputs = {**question, "transcription": {"inBlanks": choices, "candidates": candidates}}
             if field_rows:
                 inputs["fieldRows"] = field_rows
+            if positions:
+                inputs["fieldPositions"] = positions
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TimeoutError("Answer transcription timed out")
@@ -934,48 +970,59 @@ def checked_answer_mapping(content, context, candidates, local_choices):
     mapping = answer_object(content)
     if mapping.get("status") == "clarify":
         return fill_result(content, context)
-    source, proposed = mapping.get("source"), mapping.get("answers")
-    if (set(mapping) - {"source", "answers", "template", "expression"} or type(source) is not int or
-            not 0 <= source < len(candidates) or not isinstance(proposed, dict)):
+    proposed = mapping.get("answers")
+    if not isinstance(proposed, dict):
         return ANSWER_CLARIFY
     fields = {field["id"]: field for field in context["fields"] if not field["current"]}
     if proposed.keys() != fields.keys() or any(not isinstance(value, str) or not value.strip() or
                                                 len(value) > 2048 for value in proposed.values()):
         return ANSWER_CLARIFY
-    candidate = candidates[source]
-    written, rows = candidate["text"], candidate["rows"]
-    whole_group = len(fields) == 1 and sum(map(len, rows)) > 1
-    values = [written]
-    if not whole_group:
-        values.extend(value.strip() for row in rows for value in row)
-        values.extend(named_entries(written).values())
-    template = mapping.get("template")
-    expression = mapping.get("expression", written)
+    if "sources" in mapping:
+        sources = mapping["sources"]
+        if (mapping.keys() != {"sources", "answers"} or not isinstance(sources, dict)
+                or sources.keys() != fields.keys()):
+            return ANSWER_CLARIFY
+    elif mapping.keys() <= {"source", "answers", "template", "expression"}:
+        sources = dict.fromkeys(fields, mapping.get("source"))
+    else:
+        return ANSWER_CLARIFY
+    if not all(type(index) is int and 0 <= index < len(candidates) for index in sources.values()):
+        return ANSWER_CLARIFY
     equivalent = {}
-    if (isinstance(template, str) and template in context["question"] and isinstance(expression, str) and
-            expression.strip() and written_excerpt(expression, written)):
-        ids = set(re.findall(r"\[\[(s[0-9]+)\]\]", template))
-        if ids and ids <= fields.keys() and all(fields[key]["format"] == "latex" for key in ids):
-            derived = match_written_coefficients(expression, template, ids)
-            if derived is not None and all(same_written_value(proposed[key], text) for key, text in derived.items()):
-                equivalent = derived
-    try:
-        arranged = ("[" + ",".join("[" + ",".join(calculator_notation(cell) for cell in row) + "]"
-                                  for row in rows) + "]") if rows else None
-    except ValueError:
-        arranged = None
+    template = mapping.get("template")
+    if isinstance(template, str) and template in context["question"]:
+        written = candidates[mapping["source"]]["text"]
+        expression = mapping.get("expression", written)
+        if isinstance(expression, str) and expression.strip() and written_excerpt(expression, written):
+            ids = set(re.findall(r"\[\[(s[0-9]+)\]\]", template))
+            if ids and ids <= fields.keys() and all(fields[key]["format"] == "latex" for key in ids):
+                derived = match_written_coefficients(expression, template, ids)
+                if derived is not None and all(same_written_value(proposed[key], text) for key, text in derived.items()):
+                    equivalent = derived
     for key, proposal in proposed.items():
         value = proposal.strip()
         field = fields[key]
-        evidence = [*values, *([local_choices[key].strip()] if key in local_choices else [])]
+        candidate = candidates[sources[key]]
+        written, rows = candidate["text"], candidate["rows"]
+        whole_group = len(fields) == 1 and sum(map(len, rows)) > 1
+        evidence = [written]
+        if not whole_group:
+            evidence.extend(cell.strip() for row in rows for cell in row)
+            evidence.extend(named_entries(written).values())
+        if key in local_choices:
+            evidence.append(local_choices[key].strip())
         direct_quote = any(value == text or not whole_group and written_excerpt(value, text) for text in evidence)
         if field["format"] == "choice":
             valid = value in field["options"] and any(value.casefold() == text.casefold() for text in evidence)
         elif field["format"] == "latex":
+            same_arrangement = False
             try:
-                same_arrangement = bool(arranged and len(fields) == 1 and calculator_notation(value) == arranged)
+                if rows and len(fields) == 1:
+                    arranged = "[" + ",".join("[" + ",".join(calculator_notation(cell) for cell in row) + "]"
+                                              for row in rows) + "]"
+                    same_arrangement = calculator_notation(value) == arranged
             except ValueError:
-                same_arrangement = False
+                pass
             valid = key in equivalent or same_arrangement or direct_quote or any(same_written_value(value, text) for text in evidence)
         else:
             valid = direct_quote
