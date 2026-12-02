@@ -148,8 +148,51 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((status, result["status"]), (200, "clarify"))
         self.assertEqual(len(self.upstream.requests), 3)
         self.upstream.replies = map(json.dumps, (handwritten(in_blanks={"s1": "25"}), handwritten(candidates=[25])))
-        for _ in range(2):
-            self.assertEqual(self.request("/answer-fields", payload, token)[0], 400)
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        self.assertEqual(self.request("/answer-fields", payload, token)[0], 400)
+
+    def test_false_field_guides_do_not_discard_a_valid_transcription_or_supply_a_value(self):
+        token = self.login()
+        context = {"question": "Enter an expression.\n[[s1]]",
+                   "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        payload = {"context": context, "png": png()}
+        reading = {**handwritten("z+7", in_blanks={"s1": "999", "s8": "14"}), "overlaps": ["s8"]}
+        self.upstream.replies = map(json.dumps, (reading, handwritten(in_blanks={"s1": "999"})))
+        self.assertEqual(self.request("/answer-fields", payload, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": "z+7"}]}))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        self.assertEqual(len(self.upstream.requests), 2)
+
+    def test_single_vector_cell_accepts_only_its_written_component(self):
+        token = self.login()
+        stem = ("Find the missing component.\n"
+                + r"<row><cell rowspan=2>$\mathbf{v}(u) =$</cell><cell></cell><cell>[[s1]]</cell><cell></cell></row>"
+                + "\n" + r"<row><cell></cell><cell>$1-\sin(3u)$</cell><cell></cell></row>")
+        context = {"question": stem, "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        payload = {"context": context, "png": png(), "includeTrace": True}
+        formula = r"\cos 3u"
+        scalar = handwritten(formula, in_blanks={"s1": formula})
+        scratch_rows = [[r"\cos 3u+\sin 3u"], [r"\cos 3u-\sin 3u"]]
+        scratch = handwritten(candidates=[{"text": r"\begin{pmatrix}" + r"\\".join(row[0] for row in scratch_rows)
+                                           + r"\end{pmatrix}", "rows": scratch_rows}])
+        full_rows = [[formula], [r"1-\sin 3u"]]
+        full = handwritten(candidates=[{"text": r"\begin{pmatrix}" + r"\\".join(row[0] for row in full_rows)
+                                        + r"\end{pmatrix}", "rows": full_rows}])
+        for replies, expected in (((scalar,), "ready"), ((scratch, scalar), "ready"),
+                                  ((full,), "ready"), ((scratch, scratch), "clarify")):
+            with self.subTest(replies=replies):
+                self.upstream.replies = map(json.dumps, replies)
+                status, result = self.request("/answer-fields", payload, token)
+                self.assertEqual((status, result["status"]), (200, expected))
+                if expected == "ready":
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": r"\cos(3u)"}])
+                else:
+                    self.assertNotIn("answers", result)
+                self.assertEqual("review" in result["trace"], len(replies) == 2)
+                self.assertNotIn("mapping", result["trace"])
+                text = self.upstream.requests[-1]["body"]["messages"][1]["content"][0]["text"]
+                self.assertEqual(json.loads(text)["vectorComponent"],
+                                 {"field": "s1", "row": 1, "fixedRows": [None, r"1-\sin(3u)"]})
 
     def test_compact_map_rejects_missing_occupied_duplicate_and_invalid_values(self):
         context = {"fields": [{"id": "s1", "current": "", "format": "choice", "options": ["a", "b"]},
@@ -438,6 +481,34 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(body["previousReading"], first)
                 self.assertEqual(ink["image_url"]["url"], payload["png"])
         self.assertEqual(len(self.upstream.requests), 10)
+
+    def test_staggered_pair_uses_a_confirmed_guide_when_reported_vertical_order_is_wrong(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        centers = [["s1", 930, 110], ["s2", 70, 390]]
+        stem = "Enter the table result.\n<row><cell>[[s1]]</cell></row>\nThen enter the cumulative result.\n[[s2]]"
+        question = stem + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        context = {"question": question, "fields": fields}
+        first, second = r"\frac{39}{16}", r"\frac{55}{16}"
+        pair = [{"text": first, "rows": [[first]], "at": [817, 261]},
+                {"text": second, "rows": [[second]], "at": [23, 214]}]
+        reading = handwritten(candidates=pair, in_blanks={"s1": first})
+        self.upstream.replies = map(json.dumps, (reading,))
+        payload = {"context": context, "png": png(), "fieldBoxes": [["s1", 815, 247, 845, 354]]}
+        self.assertEqual(self.request("/answer-fields", payload, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": first}, {"id": "s2", "value": second}]}))
+        self.assertEqual(len(self.upstream.requests), 1)
+
+        for bad_reading, box in (
+            (reading, ["s1", 420, 247, 451, 354]),
+            (reading, ["s1", 815, 490, 845, 535]),
+            (handwritten(candidates=[*pair, {"text": "24", "rows": [["24"]], "at": [50, 610]}],
+                         in_blanks={"s1": first}), payload["fieldBoxes"][0]),
+        ):
+            self.upstream.replies = map(json.dumps, (bad_reading, bad_reading))
+            status, result = self.request("/answer-fields", {**payload, "fieldBoxes": [box]}, token)
+            self.assertEqual((status, result["status"]), (200, "clarify"))
+            self.assertNotIn("answers", result)
 
     def test_independent_candidate_sources_are_grounded_per_field(self):
         token = self.login()

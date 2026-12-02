@@ -49,7 +49,10 @@ ANSWER_READING_PROMPT = (
     '["lower expression"]]. Group aligned entries even without brackets, and keep repeated values in distinct cells. '
     "Exclude isolated scratch work from the group. Use the same rule for aligned columns. Do not force unrelated ink into the shape. "
     "Read a hand-drawn enclosure, underline or final-answer mark as emphasis. A grouping delimiter alone is not emphasis. "
-    "fieldBoxes are field guides and may be drawn in blue. inBlanks may contain whole independent values written directly in those fields. "
+    "fieldBoxes are field guides and may be drawn in blue. Use inBlanks only for IDs present in fieldBoxes and for whole independent values there. "
+    "When vectorComponent is supplied, look for the one written formula that fills that component. A full written vector "
+    "is evidence only if its other rows match fixedRows in the supplied template. Check for the standalone result beside any scratch vector. "
+    "Show the argument of a trigonometric function in parentheses when it is clear from the ink. "
     "If any part of an entry continues outside a guide, put that ID in overlaps and transcribe the complete entry as a candidate. "
     "An exponent, sign, numerator, denominator or variable inside a guide can be part of an expression extending outside it. "
     "Preserve signs, labels, case, order and nesting. Keep sets of labeled values together and separate a final expression from scratch. "
@@ -151,10 +154,10 @@ def answer_reading(content, box_ids, field_count):
         raise ValueError("Invalid handwriting transcription")
     in_blanks, marked, candidates = reading.get("inBlanks", {}), reading.get("marked", ""), reading.get("candidates", [])
     overlaps = reading.get("overlaps", [])
-    if (not isinstance(in_blanks, dict) or not in_blanks.keys() <= box_ids or
+    if (not isinstance(in_blanks, dict) or len(in_blanks) > 48 or
             any(not isinstance(value, str) or len(value.strip()) > 2048 for value in in_blanks.values()) or
-            not isinstance(overlaps, list) or len(overlaps) > len(box_ids) or
-            any(not isinstance(key, str) or key not in box_ids for key in overlaps) or
+            not isinstance(overlaps, list) or len(overlaps) > 48 or
+            any(not isinstance(key, str) for key in overlaps) or
             not isinstance(marked, str) or len(marked.strip()) > 8192 or
             not isinstance(candidates, list) or len(candidates) > 4):
         raise ValueError("Invalid handwriting transcription")
@@ -183,7 +186,7 @@ def answer_reading(content, box_ids, field_count):
             if field_count == 1 or sum(map(len, item["rows"])) >= field_count:
                 items = [item]
     return {key: value.strip() for key, value in in_blanks.items()
-            if value.strip() and key not in overlaps}, items
+            if key in box_ids and value.strip() and key not in overlaps}, items
 
 
 def answer_field_layout(question, field_ids):
@@ -257,6 +260,81 @@ def standalone_field(stem, field):
     return bool(re.search(rf"(?m)(?:^[^\S\n]*{marker}[^\S\n]*$|<cell(?: [^<>]+)?>\s*{marker}\s*</cell>)", stem))
 
 
+def vector_component(stem, field):
+    marker = f"[[{field}]]"
+    if stem.count(marker) != 1:
+        return None
+    for block in re.findall(r"(?:<row>[\s\S]*?</row>\s*)+", stem):
+        if marker not in block:
+            continue
+        rows = re.findall(r"<row>(.*?)</row>", block, re.S)
+        if not 2 <= len(rows) <= 8:
+            return None
+        cells, labels = {}, []
+        for row, html in enumerate(rows):
+            col = 0
+            for height, width, text in re.findall(r"<cell(?: rowspan=(\d{1,3}))?(?: colspan=(\d{1,3}))?>(.*?)</cell>", html, re.S):
+                while (row, col) in cells:
+                    col += 1
+                height, width = int(height or 1), int(width or 1)
+                if not (1 <= height <= len(rows) - row and 1 <= width <= 24 and col < 48):
+                    return None
+                text = text.strip()
+                if row == 0 and height == len(rows) and text.startswith("$") and text.endswith("$") and "=" in text:
+                    labels.append(col)
+                for dy in range(height):
+                    for dx in range(width):
+                        if (row + dy, col + dx) in cells:
+                            return None
+                        cells[row + dy, col + dx] = text
+                col += width
+        target = [place for place, text in cells.items() if text == marker]
+        if len(target) != 1:
+            return None
+        index, col = target[0]
+        if not any(label < col - 1 for label in labels) or any(
+                cells.get((row, side)) != "" for row in range(len(rows)) for side in (col - 1, col + 1)):
+            return None
+        fixed = [None if row == index else cells.get((row, col), "") for row in range(len(rows))]
+        if all(text is None or text.startswith("$") and text.endswith("$") and component_expression(text[1:-1])
+               for text in fixed):
+            return {"field": field, "row": index + 1, "fixedRows": [text[1:-1].strip() if text else None for text in fixed]}
+    return None
+
+
+BARE_TRIG_ARGUMENT = re.compile(
+    r"(\\(?:sin|cos|tan|cot|sec|csc)\b)[ \t]*([+-]?(?:\d+(?:\.\d+)?[A-Za-z]?|[A-Za-z]))(?=[ \t]*(?:$|[+\-)}]))"
+)
+
+
+def component_expression(text):
+    value = BARE_TRIG_ARGUMENT.sub(r"\1(\2)", text.strip())
+    if re.search(r"\\begin\b|\\\\|[&\[\]]", value) or not is_written_expression(value):
+        return ""
+    return value
+
+
+def written_vector_component(component, in_blanks, candidates):
+    direct = component_expression(in_blanks.get(component["field"], ""))
+    if direct:
+        return direct
+    observed = set()
+    fixed = component["fixedRows"]
+    for item in candidates:
+        rows = item["rows"]
+        if rows in ([], [[item["text"]]]):
+            value = component_expression(item["text"])
+        elif len(rows) == len(fixed) and all(len(row) == 1 for row in rows) and all(
+                expected is None or same_written_value(component_expression(row[0]), component_expression(expected))
+                for row, expected in zip(rows, fixed)):
+            value = component_expression(rows[component["row"] - 1][0])
+        else:
+            continue
+        if value:
+            observed.add(value)
+    return next(iter(observed)) if len(observed) == 1 else ""
+
+
 def staggered_pair(field_rows, positions):
     if [len(row) for row in field_rows] != [1, 1]:
         return None
@@ -273,12 +351,24 @@ def grouped_pair(candidates):
     return cells if len(cells) == 2 and all(is_written_expression(cell) for cell in cells) else ()
 
 
-def match_staggered_pair(candidates, staggered, direct=None, original=()):
+def match_staggered_pair(candidates, staggered, direct=None, original=(), boxes=()):
     upper, lower, direction = staggered
     entries = [item for item in candidates if "at" in item and item["rows"] == [[item["text"]]]
                and is_written_expression(item["text"])]
+    anchored = collections.defaultdict(set)
+    if direct and len(direct) == 1:
+        for key, left, top, right, bottom in boxes:
+            if key not in direct:
+                continue
+            for item in entries:
+                x, y = item["at"]
+                if (left - 40 <= x <= right + 40 and top - 65 <= y <= bottom + 65
+                        and (item["text"] == direct[key] or same_written_value(item["text"], direct[key]))):
+                    anchored[key].add((item["text"], x, y))
     pairs = {(first["text"], second["text"]) for first in entries for second in entries
-             if second["at"][1] - first["at"][1] >= 35
+             if (second["at"][1] - first["at"][1] >= 35
+                 or (first["text"], *first["at"]) in anchored[upper]
+                 or (second["text"], *second["at"]) in anchored[lower])
              and direction * (first["at"][0] - second["at"][0]) > 120}
     if original:
         pairs = {ordered for pair in pairs for ordered in (original, original[::-1])
@@ -738,6 +828,8 @@ class Provider:
         staggered = (staggered_pair(field_rows, positions)
                      if all(field["format"] == "latex" and standalone_field(stem, key)
                             for key, field in empty.items()) else None)
+        component = (vector_component(stem, next(iter(empty)))
+                     if len(empty) == 1 and next(iter(empty.values()))["format"] == "latex" else None)
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if field_rows:
             reading_input["targetRows"] = [len(row) for row in field_rows]
@@ -745,6 +837,8 @@ class Provider:
             reading_input["fieldPositions"] = positions
         if staggered:
             reading_input["staggeredFields"] = list(staggered[:2])
+        if component:
+            reading_input["vectorComponent"] = component
         deadline = time.monotonic() + 40
         reading_started = time.monotonic()
         try:
@@ -759,11 +853,13 @@ class Provider:
             trace["reading"] = reading
         box_ids = {box[0] for box in boxes}
         in_blanks, candidates = answer_reading(reading, box_ids, len(empty))
+        component_answer = written_vector_component(component, in_blanks, candidates) if component else ""
         original = grouped_pair(candidates) if staggered else ()
         guide_conflict = guides_may_contain_fragments(in_blanks, candidates, field_rows)
         missing_locations = (staggered and len(in_blanks) < len(empty) and (candidates or in_blanks)
-                             and not match_staggered_pair(candidates, staggered, in_blanks))
-        if guide_conflict or missing_locations:
+                             and not match_staggered_pair(candidates, staggered, in_blanks, boxes=boxes))
+        missing_component = component and not component_answer and (candidates or in_blanks)
+        if guide_conflict or missing_locations or missing_component:
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TimeoutError("Answer transcription timed out")
@@ -782,12 +878,18 @@ class Provider:
             if trace is not None:
                 trace["review"] = review
             in_blanks, candidates = answer_reading(review, box_ids, len(empty))
+            if component:
+                component_answer = written_vector_component(component, in_blanks, candidates)
             if guides_may_contain_fragments(in_blanks, candidates, field_rows):
                 complete = (match_staggered_pair(candidates, staggered, original=original) if staggered
                             else align_separate_rows(candidates, field_rows, stem))
                 if not all(key in complete and is_ink_fragment(value, complete[key]) for key, value in in_blanks.items()):
                     return ANSWER_CLARIFY
                 in_blanks = {}
+        if component:
+            if not component_answer:
+                return ANSWER_CLARIFY
+            in_blanks = {component["field"]: component_answer}
         direct = {
             key: value.strip() for key, value in in_blanks.items()
             if empty[key]["format"] != "choice" or value.strip() in empty[key]["options"]
@@ -824,7 +926,7 @@ class Provider:
                 direct.update(matched)
                 remaining.clear()
         if remaining and staggered:
-            matched = match_staggered_pair(candidates, staggered, direct, original)
+            matched = match_staggered_pair(candidates, staggered, direct, original, boxes)
             if not matched:
                 return POSITION_CLARIFY
             direct = {key: direct.get(key, matched[key]) for key in empty}
