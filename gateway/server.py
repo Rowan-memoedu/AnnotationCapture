@@ -52,9 +52,12 @@ ANSWER_READING_PROMPT = (
     "fieldBoxes are field guides and may be drawn in blue. Use inBlanks only for IDs present in fieldBoxes and for whole independent values there. "
     "When vectorComponent is supplied, look for the one written formula that fills that component. A full written vector "
     "is evidence only if its other rows match fixedRows in the supplied template. Check for the standalone result beside any scratch vector. "
+    "Keep the rows of a handwritten vector together. Report a component separately only if it is also written separately. "
     "Show the argument of a trigonometric function in parentheses when it is clear from the ink. "
     "If any part of an entry continues outside a guide, put that ID in overlaps and transcribe the complete entry as a candidate. "
     "An exponent, sign, numerator, denominator or variable inside a guide can be part of an expression extending outside it. "
+    "A horizontal fraction bar groups the ink above and below it. Transcribe both sides of the bar as one fraction, "
+    "even if the blue guide touches just one part. Find the complete expressions before assigning guides or coordinates. "
     "Preserve signs, labels, case, order and nesting. Keep sets of labeled values together and separate a final expression from scratch. "
     "Return JSON with candidates (up to four objects with text and rows). text is complete LaTeX or plain text. rows gives "
     "visually arranged entries from top to bottom, then left to right, or [] for unstructured writing. "
@@ -314,7 +317,7 @@ def component_expression(text):
     return value
 
 
-def written_vector_component(component, in_blanks, candidates):
+def written_vector_component(component, in_blanks, candidates, rejected_parts=()):
     direct = component_expression(in_blanks.get(component["field"], ""))
     if direct:
         return direct
@@ -324,6 +327,8 @@ def written_vector_component(component, in_blanks, candidates):
         rows = item["rows"]
         if rows in ([], [[item["text"]]]):
             value = component_expression(item["text"])
+            if value and any(value == part or same_written_value(value, part) for part in rejected_parts):
+                continue
         elif len(rows) == len(fixed) and all(len(row) == 1 for row in rows) and all(
                 expected is None or same_written_value(component_expression(row[0]), component_expression(expected))
                 for row, expected in zip(rows, fixed)):
@@ -866,7 +871,9 @@ class Provider:
             review_started = time.monotonic()
             try:
                 review = self._formula_completion(
-                    png, ANSWER_READING_PROMPT + " Recheck the full expressions and their locations in the image. "
+                    png, ANSWER_READING_PROMPT + " Inspect the original ink independently. The previous reading may "
+                    "contain fragments, missed fraction bars, or inaccurate coordinates. First reconstruct the full "
+                    "written expressions and inspect both sides of every fraction bar. Check their locations only after that. "
                     "Give each independent entry its own at coordinates, including entries previously reported in one row. "
                     "Check ambiguous glyphs against the visible strokes. If a guide contains a fragment, record it in overlaps.",
                     json.dumps({**reading_input, "previousReading": json.loads(reading)}, ensure_ascii=False),
@@ -877,9 +884,11 @@ class Provider:
                     trace["reviewMs"] = round((time.monotonic() - review_started) * 1000)
             if trace is not None:
                 trace["review"] = review
+            rejected_parts = {component_expression(cell) for item in candidates if sum(map(len, item["rows"])) > 1
+                              for row in item["rows"] for cell in row} if missing_component else ()
             in_blanks, candidates = answer_reading(review, box_ids, len(empty))
             if component:
-                component_answer = written_vector_component(component, in_blanks, candidates)
+                component_answer = written_vector_component(component, in_blanks, candidates, rejected_parts)
             if guides_may_contain_fragments(in_blanks, candidates, field_rows):
                 complete = (match_staggered_pair(candidates, staggered, original=original) if staggered
                             else align_separate_rows(candidates, field_rows, stem))
