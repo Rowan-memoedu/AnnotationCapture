@@ -1,4 +1,4 @@
-import { button, ele, p, view } from "dkh-ui";
+import { button, ele, input, p, view } from "dkh-ui";
 import {
     type ArchiveRecord,
     guideCoversEntry,
@@ -18,6 +18,8 @@ import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
 import { encodeCanvasPng } from "./canvasPng";
 import { annotationStyles } from "./styles";
+
+const { ipcRenderer } = require("electron") as typeof import("electron");
 
 export type CaptureSnapshot = {
     composite: HTMLCanvasElement;
@@ -445,9 +447,7 @@ export function installCompletion(
         forSubmit = false,
         guides?: (rect: PixelRect) => WebAnswerImageBox[],
     ) {
-        const format = forSubmit
-            ? "latex"
-            : (await invoke("captureConfig")).outputFormat;
+        const config = forSubmit ? null : await invoke("captureConfig");
         return new Promise<FormulaSelection | null>((resolve) => {
             const outputFormat = ele("select")
                 .class("ac-field")
@@ -469,7 +469,7 @@ export function installCompletion(
                             ),
                     ),
                 );
-            outputFormat.el.value = format;
+            outputFormat.el.value = config?.outputFormat ?? "latex";
             const display = ele("canvas")
                 .attr({
                     id: "ac-selection",
@@ -490,19 +490,77 @@ export function installCompletion(
             let start: { x: number; y: number; pointerId: number } | null =
                 null;
             let rect: PixelRect | null = null;
-            const info = p(
-                t(
-                    forSubmit
-                        ? "框选手写的最终答案，松开后填写原题"
-                        : "拖动框选要识别的批注",
-                ),
-            )
+            const instruction = t(
+                forSubmit
+                    ? "框选手写的最终答案，松开后填写原题"
+                    : "拖动框选要识别的批注",
+            );
+            const info = p(instruction)
                 .class("ac-status")
                 .attr({ id: "ac-selection-status", role: "status" });
-            const cancel = button(t(forSubmit ? "返回批注" : "保留截图并退出"))
-                .class("ac-button")
-                .attr({ id: "ac-cancel-selection" })
-                .on("click", () => close(null));
+            const exitAfterRecognition = input("checkbox").attr({
+                id: "ac-selection-exit-after-recognition",
+            });
+            exitAfterRecognition.el.setAttribute(
+                "aria-describedby",
+                "ac-selection-status",
+            );
+            let savedExitAfterRecognition =
+                config?.exitAfterRecognition ?? false;
+            let saving: Promise<boolean> | undefined;
+            function syncExitAfterRecognition(
+                _event: unknown,
+                enabled: boolean,
+            ) {
+                savedExitAfterRecognition = enabled;
+                if (!saving) exitAfterRecognition.el.checked = enabled;
+            }
+            exitAfterRecognition.el.checked = savedExitAfterRecognition;
+            exitAfterRecognition.on("change", () => {
+                const enabled = exitAfterRecognition.el.checked;
+                info.el.textContent = instruction;
+                info.el.classList.remove("ac-error");
+                exitAfterRecognition.el.setAttribute("aria-busy", "true");
+                const request = invoke("setExitAfterRecognition", enabled)
+                    .then((saved) => {
+                        savedExitAfterRecognition = saved;
+                        return true;
+                    })
+                    .catch(() => {
+                        if (saving === request) {
+                            info.el.textContent = t("自动退出设置未保存");
+                            info.class("ac-error");
+                        }
+                        return false;
+                    })
+                    .finally(() => {
+                        if (saving === request) {
+                            saving = undefined;
+                            exitAfterRecognition.el.checked =
+                                savedExitAfterRecognition;
+                            exitAfterRecognition.el.removeAttribute(
+                                "aria-busy",
+                            );
+                        }
+                    });
+                saving = request;
+            });
+            if (config)
+                ipcRenderer.on(
+                    "annotation:exitAfterRecognitionChanged",
+                    syncExitAfterRecognition,
+                );
+            const cancel = forSubmit
+                ? button(t("返回批注"))
+                      .class("ac-button")
+                      .attr({ id: "ac-cancel-selection" })
+                      .on("click", () => close(null))
+                : null;
+            const footer =
+                cancel ??
+                ele("label")
+                    .class("ac-pressure-toggle")
+                    .add([exitAfterRecognition, t("识别后自动退出")]);
             const overlay = view()
                 .class("ac-overlay")
                 .attr({
@@ -511,7 +569,7 @@ export function installCompletion(
                     ariaLabel: t("选择公式"),
                     id: "ac-formula-dialog",
                 })
-                .add([info, outputFormat, display, cancel])
+                .add([info, outputFormat, display, footer])
                 .addInto();
             function draw() {
                 ctx.clearRect(0, 0, display.el.width, display.el.height);
@@ -569,7 +627,7 @@ export function installCompletion(
                     display.el.height,
                 );
                 start = null;
-                if (rect.width >= 2 && rect.height >= 2) submit(rect);
+                if (rect.width >= 2 && rect.height >= 2) void submit(rect);
                 else resetSelection(event);
             });
             function resetSelection(event: PointerEvent) {
@@ -589,13 +647,22 @@ export function installCompletion(
             }
             function close(selection: FormulaSelection | null) {
                 document.removeEventListener("keydown", key, true);
+                ipcRenderer.removeListener(
+                    "annotation:exitAfterRecognitionChanged",
+                    syncExitAfterRecognition,
+                );
                 overlay.remove();
                 resolve(selection);
             }
-            function submit(rect: PixelRect) {
+            async function submit(rect: PixelRect) {
+                while (saving) {
+                    if (!(await saving)) return;
+                }
+                if (!overlay.el.isConnected) return;
                 const image = inkPng(ink, rect, guides);
                 if (!image) {
                     info.el.textContent = t("选区没有批注笔迹，请重新框选");
+                    info.el.classList.remove("ac-error");
                     draw();
                     return;
                 }
@@ -607,7 +674,7 @@ export function installCompletion(
             }
             document.addEventListener("keydown", key, true);
             draw();
-            cancel.el.focus();
+            (cancel ?? exitAfterRecognition).el.focus();
         });
     }
     return { finish, submitAnswer, toolbar };

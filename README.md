@@ -134,7 +134,7 @@ Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验�
 
 批注后的 OCR 可选自动判断、普通文字、Markdown 文字、`$…$` 公式、原始 LaTeX、Math Academy 公式、`$$…$$` Markdown 公式（RemNote / Obsidian）和 Mermaid 代码块。每个任务保留所选格式，重试不改变格式。这个选区识别入口输出到结果区和剪贴板，独立于公式画笔。
 
-「设置 → 识别后退出批注」默认关闭。每次选区识别都会存档，原笔迹仍保留在画布上，可以继续批注或识别。打开后，提交选区识别会存档并退出画布。
+「识别后自动退出」默认关闭。选区识别页下方可以直接勾选或取消勾选，改动立即保存，与设置页共用同一设置，下次识别会沿用。每次选区识别都会存档。勾选后，提交选区识别会退出画布。取消勾选时，原笔迹留在画布上，可以继续批注或识别。
 
 ## 压感画笔
 
@@ -266,6 +266,8 @@ pnpm run release:win
 脚本需要 Playwright，可通过 `PLAYWRIGHT_MODULE` 指向模块目录；实际使用软件不需要 Playwright。设置 `ANNOTATION_EXE` 可针对打包后的程序执行相同验收。`pnpm run test:gateway` 运行隔离网关测试，使用本机假上游验证协议与权限，不计为真实模型识别通过。
 
 `node scripts/pressure-acceptance.cjs` 核对压感、鼠标交替书写、指针捕获失败、非主数位笔指针以及漏落笔或抬笔时的同窗口恢复。
+
+`node scripts/recognition-exit-acceptance.cjs` 使用合成截图，核对选区识别的自动退出选项、与设置页双向同步、关闭或保留画布以及重启后的设置沿用。
 
 `node scripts/capture-latency-acceptance.cjs --native --verify` 用实际 Windows 截屏测量从请求到画布显示、从 Esc 到窗口隐藏，验证启动超时后自动重试、两次超时后恢复手动开启，以及保存期间的再次开启。加上 `--startup` 可单独验证三个独立进程的首次截图，包括网页扩展仍在绑定题目时打开画布，以及首个 Windows 截屏进程无响应时更换进程并自动恢复。延迟测试在屏幕外显示验收窗口，真实桌面像素仅用于内存测量。归档写入和失败恢复由 `scripts/edge-acceptance.cjs` 使用测试图片核验。
 

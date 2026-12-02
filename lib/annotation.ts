@@ -379,6 +379,7 @@ export type AnnotationMessages = {
     ) => import("./whiteboard").WhiteboardDetection;
     captureVisibility: (visible: boolean) => void;
     captureConfig: () => PublicConfig;
+    setExitAfterRecognition: (enabled: boolean) => boolean;
     checkUpdates: () => UpdateState;
     installUpdate: () => UpdateState;
     setAutoUpdate: (enabled: boolean) => UpdateState;
