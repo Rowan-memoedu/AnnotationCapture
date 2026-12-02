@@ -218,6 +218,7 @@ const calculatorDecimalPlaces = ele("input").class("ac-field").attr({
 const exitAfterRecognition = input("checkbox").attr({
     id: "ac-exit-after-recognition",
 });
+let savedExitAfterRecognition = false;
 const ocrProviderSetting = ele("label")
     .style({ display: "none", flexDirection: "column", gap: "6px" })
     .add([t("识别服务"), ocrProvider]);
@@ -435,7 +436,7 @@ root.add([
             outputFormat,
             ele("label")
                 .class("ac-pressure-toggle")
-                .add([exitAfterRecognition, t("识别后退出批注")]),
+                .add([exitAfterRecognition, t("识别后自动退出")]),
             ele("label")
                 .attr({ htmlFor: "ac-calculator-decimal-places" })
                 .add(t("计算器小数位数")),
@@ -508,7 +509,10 @@ root.add([
                                     | "contain",
                                 showMagnifier: showMagnifier.el.checked,
                                 exitAfterRecognition:
-                                    exitAfterRecognition.el.checked,
+                                    exitAfterRecognition.el.checked !==
+                                    savedExitAfterRecognition
+                                        ? exitAfterRecognition.el.checked
+                                        : undefined,
                                 outputFormat: outputFormat.el
                                     .value as OutputFormat,
                                 calculatorDecimalPlaces:
@@ -647,6 +651,12 @@ async function refresh(settings = false) {
     ].includes(state.update.phase);
     installUpdateButton.el.style.display =
         state.update.phase === "ready" ? "" : "none";
+    if (
+        settings ||
+        exitAfterRecognition.el.checked === savedExitAfterRecognition
+    )
+        exitAfterRecognition.el.checked = state.config.exitAfterRecognition;
+    savedExitAfterRecognition = state.config.exitAfterRecognition;
     if (settings) {
         whiteboardEnabled.el.checked = state.config.whiteboard.enabled;
         whiteboardAutoOpen.el.checked = state.config.whiteboard.autoOpen;
@@ -669,7 +679,6 @@ async function refresh(settings = false) {
         formulaFont.el.value = state.config.formulaFont;
         lassoRule.el.value = state.config.lassoRule;
         showMagnifier.el.checked = state.config.showMagnifier;
-        exitAfterRecognition.el.checked = state.config.exitAfterRecognition;
         outputFormat.el.value = state.config.outputFormat;
         calculatorDecimalPlaces.el.value = String(
             state.config.calculatorDecimalPlaces,

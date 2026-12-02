@@ -922,6 +922,11 @@ handle("state", () => ({
     captureNotice,
 }));
 handle("captureConfig", () => config.public());
+handle("setExitAfterRecognition", (enabled) => {
+    const saved = config.setExitAfterRecognition(enabled);
+    changed();
+    return saved;
+});
 handle("webAnswerTarget", async () => {
     const win = captureWindow;
     await webAnswerBinding;
@@ -1081,6 +1086,11 @@ handle("configure", (input) => {
         const previousArchive = config.public().archiveRoot;
         const result = config.save(input);
         if (result.archiveRoot !== previousArchive) void startup.ensure();
+        if (input.exitAfterRecognition !== undefined)
+            captureWindow?.webContents.send(
+                "annotation:exitAfterRecognitionChanged",
+                result.exitAfterRecognition,
+            );
         shortcutError = "";
         changed();
         void retention.run(true);

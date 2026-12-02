@@ -895,5 +895,6 @@
     "mafill12": "Calculate (decimals)",
     "mafill13": "Calculator decimal places",
     "mafill14": "Write your final answer first",
-    "70a7c3": "Exit annotation after recognition"
+    "70a7c3": "Automatically exit after recognition",
+    "acexit1": "The auto-exit setting could not be saved"
 }

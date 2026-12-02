@@ -1,0 +1,145 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { isolateWindow, prepareProfile } = require('./acceptance-window.cjs');
+
+const root = process.env.ANNOTATION_EVIDENCE || 'D:/Artifacts/AnnotationCapture/recognition-exit';
+fs.mkdirSync(root, { recursive: true });
+const profile = fs.mkdtempSync(path.join(root, 'profile-'));
+const archive = path.join(profile, 'Archive');
+prepareProfile(profile, { whiteboard: { enabled: false } });
+
+let app;
+async function launch() {
+    const executable = process.env.ANNOTATION_EXE;
+    app = await _electron.launch({
+        executablePath: executable || path.resolve('node_modules/electron/dist/electron.exe'),
+        args: [...(executable ? [] : ['.']), '--testMode', '--userData', profile, '--archiveRoot', archive],
+    });
+    const panel = await app.firstWindow();
+    await panel.waitForFunction(() => document.querySelector('#ac-lasso-rule')?.value === 'intersect');
+    await isolateWindow(app, panel);
+    await app.evaluate(({ ipcMain, nativeImage, screen }) => {
+        ipcMain.removeHandler('annotation:screenshots');
+        ipcMain.handle('annotation:screenshots', () => [screen.getPrimaryDisplay()].map(display => {
+            const width = Math.round(display.size.width * display.scaleFactor);
+            const height = Math.round(display.size.height * display.scaleFactor);
+            const bitmap = Buffer.alloc(width * height * 4, 255);
+            const png = nativeImage.createFromBitmap(bitmap, { width, height }).toDataURL();
+            return { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor, png };
+        }));
+    });
+    return panel;
+}
+
+async function stop() {
+    if (!app) return;
+    const closed = app.waitForEvent('close');
+    await app.evaluate(({ app }) => app.exit()).catch(() => {});
+    await closed;
+    app = undefined;
+}
+
+async function openCapture(panel) {
+    const opened = app.waitForEvent('window');
+    await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
+    const capture = await opened;
+    await capture.waitForFunction(() => document.body.dataset.acReady === 'true');
+    await isolateWindow(app, capture, true);
+    return capture;
+}
+
+async function drag(page, from, to) {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    await page.mouse.up();
+}
+
+async function drawSample(capture) {
+    const photo = await capture.locator('#main_photo').boundingBox();
+    await drag(capture, [photo.x + photo.width * 0.25, photo.y + photo.height * 0.25],
+        [photo.x + photo.width * 0.32, photo.y + photo.height * 0.32]);
+}
+
+async function openSelection(capture) {
+    await capture.keyboard.press('Control+Shift+Enter');
+    const checkbox = capture.getByRole('checkbox', { name: '识别后自动退出' });
+    await checkbox.waitFor();
+    assert.equal(await capture.locator('#ac-cancel-selection').count(), 0);
+    return checkbox;
+}
+
+async function recognize(capture, exits) {
+    const selection = await capture.locator('#ac-selection').boundingBox();
+    const closed = exits && capture.waitForEvent('close');
+    await drag(capture,
+        [selection.x + selection.width * 0.15, selection.y + selection.height * 0.15],
+        [selection.x + selection.width * 0.45, selection.y + selection.height * 0.45]);
+    if (closed) await closed;
+    else {
+        await capture.locator('#ac-formula-dialog').waitFor({ state: 'hidden' });
+        assert.equal(capture.isClosed(), false);
+    }
+}
+
+async function expectPanelSetting(panel, checked) {
+    await panel.waitForFunction(value =>
+        document.querySelector('#ac-exit-after-recognition')?.checked === value, checked);
+}
+
+async function savePanelSetting(panel, checked) {
+    await panel.locator('#ac-exit-after-recognition').setChecked(checked);
+    await panel.locator('#ac-save-settings').click();
+    await panel.waitForFunction(async value =>
+        (await require('electron').ipcRenderer.invoke('annotation:state')).config.exitAfterRecognition === value,
+    checked);
+}
+
+(async () => {
+    let panel = await launch();
+    await expectPanelSetting(panel, false);
+    let capture = await openCapture(panel);
+    await drawSample(capture);
+    let checkbox = await openSelection(capture);
+    assert.equal(await checkbox.isChecked(), false);
+    assert.equal(await capture.locator('#ac-output-format').isVisible(), true);
+    await panel.locator('#ac-pressure-sensitivity').fill('70');
+    await checkbox.press('Space');
+    await expectPanelSetting(panel, true);
+    assert.equal(await panel.locator('#ac-pressure-sensitivity').inputValue(), '70');
+    await capture.screenshot({ path: path.join(profile, 'recognition-auto-exit.png') });
+    await recognize(capture, true);
+    assert.equal(fs.readdirSync(archive, { recursive: true }).filter(name => path.basename(name) === 'capture.png').length, 1);
+    console.log('RECOGNITION_EXIT_CHECKED: settings synchronized; archived and closed');
+
+    await stop();
+    panel = await launch();
+    await expectPanelSetting(panel, true);
+    capture = await openCapture(panel);
+    await drawSample(capture);
+    checkbox = await openSelection(capture);
+    assert.equal(await checkbox.isChecked(), true);
+    await checkbox.uncheck();
+    await expectPanelSetting(panel, false);
+    await recognize(capture, false);
+    checkbox = await openSelection(capture);
+    assert.equal(await checkbox.isChecked(), false);
+    await savePanelSetting(panel, true);
+    await capture.waitForFunction(() => document.querySelector('#ac-selection-exit-after-recognition').checked);
+    await savePanelSetting(panel, false);
+    await capture.waitForFunction(() => !document.querySelector('#ac-selection-exit-after-recognition').checked);
+    const closed = capture.waitForEvent('close');
+    await capture.keyboard.down('Escape');
+    await closed;
+    await stop();
+    panel = await launch();
+    await expectPanelSetting(panel, false);
+    capture = await openCapture(panel);
+    assert.equal(await (await openSelection(capture)).isChecked(), false);
+    console.log('RECOGNITION_EXIT_UNCHECKED: canvas retained; settings updates and restart synchronized');
+})().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+}).finally(stop);

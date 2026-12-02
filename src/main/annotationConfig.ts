@@ -262,6 +262,11 @@ export class AnnotationConfig {
         this.persist(next);
         return this.public();
     }
+    setExitAfterRecognition(enabled: boolean) {
+        if (typeof enabled !== "boolean") throw new Error("识别后退出设置无效");
+        this.persist({ ...this.config, exitAfterRecognition: enabled });
+        return this.config.exitAfterRecognition;
+    }
     saveSession(session: LoginSession) {
         if (!safeStorage.isEncryptionAvailable())
             throw new Error("系统凭据加密不可用，无法保存登录状态");
