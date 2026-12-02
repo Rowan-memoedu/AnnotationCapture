@@ -149,6 +149,19 @@ def answer_object(content):
     return value
 
 
+def is_fraction_assembly(text, rows):
+    if [len(row) for row in rows] != [1, 1]:
+        return False
+    fraction = re.sub(r"^(?:\\displaystyle\s*)?[+\-−]?\s*", "", text, count=1)
+    if not re.match(r"\\(?:[dt]?frac)\s*\{", fraction):
+        return False
+    numerator, denominator = (row[0] for row in rows)
+    try:
+        return calculator_notation(fraction) == calculator_notation(r"\frac{" + numerator + "}{" + denominator + "}")
+    except ValueError:
+        return False
+
+
 def answer_reading(content, box_ids, field_count):
     reading = answer_object(content)
     if reading.get("type") == "json_object":
@@ -174,7 +187,8 @@ def answer_reading(content, box_ids, field_count):
                 any(not isinstance(row, list) or not 1 <= len(row) <= 48 or
                     any(not isinstance(cell, str) or not 1 <= len(cell.strip()) <= 2048 for cell in row) for row in rows)):
             rows = []
-        item = {"text": candidate["text"].strip(), "rows": rows}
+        value = candidate["text"].strip()
+        item = {"text": value, "rows": [[value]] if is_fraction_assembly(value, rows) else rows}
         at = candidate.get("at")
         if isinstance(at, list) and len(at) == 2 and all(type(v) is int and 0 <= v <= 1000 for v in at):
             item["at"] = at
