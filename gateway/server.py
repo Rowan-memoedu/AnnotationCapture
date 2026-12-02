@@ -140,7 +140,7 @@ def answer_object(content):
     return value
 
 
-def answer_reading(content, box_ids):
+def answer_reading(content, box_ids, field_count):
     reading = answer_object(content)
     if reading.get("type") == "json_object":
         reading.pop("type")
@@ -176,7 +176,9 @@ def answer_reading(content, box_ids):
     elif "preferred" in reading:
         preferred = reading["preferred"]
         if type(preferred) is int and 0 <= preferred < len(items):
-            items = [items[preferred]]
+            item = items[preferred]
+            if field_count == 1 or sum(map(len, item["rows"])) >= field_count:
+                items = [item]
     return {key: value.strip() for key, value in in_blanks.items()
             if value.strip() and key not in overlaps}, items
 
@@ -244,8 +246,12 @@ def align_separate_rows(candidates, field_rows, stem):
     if max(xs) - min(xs) > 120 or any(b - a < 35 for a, b in zip(ys, ys[1:])):
         return {}
     mapped = {row[0]: entry["text"] for row, entry in zip(field_rows, entries)}
-    markers = set(stem.splitlines())
-    return mapped if all(f"[[{field}]]" in markers for field in mapped) else {}
+    return mapped if all(standalone_field(stem, field) for field in mapped) else {}
+
+
+def standalone_field(stem, field):
+    marker = re.escape(f"[[{field}]]")
+    return bool(re.search(rf"(?m)(?:^[^\S\n]*{marker}[^\S\n]*$|<cell(?: [^<>]+)?>\s*{marker}\s*</cell>)", stem))
 
 
 def staggered_pair(field_rows, positions):
@@ -353,9 +359,13 @@ def guides_may_contain_fragments(in_blanks, candidates, field_rows):
         return False
     entries = [item["text"] for item in candidates
                if item["rows"] == [[item["text"]]] and is_written_expression(item["text"])]
-    return (len(entries) >= 2 and all(value not in entries and any(
-        re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", entry) for entry in entries
-    ) for value in in_blanks.values()))
+    return len(entries) >= 2 and all(value not in entries and any(
+        is_ink_fragment(value, entry) for entry in entries
+    ) for value in in_blanks.values())
+
+
+def is_ink_fragment(fragment, entry):
+    return fragment != entry and bool(re.search(r"(?<!\w)" + re.escape(fragment) + r"(?!\w)", entry))
 
 
 def fill_result(content, context):
@@ -726,7 +736,7 @@ class Provider:
         if trace is not None:
             trace["reading"] = reading
         box_ids = {box[0] for box in boxes}
-        in_blanks, candidates = answer_reading(reading, box_ids)
+        in_blanks, candidates = answer_reading(reading, box_ids, len(empty))
         guide_conflict = guides_may_contain_fragments(in_blanks, candidates, field_rows)
         missing_locations = (staggered and not in_blanks and len(candidates) >= 2
                              and not align_written_entries(candidates, field_rows, {})
@@ -748,9 +758,13 @@ class Provider:
                     trace["reviewMs"] = round((time.monotonic() - review_started) * 1000)
             if trace is not None:
                 trace["review"] = review
-            in_blanks, candidates = answer_reading(review, box_ids)
+            in_blanks, candidates = answer_reading(review, box_ids, len(empty))
             if guides_may_contain_fragments(in_blanks, candidates, field_rows):
-                return ANSWER_CLARIFY
+                complete = (match_staggered_pair(candidates, staggered) if staggered
+                            else align_separate_rows(candidates, field_rows, stem))
+                if not all(key in complete and is_ink_fragment(value, complete[key]) for key, value in in_blanks.items()):
+                    return ANSWER_CLARIFY
+                in_blanks = {}
         direct = {
             key: value.strip() for key, value in in_blanks.items()
             if empty[key]["format"] != "choice" or value.strip() in empty[key]["options"]
