@@ -827,7 +827,7 @@ class Provider:
             matched = match_staggered_pair(candidates, staggered, direct, original)
             if not matched:
                 return POSITION_CLARIFY
-            direct.update({key: matched[key] for key in remaining})
+            direct = {key: direct.get(key, matched[key]) for key in empty}
             remaining.clear()
         if remaining and field_rows:
             aligned = align_written_entries(candidates, field_rows, direct)
