@@ -130,6 +130,32 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             inputs[0].oninput = null;
             for (const input of inputs) input.value = "";
         });
+        const switched = await page.evaluate(async (snapshot) => {
+            const lesson = window.studentLesson;
+            const originalStep = lesson.step;
+            const next = document.createElement("div");
+            next.id = "step-next";
+            next.innerHTML = "<input>";
+            document.body.append(next);
+            window.reportOverride = [];
+            try {
+                const waiting = window.academyQuestion(
+                    snapshot,
+                    ["2", "4", "m"].map((value, i) => ({ id: `s${i + 1}`, value })),
+                    true,
+                );
+                lesson.step = { id: "next" };
+                return { receipt: await waiting, next: next.querySelector("input").value };
+            } finally {
+                lesson.step = originalStep;
+                delete window.reportOverride;
+                next.remove();
+                for (const input of document.querySelectorAll("#step-current input"))
+                    input.value = "";
+            }
+        }, empty.snapshot);
+        assert.match(switched.receipt.error, /填写期间网页已换题/);
+        assert.equal(switched.next, "");
         assert.deepEqual(
             await fill(
                 [

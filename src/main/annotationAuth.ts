@@ -279,21 +279,32 @@ export class AnnotationAuth {
     ): Promise<RecognizedWebAnswer[]> {
         const session = this.config.session();
         if (!session) throw Error("请先使用邀请码登录");
-        const response = await this.request(`${this.baseUrl}/answer-fields`, {
-            method: "POST",
-            redirect: "error",
-            signal,
-            headers: {
-                Authorization: `Bearer ${session.token}`,
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                png,
-                context,
-                ...(fieldBoxes.length ? { fieldBoxes } : {}),
-                ...(includeCalculation ? { includeCalculation } : {}),
-                ...(observe ? { includeTrace: true } : {}),
-            }),
+        const send = () =>
+            this.request(`${this.baseUrl}/answer-fields`, {
+                method: "POST",
+                redirect: "error",
+                signal,
+                headers: {
+                    Authorization: `Bearer ${session.token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    png,
+                    context,
+                    ...(fieldBoxes.length ? { fieldBoxes } : {}),
+                    ...(includeCalculation ? { includeCalculation } : {}),
+                    ...(observe ? { includeTrace: true } : {}),
+                }),
+            });
+        const response = await send().catch((error: unknown) => {
+            if (
+                !(error instanceof TypeError) ||
+                signal.aborted ||
+                this.config.session()?.token !== session.token
+            )
+                throw error;
+            // Recognition has no webpage side effects. Reuse the same ink and deadline.
+            return send();
         });
         const result = await response.json().catch(() => null);
         observe?.({ httpStatus: response.status, response: result });
