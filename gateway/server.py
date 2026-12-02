@@ -42,6 +42,8 @@ ANSWER_READING_PROMPT = (
     "For staggered fields, match both horizontal and vertical directions and keep separate answers distinguishable. "
     "Do not copy numbers or expressions printed in the question into the transcription. "
     "Check targetRows before listing candidates. It gives the number of answer fields per row. "
+    "When staggeredFields is supplied, report each separate expression as its own candidate with its own at coordinates, "
+    "even if the expressions look like a single row. Do not use list order to assign fields. "
     'If the ink contains a coherent group of that shape, emit it as ONE candidate with rows containing every complete entry. '
     'For targetRows [1,1], two expressions written one below the other form one candidate with rows [["upper expression"],'
     '["lower expression"]]. Group aligned entries even without brackets, and keep repeated values in distinct cells. '
@@ -84,6 +86,7 @@ ANSWER_MAPPING_PROMPT = (
     'If any remaining value cannot be assigned from the transcription, return {"status":"clarify","message":"请圈选最终答案"}.'
 )
 ANSWER_CLARIFY = {"status": "clarify", "message": "未能从笔迹确认所有答案，请圈选最终答案后重试。"}
+POSITION_CLARIFY = {"status": "clarify", "message": "已尝试识别公式，但无法确认各自对应的空位，请在对应空位附近分别书写后重试。"}
 CHOICE_CLARIFY = {"status": "clarify", "message": "未能从笔迹确认所选选项，请写下选项编号后重试。"}
 WRITTEN_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:/[+-]?[0-9]+)?|[+-]?\\(?:[dt]?frac)\{[+-]?[0-9]+\}\{[+-]?[0-9]+\}")
 FIELD_LAYOUT_PREFIX = "\nVisible empty control centers [id,x,y], measured right and down at a common scale: "
@@ -263,14 +266,29 @@ def staggered_pair(field_rows, positions):
     return (upper, lower, 1 if delta > 0 else -1) if abs(delta) > 120 else None
 
 
-def match_staggered_pair(candidates, staggered):
+def grouped_pair(candidates):
+    if len(candidates) != 1:
+        return ()
+    cells = tuple(cell.strip() for row in candidates[0]["rows"] for cell in row)
+    return cells if len(cells) == 2 and all(is_written_expression(cell) for cell in cells) else ()
+
+
+def match_staggered_pair(candidates, staggered, direct=None, original=()):
     upper, lower, direction = staggered
     entries = [item for item in candidates if "at" in item and item["rows"] == [[item["text"]]]
                and is_written_expression(item["text"])]
     pairs = {(first["text"], second["text"]) for first in entries for second in entries
              if second["at"][1] - first["at"][1] >= 35
              and direction * (first["at"][0] - second["at"][0]) > 120}
-    return dict(zip((upper, lower), next(iter(pairs)))) if len(pairs) == 1 else {}
+    if original:
+        pairs = {ordered for pair in pairs for ordered in (original, original[::-1])
+                 if all(value == read or same_written_value(value, read) for value, read in zip(ordered, pair))}
+    field_order = (upper, lower)
+    matching = [dict(zip(field_order, pair)) for pair in pairs]
+    matching = [pair for pair in matching if all(
+        pair[key] == value or same_written_value(pair[key], value) for key, value in (direct or {}).items()
+    )]
+    return matching[0] if len(matching) == 1 else {}
 
 
 ANSWER_LABEL = r"(?:[^\W\d]\w*|\\[A-Za-z]+)(?:_\{[A-Za-z0-9]+\})?"
@@ -717,12 +735,16 @@ class Provider:
         stem, field_rows, positions = answer_field_layout(
             context["question"], {key for key, field in empty.items() if field["format"] != "choice"},
         )
-        staggered = staggered_pair(field_rows, positions)
+        staggered = (staggered_pair(field_rows, positions)
+                     if all(field["format"] == "latex" and standalone_field(stem, key)
+                            for key, field in empty.items()) else None)
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if field_rows:
             reading_input["targetRows"] = [len(row) for row in field_rows]
         if positions:
             reading_input["fieldPositions"] = positions
+        if staggered:
+            reading_input["staggeredFields"] = list(staggered[:2])
         deadline = time.monotonic() + 40
         reading_started = time.monotonic()
         try:
@@ -737,10 +759,10 @@ class Provider:
             trace["reading"] = reading
         box_ids = {box[0] for box in boxes}
         in_blanks, candidates = answer_reading(reading, box_ids, len(empty))
+        original = grouped_pair(candidates) if staggered else ()
         guide_conflict = guides_may_contain_fragments(in_blanks, candidates, field_rows)
-        missing_locations = (staggered and not in_blanks and len(candidates) >= 2
-                             and not align_written_entries(candidates, field_rows, {})
-                             and any("at" not in item for item in candidates))
+        missing_locations = (staggered and len(in_blanks) < len(empty) and (candidates or in_blanks)
+                             and not match_staggered_pair(candidates, staggered, in_blanks))
         if guide_conflict or missing_locations:
             timeout = deadline - time.monotonic()
             if timeout <= 0:
@@ -749,7 +771,8 @@ class Provider:
             try:
                 review = self._formula_completion(
                     png, ANSWER_READING_PROMPT + " Recheck the full expressions and their locations in the image. "
-                    "Give each independent entry its own at coordinates. If a guide contains a fragment, record it in overlaps.",
+                    "Give each independent entry its own at coordinates, including entries previously reported in one row. "
+                    "Check ambiguous glyphs against the visible strokes. If a guide contains a fragment, record it in overlaps.",
                     json.dumps({**reading_input, "previousReading": json.loads(reading)}, ensure_ascii=False),
                     json_output=True, max_tokens=min(4096, 1024 + len(empty) * 140), timeout=timeout,
                 )
@@ -760,7 +783,7 @@ class Provider:
                 trace["review"] = review
             in_blanks, candidates = answer_reading(review, box_ids, len(empty))
             if guides_may_contain_fragments(in_blanks, candidates, field_rows):
-                complete = (match_staggered_pair(candidates, staggered) if staggered
+                complete = (match_staggered_pair(candidates, staggered, original=original) if staggered
                             else align_separate_rows(candidates, field_rows, stem))
                 if not all(key in complete and is_ink_fragment(value, complete[key]) for key, value in in_blanks.items()):
                     return ANSWER_CLARIFY
@@ -800,6 +823,12 @@ class Provider:
             if matched is not None:
                 direct.update(matched)
                 remaining.clear()
+        if remaining and staggered:
+            matched = match_staggered_pair(candidates, staggered, direct, original)
+            if not matched:
+                return POSITION_CLARIFY
+            direct.update({key: matched[key] for key in remaining})
+            remaining.clear()
         if remaining and field_rows:
             aligned = align_written_entries(candidates, field_rows, direct)
             if len(aligned) > 1:
@@ -808,9 +837,7 @@ class Provider:
                 direct.update(aligned[0])
                 remaining.difference_update(direct)
             elif not in_blanks and all(field["format"] == "latex" for field in empty.values()):
-                separate_entries = (match_staggered_pair(candidates, staggered) if staggered
-                                    else align_separate_rows(candidates, field_rows, stem))
-                direct.update(separate_entries)
+                direct.update(align_separate_rows(candidates, field_rows, stem))
                 remaining.difference_update(direct)
         if remaining:
             choices = {key: in_blanks[key] for key in remaining if key in in_blanks}
