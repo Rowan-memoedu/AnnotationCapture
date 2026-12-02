@@ -69,6 +69,38 @@ describe("invitation sessions", () => {
             auth.recognizeFields("ink", context, signal),
         ).rejects.toThrow("不匹配");
     });
+    it("retries a disconnected recognition request once with the same ink and abort signal", async () => {
+        const context = {
+            question: "Write the values. [[s1]]",
+            fields: [{ id: "s1", format: "latex" as const, current: "" }],
+        };
+        const answer = { id: "s1", value: "3" };
+        const disconnect = new TypeError("fetch failed");
+        const request = vi
+            .fn<typeof fetch>()
+            .mockRejectedValueOnce(disconnect)
+            .mockResolvedValueOnce(
+                Response.json({ status: "ready", answers: [answer] }),
+            )
+            .mockRejectedValue(disconnect);
+        const { auth } = fixture(session, request);
+        const controller = new AbortController();
+        await expect(
+            auth.recognizeFields("ink", context, controller.signal),
+        ).resolves.toEqual([answer]);
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(request.mock.calls[0]).toEqual(request.mock.calls[1]);
+        expect(request.mock.calls[1][1]?.signal).toBe(controller.signal);
+        await expect(
+            auth.recognizeFields("ink", context, controller.signal),
+        ).rejects.toBe(disconnect);
+        expect(request).toHaveBeenCalledTimes(4);
+        controller.abort();
+        await expect(
+            auth.recognizeFields("ink", context, controller.signal),
+        ).rejects.toBe(disconnect);
+        expect(request).toHaveBeenCalledTimes(5);
+    });
     it("uses the selected gateway provider and separates page caches", async () => {
         let selected: OcrProvider = "openai";
         const request = vi.fn(async (url: string, _options?: RequestInit) => {
