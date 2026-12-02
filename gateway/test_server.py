@@ -178,8 +178,10 @@ class GatewayTests(unittest.TestCase):
         full_rows = [[formula], [r"1-\sin 3u"]]
         full = handwritten(candidates=[{"text": r"\begin{pmatrix}" + r"\\".join(row[0] for row in full_rows)
                                         + r"\end{pmatrix}", "rows": full_rows}])
+        fragment = handwritten(scratch_rows[0][0])
         for replies, expected in (((scalar,), "ready"), ((scratch, scalar), "ready"),
-                                  ((full,), "ready"), ((scratch, scratch), "clarify")):
+                                  ((full,), "ready"), ((scratch, full), "ready"),
+                                  ((scratch, scratch), "clarify"), ((scratch, fragment), "clarify")):
             with self.subTest(replies=replies):
                 self.upstream.replies = map(json.dumps, replies)
                 status, result = self.request("/answer-fields", payload, token)
@@ -498,6 +500,16 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", payload, token),
                          (200, {"status": "ready", "answers": [{"id": "s1", "value": first}, {"id": "s2", "value": second}]}))
         self.assertEqual(len(self.upstream.requests), 1)
+
+        fragments = handwritten(candidates=[
+            {"text": "39", "rows": [["39"]], "at": [817, 261]},
+            {"text": "55", "rows": [["55"]], "at": [23, 214]},
+            {"text": "16", "rows": [["16"]], "at": [23, 214]},
+        ], in_blanks={"s1": "39"})
+        self.upstream.replies = map(json.dumps, (fragments, reading))
+        self.assertEqual(self.request("/answer-fields", payload, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": first}, {"id": "s2", "value": second}]}))
+        self.assertIn("both sides of every fraction bar", self.upstream.requests[-1]["body"]["messages"][0]["content"])
 
         for bad_reading, box in (
             (reading, ["s1", 420, 247, 451, 354]),
