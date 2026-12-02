@@ -511,6 +511,16 @@ class GatewayTests(unittest.TestCase):
                          (200, {"status": "ready", "answers": [{"id": "s1", "value": first}, {"id": "s2", "value": second}]}))
         self.assertIn("both sides of every fraction bar", self.upstream.requests[-1]["body"]["messages"][0]["content"])
 
+        complete_fractions = {**handwritten(candidates=[
+            {"text": first, "rows": [["39"], ["16"]], "at": [817, 261]},
+            {"text": second, "rows": [["55"], ["16"]], "at": [23, 420]},
+        ], in_blanks={"s1": first}), "overlaps": ["s1"], "preferred": 0}
+        prior_calls = len(self.upstream.requests)
+        self.upstream.replies = map(json.dumps, (complete_fractions,))
+        self.assertEqual(self.request("/answer-fields", payload, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": first}, {"id": "s2", "value": second}]}))
+        self.assertEqual(len(self.upstream.requests), prior_calls + 1)
+
         for bad_reading, box in (
             (reading, ["s1", 420, 247, 451, 354]),
             (reading, ["s1", 815, 490, 845, 535]),
