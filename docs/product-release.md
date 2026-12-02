@@ -34,6 +34,8 @@ Windows 手动更新前，用候选源提交的 `src/main/update-worker.ps1 -Mod
 
 Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和归档目录清单。若原配置保存了登录会话，新版须能解密并读回该会话。只有路径、设置和归档均核对通过，更新器才登记安装成功。新版启动后再执行日常归档保留和联网登录检查。维护机验收仍须在应用界面确认登录与识别服务的实际状态。
 
+桌面程序支持 `--check-updates`，可后台启动并检查，也可将检查请求交给正在运行的实例。检查走原有发布渠道和下载校验，自动安装继续遵守用户设置和应用空闲状态。用 `node scripts/check-updates-cli-acceptance.cjs` 在隔离目录和回环发布源验证首次启动及已有实例的调用。
+
 GitHub 构建使用仓库自带的工作流，只读取公开输入。生产网关的部署凭据继续留在已授权的 Windows 维护机。该机可将 `scripts/maintenance-post-merge` 安装为本仓库的 Git `post-merge` 钩子；已有钩子时保留原行为并衔接。用 `git config --local annotationcapture.macHost <已有的SSH别名>` 接入 Mac mini。日常合并并快进同步本机 `main` 时，钩子调用 `scripts/after-main-sync.ps1` 对齐私有部署。维护机离线或正在使用应用时，可在恢复后重新运行这个入口。站点源码和公开下载页无需逐版本修改链接。
 
 可用 `python scripts/product_release.py plan` 查看本次发布的产品版本和受影响目标。公开工作流受运行器、网络或仓库权限阻塞时，在同一提交上执行工作流中的构建、打包、匿名验证和晋升命令。首次启用渠道时，从已有的公开 Release 初始化，需通过与后续版本相同的匿名文件验证。

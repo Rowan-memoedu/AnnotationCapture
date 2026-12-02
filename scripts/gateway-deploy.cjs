@@ -12,7 +12,9 @@ const {connection,remotePython}=require('./gateway-connection.cjs');
  const hashes={};
  for(const name of names){const target=path.join(staging,name);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(name,target);hashes[name]=crypto.createHash('sha256').update(fs.readFileSync(name)).digest('hex');}
  fs.writeFileSync(path.join(staging,'manifest.json'),JSON.stringify(hashes));
- const archive=path.join(artifacts,'gateway.tar.gz');execFileSync('tar',['-czf',archive,'-C',staging,...names,'manifest.json'],{windowsHide:true});
+ const archive=path.join(artifacts,'gateway.tar.gz');
+ const tar=path.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe');
+ execFileSync(tar,['-czf',archive,'-C',staging,...names,'manifest.json'],{windowsHide:true});
  const stage=`/tmp/annotationcapture-${id}`;
  console.log('GATEWAY_STAGE_CREATE');
  remotePython(`import json,os,pathlib,pwd,sys

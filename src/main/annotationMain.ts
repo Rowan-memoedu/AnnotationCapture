@@ -112,6 +112,8 @@ let pendingFormula:
       }
     | undefined;
 let updater: AnnotationUpdater;
+let updateCheckRequested = args["check-updates"] === true;
+let updateCheckReady = false;
 let retention: ArchiveRetention;
 let startup: AnnotationStartup;
 let captureWindow: BrowserWindow | null = null;
@@ -1108,6 +1110,13 @@ handle("refreshLogin", () => auth.refresh());
 handle("openPanel", () => showPanel());
 handle("quit", quitImmediately);
 handle("checkUpdates", () => updater.check());
+function requestUpdateCheck() {
+    if (!updateCheckReady) {
+        updateCheckRequested = true;
+        return;
+    }
+    void updater.check().catch(console.error);
+}
 handle("setAutoUpdate", (enabled) => updater.setEnabled(enabled));
 handle("setAutoStart", (enabled) => startup.setEnabled(enabled));
 handle("installUpdate", () => updater.install(true));
@@ -1132,6 +1141,10 @@ if (
 else {
     app.on("second-instance", (_event, argv) => {
         const incoming = minimist(argv.slice(1));
+        if (incoming["check-updates"] === true) {
+            requestUpdateCheck();
+            return;
+        }
         if (process.platform === "darwin" && incoming.quitForLocalUpdate) {
             const busy =
                 activeCapture ||
@@ -1324,6 +1337,7 @@ else {
         else if (
             !args.updateReceipt &&
             !args.background &&
+            args["check-updates"] !== true &&
             !(
                 process.platform === "darwin" &&
                 app.getLoginItemSettings().wasOpenedAtLogin
@@ -1340,6 +1354,8 @@ else {
                 if (!ready) return;
                 void startup.ensure();
                 updater.start();
+                updateCheckReady = true;
+                if (updateCheckRequested) requestUpdateCheck();
                 retention.start();
                 void auth.refresh();
             })

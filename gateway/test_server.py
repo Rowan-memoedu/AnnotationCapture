@@ -243,12 +243,17 @@ class GatewayTests(unittest.TestCase):
         fragments = handwritten(in_blanks={"s1": "w", "s2": "w"}, candidates=entries)
         reviewed = {**handwritten(candidates=[{"text": f"{upper}; {lower}", "rows": [[upper], [lower]]}]),
                     "overlaps": ["s1", "s2"]}
+        located = [{**item, "at": at} for item, at in zip(entries, ([283, 310], [245, 672]))]
+        partial_preferred = {**fragments, "candidates": located, "preferred": 0}
         boxes = [[key, x - 20, y - 25, x + 20, y + 25] for key, x, y in centers]
         payload = {"context": {"question": question, "fields": fields}, "png": png(), "fieldBoxes": boxes}
-        self.upstream.replies = map(json.dumps, (fragments, reviewed, fragments, fragments))
+        self.upstream.replies = map(json.dumps, (fragments, reviewed, fragments, fragments,
+                                                 partial_preferred, partial_preferred))
         self.assertEqual(self.request("/answer-fields", payload, token),
                          (200, {"status": "ready", "answers": [{"id": "s1", "value": upper}, {"id": "s2", "value": lower}]}))
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"],
+                         [{"id": "s1", "value": upper}, {"id": "s2", "value": lower}])
         for index in (1, 3):
             text, image = self.upstream.requests[index]["body"]["messages"][1]["content"]
             self.assertEqual(json.loads(text["text"])["previousReading"], fragments)
@@ -379,7 +384,8 @@ class GatewayTests(unittest.TestCase):
         upper, lower, scratch = r"e^{3u-2}", r"4e^{3u}", r"u^2+7"
         uncited = [{"text": value, "rows": [[value]]} for value in (lower, upper, scratch)]
         located = [{**item, "at": at} for item, at in zip(uncited, ([53, 410], [733, 110], [871, 749]))]
-        self.upstream.replies = map(json.dumps, (handwritten(candidates=uncited), handwritten(candidates=located)))
+        partly_preferred = {**handwritten(candidates=located), "preferred": 1}
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=uncited), partly_preferred, partly_preferred))
         status, result = self.request("/answer-fields", payload, token)
         self.assertEqual((status, result["status"]), (200, "ready"))
         self.assertEqual(result["answers"], [{"id": "s1", "value": upper}, {"id": "s2", "value": lower}])
@@ -389,6 +395,8 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(ink["image_url"]["url"], payload["png"])
         self.assertEqual(len(self.upstream.requests), 2)
         self.assertIn("reviewMs", result["trace"])
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], result["answers"])
+        self.assertEqual(len(self.upstream.requests), 3)
 
     def test_independent_candidate_sources_are_grounded_per_field(self):
         token = self.login()
