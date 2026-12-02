@@ -351,12 +351,24 @@ def grouped_pair(candidates):
     return cells if len(cells) == 2 and all(is_written_expression(cell) for cell in cells) else ()
 
 
-def match_staggered_pair(candidates, staggered, direct=None, original=()):
+def match_staggered_pair(candidates, staggered, direct=None, original=(), boxes=()):
     upper, lower, direction = staggered
     entries = [item for item in candidates if "at" in item and item["rows"] == [[item["text"]]]
                and is_written_expression(item["text"])]
+    anchored = collections.defaultdict(set)
+    if direct and len(direct) == 1:
+        for key, left, top, right, bottom in boxes:
+            if key not in direct:
+                continue
+            for item in entries:
+                x, y = item["at"]
+                if (left - 40 <= x <= right + 40 and top - 65 <= y <= bottom + 65
+                        and (item["text"] == direct[key] or same_written_value(item["text"], direct[key]))):
+                    anchored[key].add((item["text"], x, y))
     pairs = {(first["text"], second["text"]) for first in entries for second in entries
-             if second["at"][1] - first["at"][1] >= 35
+             if (second["at"][1] - first["at"][1] >= 35
+                 or (first["text"], *first["at"]) in anchored[upper]
+                 or (second["text"], *second["at"]) in anchored[lower])
              and direction * (first["at"][0] - second["at"][0]) > 120}
     if original:
         pairs = {ordered for pair in pairs for ordered in (original, original[::-1])
@@ -845,7 +857,7 @@ class Provider:
         original = grouped_pair(candidates) if staggered else ()
         guide_conflict = guides_may_contain_fragments(in_blanks, candidates, field_rows)
         missing_locations = (staggered and len(in_blanks) < len(empty) and (candidates or in_blanks)
-                             and not match_staggered_pair(candidates, staggered, in_blanks))
+                             and not match_staggered_pair(candidates, staggered, in_blanks, boxes=boxes))
         missing_component = component and not component_answer and (candidates or in_blanks)
         if guide_conflict or missing_locations or missing_component:
             timeout = deadline - time.monotonic()
@@ -914,7 +926,7 @@ class Provider:
                 direct.update(matched)
                 remaining.clear()
         if remaining and staggered:
-            matched = match_staggered_pair(candidates, staggered, direct, original)
+            matched = match_staggered_pair(candidates, staggered, direct, original, boxes)
             if not matched:
                 return POSITION_CLARIFY
             direct = {key: direct.get(key, matched[key]) for key in empty}

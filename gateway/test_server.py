@@ -482,6 +482,34 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(ink["image_url"]["url"], payload["png"])
         self.assertEqual(len(self.upstream.requests), 10)
 
+    def test_staggered_pair_uses_a_confirmed_guide_when_reported_vertical_order_is_wrong(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        centers = [["s1", 930, 110], ["s2", 70, 390]]
+        stem = "Enter the table result.\n<row><cell>[[s1]]</cell></row>\nThen enter the cumulative result.\n[[s2]]"
+        question = stem + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        context = {"question": question, "fields": fields}
+        first, second = r"\frac{39}{16}", r"\frac{55}{16}"
+        pair = [{"text": first, "rows": [[first]], "at": [817, 261]},
+                {"text": second, "rows": [[second]], "at": [23, 214]}]
+        reading = handwritten(candidates=pair, in_blanks={"s1": first})
+        self.upstream.replies = map(json.dumps, (reading,))
+        payload = {"context": context, "png": png(), "fieldBoxes": [["s1", 815, 247, 845, 354]]}
+        self.assertEqual(self.request("/answer-fields", payload, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": first}, {"id": "s2", "value": second}]}))
+        self.assertEqual(len(self.upstream.requests), 1)
+
+        for bad_reading, box in (
+            (reading, ["s1", 420, 247, 451, 354]),
+            (reading, ["s1", 815, 490, 845, 535]),
+            (handwritten(candidates=[*pair, {"text": "24", "rows": [["24"]], "at": [50, 610]}],
+                         in_blanks={"s1": first}), payload["fieldBoxes"][0]),
+        ):
+            self.upstream.replies = map(json.dumps, (bad_reading, bad_reading))
+            status, result = self.request("/answer-fields", {**payload, "fieldBoxes": [box]}, token)
+            self.assertEqual((status, result["status"]), (200, "clarify"))
+            self.assertNotIn("answers", result)
+
     def test_independent_candidate_sources_are_grounded_per_field(self):
         token = self.login()
         fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
