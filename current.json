@@ -38,8 +38,8 @@
     ]
   },
   "schema": 1,
-  "version": "0.10.22",
-  "source": "d88631a2052d189b68f2d35ea0e5fb0374313e98",
+  "version": "0.10.23",
+  "source": "3e02607155857008f34f03274940c98c539b210e",
   "whiteboard": {
     "source": "450049d73c198c76675a177824695204dbd9d253",
     "url": "https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/web/450049d73c198c76675a177824695204dbd9d253/whiteboard.html",
@@ -48,8 +48,8 @@
     "protocol": 1
   },
   "gateway": {
-    "source": "6d5ba08c39584fa5fd9a214b0731f5917ea77c3b",
-    "sha256": "ed7870f719a3849610427bdb02881c5180de490dc9bb5fa6bb2bdd6d9ec65b43",
-    "deploymentSha256": "7da122dd4820f27417c55ee0b1a2480df63393b87ff5ea71c049a49845102cfa"
+    "source": "3e02607155857008f34f03274940c98c539b210e",
+    "sha256": "1c7af02555b9cf80219de2d0ef7a22cae735126b0a49cd75bc902c578da3c795",
+    "deploymentSha256": "dde1a30884f385340066e19891b862436746ecd0cfb53e9de973a5dbd9aa807e"
   }
 }
