@@ -1115,6 +1115,8 @@ class Provider:
         fields = answer_object(self._formula_completion(
             png, COMPLETION_PROMPT, "Read the current line and suggest an append-only completion.",
             json_output=True, max_tokens=900))
+        if fields.get("type") == "json_object":
+            fields.pop("type")
         limits = {"previous": 400, "prefix": 400, "suffix": 400}
         if set(fields) != set(limits) or any(not isinstance(fields[key], str) for key in limits):
             raise ValueError("Invalid formula completion")

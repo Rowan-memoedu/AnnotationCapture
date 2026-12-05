@@ -753,7 +753,10 @@ class GatewayTests(unittest.TestCase):
             ("", "2+3=5", "", None),
             ("", "", "7", None),
         ):
-            self.upstream.content = json.dumps(dict(previous=previous, prefix=prefix, suffix=suffix))
+            fields = dict(previous=previous, prefix=prefix, suffix=suffix)
+            if calculation:
+                fields["type"] = "json_object"
+            self.upstream.content = json.dumps(fields)
             status, result = self.request("/recognize", payload, token)
             self.assertEqual((status, result["latex"], result["prefixLatex"], result["suffixLatex"], result.get("calculation")),
                              (200, previous, prefix, suffix if prefix else "", calculation))
