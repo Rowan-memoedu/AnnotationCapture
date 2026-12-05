@@ -79,6 +79,42 @@ async function ink(page, selector, origin) {
     }, origin);
 }
 
+async function checkClipboard(page, editor) {
+    await editor.getByRole("button", { name: "清屏", exact: true }).click();
+    const canvas = editor.locator("#board");
+    const { x, y } = await canvas.boundingBox();
+    const origin = [x + 200, y + 180];
+    await editor.getByRole("button", { name: "画笔", exact: true }).click();
+    await draw(page, origin, target);
+    await editor.getByRole("button", { name: "套索", exact: true }).click();
+    await draw(page, origin, [[[50, -20], [120, -20], [120, 70], [50, 70], [50, -20]]]);
+    const deleteSelection = editor.getByRole("button", { name: "删除所选", exact: true });
+    const paint = () => canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+    const bitmap = () => canvas.evaluate(layer => layer.toDataURL());
+    await paint();
+    assert.equal(await deleteSelection.isEnabled(), true);
+    const before = await bitmap();
+    await page.keyboard.press("Control+c");
+    assert.equal(await bitmap(), before);
+    await page.keyboard.press("Control+x");
+    await paint();
+    assert.equal(await deleteSelection.isDisabled(), true);
+    assert.notEqual(await bitmap(), before);
+    await page.keyboard.press("Control+v");
+    await paint();
+    assert.equal(await deleteSelection.isEnabled(), true);
+    assert.notEqual(await bitmap(), before);
+    await page.keyboard.press("Control+z");
+    await paint();
+    assert.equal(await deleteSelection.isDisabled(), true);
+    await page.keyboard.press("Control+Shift+z");
+    await paint();
+    assert.equal(await canvas.evaluate(layer => {
+        const pixels = layer.getContext("2d").getImageData(0, 0, layer.width, layer.height).data;
+        return pixels.some((value, index) => index % 4 === 1 && value < 100 && pixels[index - 1] > value + 40);
+    }), true);
+}
+
 async function checkSurface(page, selector, origin, pointerType, redo) {
     await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await draw(page, origin, neighbor, pointerType);
@@ -167,8 +203,29 @@ async function run() {
         await draw(board, [415, 320], target);
         await draw(board, [415, 320], [rub]);
         assert.ok((await ink(board, "#board", [415, 320])).target > 0);
+        await checkClipboard(board, board);
+        const website = process.env.ANNOTATION_WEB_EXPORT;
+        if (website) {
+            await board.goto("data:text/html,<!doctype html><html><body></body></html>");
+            await board.evaluate(source => {
+                const frame = document.createElement("iframe");
+                frame.sandbox = "allow-scripts";
+                frame.style.cssText = "width:100%;height:780px;border:0";
+                const channel = new MessageChannel();
+                channel.port1.onmessage = ({data}) => {
+                    if (data.ready === 1) document.body.dataset.editorReady = "true";
+                };
+                frame.addEventListener("load", () => frame.contentWindow.postMessage(
+                    {type: "annotation-whiteboard:v1"}, "*", [channel.port2]
+                ), {once: true});
+                frame.srcdoc = source;
+                document.body.append(frame);
+            }, fs.readFileSync(website, "utf8"));
+            await board.waitForFunction(() => document.body.dataset.editorReady === "true");
+            await checkClipboard(board, board.frameLocator("iframe"));
+        }
         assert.deepEqual(errors, []);
-        const report = { passed: true, adjacentStrokePreserved: true, capturePen: true, quickWhiteboardMouse: true, standaloneMouse: true, archive: true, undoRedo: true, disable: true, hardwarePenTested: false };
+        const report = { passed: true, adjacentStrokePreserved: true, capturePen: true, quickWhiteboardMouse: true, standaloneMouse: true, standaloneClipboard: true, websiteSandboxClipboard: !!website, archive: true, undoRedo: true, disable: true, hardwarePenTested: false };
         fs.writeFileSync(path.join(root, "scribble-desktop.json"), JSON.stringify(report, null, 2));
         console.log(JSON.stringify(report));
     } finally {

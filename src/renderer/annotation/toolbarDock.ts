@@ -6,24 +6,64 @@ type Edge = "left" | "right" | "top" | "bottom";
 const margin = 8;
 
 export function installToolbarDock(
-    toolbar: HTMLElement,
-    bars: HTMLElement[],
     options: HTMLElement,
+    captureBar: HTMLElement,
+    drawingBar: HTMLElement,
+    drawingTools: HTMLElement,
+    sizeBar: HTMLElement,
     setExpanded: (expanded: boolean) => void,
 ) {
-    const parts = [bars[1], bars[0], toolbar];
-    const controls = [...parts, ...bars.slice(2), options]
-        .map(({ id }) => id)
-        .join(" ");
+    const parts = [drawingBar, captureBar];
+    const controls = [...parts, sizeBar, options].map(({ id }) => id).join(" ");
     const dock = document.createElement("div");
     dock.id = "ac-docked-toolbar";
     document.body.append(dock);
-    const collapse = button(t("收起工具栏"))
-        .class("ac-button")
-        .attr({ id: "ac-collapse-tools" })
-        .addInto(toolbar).el;
+    function icon(
+        id: string,
+        label: string,
+        name: Parameters<typeof getImgUrl>[0],
+        parent: HTMLElement,
+    ) {
+        return button("")
+            .class("ac-tool-icon")
+            .attr({ id, title: label, ariaLabel: label })
+            .add(image(getImgUrl(name), "").class("icon"))
+            .addInto(parent).el;
+    }
+    const collapse = icon(
+        "ac-collapse-tools",
+        t("收起工具栏"),
+        "hide.svg",
+        drawingTools,
+    );
     collapse.setAttribute("aria-controls", controls);
-    collapse.setAttribute("aria-expanded", "true");
+    const hideSettings = icon(
+        "ac-collapse-settings",
+        t("收起设置栏"),
+        "down.svg",
+        options,
+    );
+    const showSettings = icon(
+        "ac-expand-settings",
+        t("展开设置栏"),
+        "setting.svg",
+        drawingTools,
+    );
+    for (const control of [hideSettings, showSettings])
+        control.setAttribute("aria-controls", options.id);
+    showSettings.setAttribute("aria-expanded", "false");
+    hideSettings.setAttribute("aria-expanded", "true");
+    showSettings.hidden = true;
+    hideSettings.onclick = (event) => {
+        options.hidden = true;
+        showSettings.hidden = false;
+        if (event.detail === 0) showSettings.focus({ preventScroll: true });
+    };
+    showSettings.onclick = (event) => {
+        options.hidden = false;
+        showSettings.hidden = true;
+        if (event.detail === 0) hideSettings.focus({ preventScroll: true });
+    };
     const label = t("展开工具栏");
     const ball = button("")
         .class("ac-button")
@@ -54,6 +94,7 @@ export function installToolbarDock(
         | undefined;
     let dragged = false;
     let docked = false;
+    let reposition = false;
     let frame: number | undefined;
     const size = 44;
 
@@ -94,6 +135,10 @@ export function installToolbarDock(
         const bottom = Math.max(margin, window.innerHeight - height - margin);
         dock.style.left = `${edge === "right" ? right : Math.min(x, right)}px`;
         dock.style.top = `${edge === "bottom" ? bottom : Math.min(y, bottom)}px`;
+        options.style.setProperty(
+            "--ac-settings-bottom",
+            `${edge === "bottom" ? height + 2 * margin : margin}px`,
+        );
     }
 
     ball.onpointerdown = (event) => {
@@ -133,20 +178,23 @@ export function installToolbarDock(
             cancelAnimationFrame(frame);
             frame = undefined;
         }
-        if (dragged) place(drag.left + drag.dx, drag.top + drag.dy, true);
+        if (dragged) {
+            reposition = true;
+            place(drag.left + drag.dx, drag.top + drag.dy, true);
+        }
         drag = undefined;
         delete ball.dataset.dragging;
     }
     ball.onpointerup = ball.onpointercancel = ball.onlostpointercapture = end;
     ball.onclick = (event) => {
         if (dragged && event.detail) return;
-        if (!docked) {
+        if (reposition && !docked) {
             dock.append(...parts);
             docked = true;
         }
-        dock.dataset.edge = edge;
+        if (docked) dock.dataset.edge = edge;
         setExpanded(true);
-        layout();
+        if (docked) layout();
         if (event.detail === 0) collapse.focus({ preventScroll: true });
     };
     collapse.onclick = (event) => {
@@ -154,7 +202,8 @@ export function installToolbarDock(
         if (event.detail === 0) ball.focus({ preventScroll: true });
     };
     window.addEventListener("resize", () => {
-        restorePosition();
+        if (reposition) restorePosition();
+        else place(x, y);
         if (docked && ball.hidden) layout();
     });
     new ResizeObserver(() => {
@@ -162,11 +211,18 @@ export function installToolbarDock(
     }).observe(dock);
 
     return (expanded: boolean) => {
-        for (const bar of [toolbar, ...bars, options]) {
+        if (!expanded && ball.hidden && !reposition) {
+            const anchor = collapse.getBoundingClientRect();
+            place(
+                anchor.left + (anchor.width - size) / 2,
+                anchor.top + (anchor.height - size) / 2,
+            );
+        }
+        for (const bar of [...parts, sizeBar, options]) {
             bar.classList.toggle("ac-toolbar-collapsed", !expanded);
             bar.inert = !expanded;
         }
         ball.hidden = expanded;
-        if (!expanded) restorePosition();
+        if (!expanded && reposition) restorePosition();
     };
 }

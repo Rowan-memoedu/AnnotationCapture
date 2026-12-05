@@ -1,7 +1,14 @@
 import { holdToShape, recognizeHeldShape } from "./holdShape";
-import { type Position, polylineMatchesLasso } from "./lassoGeometry";
+import {
+    type Bounds,
+    boundsOf,
+    overlaps,
+    type Position,
+    polylineMatchesLasso,
+} from "./lassoGeometry";
 import { type PressurePoint, pressurePreviewPath } from "./pressureGeometry";
 import { readScribble, scribbleTargets } from "./scribbleErase";
+import { selectionShortcut } from "./selectionShortcut";
 import {
     arrowPoints,
     bindToolHover,
@@ -40,6 +47,8 @@ let selected = new Set<number>();
 let selectionId = 0;
 let selectionPort: MessagePort | undefined;
 let selectionAnchor: Position | undefined;
+let selectionClipboard: Item[] = [];
+let selectionPasteCount = 0;
 let tool: Tool = "pen";
 let locked = false;
 let scribbleEnabled = true;
@@ -217,12 +226,12 @@ function select(next = new Set<number>()) {
     });
 }
 
-function update(next: Item[]) {
+function update(next: Item[], nextSelection?: Set<number>) {
     undo.push(items);
     if (undo.length > 80) undo.shift();
     redo.length = 0;
     items = next;
-    select();
+    select(nextSelection);
     render();
 }
 
@@ -421,26 +430,31 @@ function samples(item: Item): Position[] {
         : points;
 }
 
-function matching(boundary: Position[]) {
-    const xs = boundary.map(({ x }) => x),
-        ys = boundary.map(({ y }) => y);
-    const left = Math.min(...xs),
-        right = Math.max(...xs);
-    const top = Math.min(...ys),
-        bottom = Math.max(...ys);
+const selectionGeometry = new WeakMap<
+    Item,
+    { points: Position[]; bounds: Bounds }
+>();
+
+function matching(
+    boundary: Position[],
+    candidates: Iterable<number> = items.keys(),
+) {
+    const area = boundsOf(boundary);
     const result = new Set<number>();
-    items.forEach((item, index) => {
-        const points = samples(item);
+    for (const index of candidates) {
+        const item = items[index];
+        let geometry = selectionGeometry.get(item);
+        if (!geometry) {
+            const points = samples(item);
+            geometry = { points, bounds: boundsOf(points) };
+            selectionGeometry.set(item, geometry);
+        }
         if (
-            points.every((p) => p.x < left) ||
-            points.every((p) => p.x > right) ||
-            points.every((p) => p.y < top) ||
-            points.every((p) => p.y > bottom)
+            overlaps(area, geometry.bounds) &&
+            polylineMatchesLasso(geometry.points, boundary, "intersect")
         )
-            return;
-        if (polylineMatchesLasso(points, boundary, "intersect"))
             result.add(index);
-    });
+    }
     return result;
 }
 
@@ -559,13 +573,16 @@ board.addEventListener("pointerdown", (event) => {
             };
             return;
         }
-        const touched = matching([
-            { x: x - 20, y: y - 20 },
-            { x: x + 20, y: y - 20 },
-            { x: x + 20, y: y + 20 },
-            { x: x - 20, y: y + 20 },
-        ]);
-        if ([...selected].some((index) => touched.has(index))) {
+        const touched = matching(
+            [
+                { x: x - 20, y: y - 20 },
+                { x: x + 20, y: y - 20 },
+                { x: x + 20, y: y + 20 },
+                { x: x - 20, y: y + 20 },
+            ],
+            selected,
+        );
+        if (touched.size) {
             movement = { x: 0, y: 0 };
             return;
         }
@@ -721,7 +738,31 @@ function finishVertices() {
 board.addEventListener("dblclick", finishVertices);
 board.addEventListener("keydown", (event) => {
     if (locked) return;
-    if (event.key === "Delete") remove(selected);
+    const shortcut = selectionShortcut(event);
+    if (shortcut && tool === "lasso" && pointer === undefined) {
+        if (
+            !event.repeat &&
+            shortcut === "v" &&
+            selectionClipboard.length &&
+            items.length + selectionClipboard.length <= 1000
+        ) {
+            const start = items.length;
+            const distance = 12 * ++selectionPasteCount;
+            const inserted = selectionClipboard.map((item) =>
+                moved(item, { x: distance, y: distance }),
+            );
+            update(
+                [...items, ...inserted],
+                new Set(inserted.map((_, index) => start + index)),
+            );
+        } else if (!event.repeat && shortcut !== "v" && selected.size) {
+            selectionClipboard = items.filter((_, index) =>
+                selected.has(index),
+            );
+            selectionPasteCount = 0;
+            if (shortcut === "x") remove(selected);
+        }
+    } else if (event.key === "Delete") remove(selected);
     else if (event.key === "Enter" && vertices.length) finishVertices();
     else if (event.key === "Escape" && (selected.size || vertices.length)) {
         vertices = [];

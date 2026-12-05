@@ -136,19 +136,28 @@ export function annotationStyles() {
         ".ac-toolbar[hidden], .ac-toolbar [hidden]": {
             display: "none !important",
         },
-        "body > #ac-completion": {
-            bottom: "calc(20px + var(--ac-option-height, 0px))",
-        },
-        "#ac-tool-options": {
+        "#ac-completion": {
             left: "50%",
             right: "auto",
-            bottom: "8px",
+            bottom: "var(--ac-settings-bottom, 8px)",
             translate: "-50% 0",
             width: "max-content",
             maxWidth: "calc(100vw - 16px)",
             maxHeight: "30vh",
             overflow: "auto",
         },
+        "#ac-tool-options:not([hidden])": {
+            display: "contents",
+        },
+        "#ac-expand-settings[hidden]": { display: "none !important" },
+        "#ac-collapse-settings": {
+            marginInlineStart: "auto",
+            width: "36px",
+            height: "36px",
+            borderRadius: "6px",
+        },
+        "#ac-collapse-settings:hover": { background: "var(--hover-color)" },
+        "#ac-collapse-settings > .icon": { width: "16px", height: "16px" },
         ".ac-tool-fields": {
             display: "flex",
             flexWrap: "wrap",
@@ -222,7 +231,7 @@ export function annotationStyles() {
         "#ac-docked-toolbar[data-edge='right']": {
             flexDirection: "row-reverse",
         },
-        "#ac-docked-toolbar > :is(#tool_bar, #draw_bar, #ac-completion)": {
+        "#ac-docked-toolbar > :is(#tool_bar, #draw_bar)": {
             position: "relative",
             inset: "auto !important",
             height: "auto",
@@ -239,12 +248,6 @@ export function annotationStyles() {
                 flexWrap: "wrap",
                 width: "max-content",
                 maxWidth: "calc(100vw - 16px)",
-            },
-        "#ac-docked-toolbar:is([data-edge='left'], [data-edge='right']) #ac-completion":
-            {
-                flexDirection: "column",
-                alignItems: "stretch",
-                maxWidth: "min(260px, 45vw)",
             },
         ".ac-toolbar-group": {
             gap: "6px",
@@ -265,7 +268,7 @@ export function annotationStyles() {
                 color: "var(--font-color-emphasis)",
             },
         ".ac-toolbar p": { margin: "0" },
-        ".ac-toolbar > [role='status']": {
+        ".ac-toolbar > [role='status'], #ac-tool-options > [role='status']": {
             flexBasis: "100%",
             maxWidth: "60ch",
             fontSize: "12px",
@@ -273,9 +276,10 @@ export function annotationStyles() {
             padding: "0 4px",
             order: "2",
         },
-        ".ac-toolbar > [role='status']:empty, #ac-pen-width:empty": {
-            display: "none",
-        },
+        ".ac-toolbar > [role='status']:empty, #ac-tool-options > [role='status']:empty, #ac-pen-width:empty":
+            {
+                display: "none",
+            },
         "#ac-pen-width": {
             fontVariantNumeric: "tabular-nums",
             whiteSpace: "nowrap",

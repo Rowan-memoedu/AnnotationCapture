@@ -283,8 +283,28 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     await page.screenshot({ path: path.join(root, 'automatic-whiteboard.png') });
     checks.push('auto-open adds fixed board beneath completed ink and preserves a stroke in progress');
 
-    await page.locator('#ac-collapse-tools').click();
     const ball = page.locator('#ac-toolbar-ball');
+    const settings = page.locator('#ac-completion');
+    const drawingToolbar = page.locator('#draw_bar');
+    const collapse = page.locator('#ac-collapse-tools');
+    await settings.locator('#ac-collapse-settings').click();
+    assert.equal(await settings.isHidden(), true);
+    assert.equal(await drawingToolbar.isVisible(), true);
+    assert.equal(await ball.isHidden(), true);
+    const originalToolbar = await drawingToolbar.boundingBox();
+    const originalAnchor = await collapse.boundingBox();
+    await collapse.click();
+    const initialBall = await ball.boundingBox();
+    assert.ok(Math.abs(initialBall.x + initialBall.width / 2 - originalAnchor.x - originalAnchor.width / 2) < 30);
+    assert.ok(Math.abs(initialBall.y + initialBall.height / 2 - originalAnchor.y - originalAnchor.height / 2) < 30);
+    await ball.click();
+    assert.deepEqual(await drawingToolbar.boundingBox(), originalToolbar);
+    assert.equal(await settings.isHidden(), true);
+    await page.locator('#ac-expand-settings').click();
+    assert.equal(await settings.isVisible(), true);
+    assert.equal(await page.locator('body > .ac-toolbar:visible').count(), 1);
+    await collapse.click();
+    checks.push('the settings bar collapses independently and an undragged ball restores both the toolbar position and settings state');
     const viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
     const centerOfBall = async () => {
         const b = await ball.boundingBox();

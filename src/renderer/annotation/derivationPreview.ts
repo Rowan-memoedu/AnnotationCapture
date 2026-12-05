@@ -30,17 +30,17 @@ export function installDerivationPreview(
     beforeWrite: () => void,
     history: () => void,
 ) {
-    const hint = t("在上一行等式下方写出下一行开头，点按预览补全");
-    const reading = t("正在读取两行公式…");
+    const hint = t("停笔后自动补全，点按预览写入");
+    const reading = t("正在识别并补全公式…");
     const acceptLabel = t("点按写入补全");
-    const toggle = button(t("推导补全")).el;
+    const toggle = button(t("自动补全")).el;
     toggle.id = "ac-derivation-toggle";
     toggle.className = "ac-button";
     toggle.title = hint;
     const enabled = () => toggle.getAttribute("aria-pressed") === "true";
     toggle.setAttribute(
         "aria-pressed",
-        String(localStorage.getItem("ac-derivation-enabled") === "true"),
+        String(localStorage.getItem("ac-derivation-enabled") !== "false"),
     );
     actions.append(toggle);
     const preview = button("").el;
@@ -145,43 +145,38 @@ export function installDerivationPreview(
                 (o.acFormula || o.type.toLowerCase() === "path"),
         );
         const rows = derivationRows(items, latest);
-        if (
-            !rows ||
-            !contains(area(), rows.previous.box) ||
-            !contains(area(), rows.current.box)
-        )
-            return;
+        if (!rows || !contains(area(), rows.current.box)) return;
         const fingerprint = (objects: InkObject[]) =>
             JSON.stringify(objects.map((o) => o.toObject()));
-        const source = rows.previous,
-            prefix = rows.current;
-        const sourceKey = fingerprint(source.objects),
-            prefixKey = fingerprint(prefix.objects);
+        const prefix = rows.current;
+        const context = rows.context.filter(({ box }) => contains(area(), box));
+        const objects = [...context, prefix].flatMap(({ objects }) => objects);
+        const bounds = context.reduce(
+            (box, row) => unionBox(box, row.box),
+            prefix.box,
+        );
+        const sourceKey = fingerprint(objects);
         const valid = () =>
             stamp === revision &&
-            contains(area(), source.box) &&
-            contains(area(), prefix.box) &&
-            fingerprint(source.objects) === sourceKey &&
-            fingerprint(prefix.objects) === prefixKey;
+            contains(area(), bounds) &&
+            fingerprint(objects) === sourceKey;
         const id = crypto.randomUUID();
         status.textContent = reading;
         try {
-            const png = await formulaInkPng(
-                canvas,
-                [...source.objects, ...prefix.objects],
-                unionBox(source.box, prefix.box),
-            );
+            const png = await formulaInkPng(canvas, objects, bounds);
             if (stamp !== revision) return;
             request = id;
-            const pair = await invoke("inkRecognize", id, png, "derivation");
+            const pair = await invoke("inkRecognize", id, png, "completion");
             if (request === id) request = undefined;
             const written = pair.prefixLatex;
             if (!valid() || !written) return;
-            const previous =
-                (source.objects.length === 1 &&
-                    source.objects[0].acFormula?.latex) ||
-                pair.latex;
-            const suffix = await invoke("derivationSuffix", previous, written);
+            const suffix =
+                (await invoke(
+                    "derivationSuffix",
+                    pair.latex,
+                    written,
+                    pair.calculation,
+                )) || pair.suffixLatex;
             if (!suffix || !valid()) return;
             const color = formulaColor(latest);
             const chosenFont = font();
@@ -234,12 +229,12 @@ export function installDerivationPreview(
                 color,
                 source: [],
             };
-            const bounds = group.getBoundingRect();
+            const suggestionBounds = group.getBoundingRect();
             Object.assign(preview.style, {
-                left: `${bounds.left}px`,
-                top: `${bounds.top}px`,
-                width: `${bounds.width}px`,
-                height: `${bounds.height}px`,
+                left: `${suggestionBounds.left}px`,
+                top: `${suggestionBounds.top}px`,
+                width: `${suggestionBounds.width}px`,
+                height: `${suggestionBounds.height}px`,
             });
             preview.replaceChildren(group.toCanvasElement());
             preview.setAttribute("aria-label", `${acceptLabel} ${suffix}`);

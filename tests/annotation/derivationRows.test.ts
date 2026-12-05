@@ -20,20 +20,24 @@ describe("adjacent handwritten derivation lines", () => {
             stroke(72, 136, 21, 22),
         ];
         const pair = derivationRows([...source, ...prefix], prefix[2]);
-        expect(pair?.previous.objects).toEqual(source);
+        expect(pair?.context.at(-1)?.objects).toEqual(source);
         expect(pair?.current.objects).toEqual(prefix);
     });
 
-    it("prefers the adjacent equation and excludes distant columns and unrelated older strokes", () => {
+    it("keeps nearby preceding rows and still reads the current line on its own", () => {
         const older = stroke(20, 10, 130, 24);
         const equation = stroke(22, 76, 135, 25);
         const prefix = stroke(24, 126, 38, 26);
         expect(
-            derivationRows([older, equation, prefix], prefix)?.previous.objects,
-        ).toEqual([equation]);
+            derivationRows([older, equation, prefix], prefix)?.context.map(
+                (row) => row.objects,
+            ),
+        ).toEqual([[older], [equation]]);
         const column = stroke(410, 123, 40, 24);
-        expect(derivationRows([equation, column], column)).toBeUndefined();
+        expect(derivationRows([equation, column], column)?.context).toEqual([]);
         expect(derivationRows([older, prefix], older)).toBeUndefined();
-        expect(derivationRows([equation], equation)).toBeUndefined();
+        expect(derivationRows([equation], equation)?.current.objects).toEqual([
+            equation,
+        ]);
     });
 });

@@ -83,9 +83,13 @@ async function main() {
         ipcMain.removeHandler('annotation:inkRecognize');
         ipcMain.handle('annotation:inkRecognize', async (_e, _id, png, mode) => {
             const { width, height } = nativeImage.createFromDataURL(png).getSize();
-            if (mode !== 'derivation' || width / height > 3 || width <= height) throw Error('Expected two lines of ink');
-            globalThis.derivationReads.push(mode);
+            if (mode !== 'completion') throw Error('Expected automatic formula completion');
+            globalThis.derivationReads.push({ width, height });
             await new Promise(resolve => setTimeout(resolve, 500));
+            if (globalThis.completionFixture === 'single')
+                return { latex: '', prefixLatex: '2+4=', suffixLatex: '9', calculation: '2+4', model: 'fixture' };
+            if (globalThis.completionFixture === 'third')
+                return { latex: '(x+1)^2', prefixLatex: 'x^2+2x+', suffixLatex: '1', model: 'fixture' };
             return { latex: '2x+4=7', prefixLatex: 'x+', model: 'fixture' };
         });
     }, live);
@@ -103,7 +107,8 @@ async function main() {
         assert.equal(actual, expected, `${previous} / ${prefix}`);
     }
     result.checks.push('real bundled calculator, exact fractions, ambiguous and unsupported prefixes, zero divisor');
-    async function open(dotted = false) {
+    async function open({ dotted = false, firstLine = false } = {}) {
+        if (!live) await app.evaluate((_electron, fixture) => { globalThis.completionFixture = fixture; }, firstLine ? 'single' : 'pair');
         const opened = app.waitForEvent('window');
         await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
         const page = await opened;
@@ -121,12 +126,12 @@ async function main() {
             await stroke(page, [[x + 92, y + 12], [x + 180, y + 12]]);
             await write(page, '0.5', x + 94, y + 22);
             await write(page, '=7', x + 196, y);
-        } else await write(page, '2x+4=7', x, y);
+        } else if (!firstLine) await write(page, '2x+4=7', x, y);
         await page.locator('#ac-formula-pen').click();
         const toggle = page.locator('#ac-derivation-toggle');
-        if (await toggle.getAttribute('aria-pressed') === 'false') await toggle.click();
-        const nextY = y + (dotted ? 104 : 70);
-        await write(page, dotted ? 'v+' : 'x+', x, nextY);
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+        const nextY = y + (firstLine ? 0 : dotted ? 104 : 70);
+        await write(page, firstLine ? '2+4=' : dotted ? 'v+' : 'x+', x, nextY);
         if (dotted) await stroke(page, [[x + 9, nextY - 5], [x + 10, nextY - 4]]);
         return { page, x, y: nextY, ghost: page.locator('#ac-derivation-preview') };
     }
@@ -172,8 +177,14 @@ async function main() {
     assert.deepEqual(objects.filter(o => o.acFormula).map(o => o.acFormula.latex), ['2=\\frac{7}{2}']);
     assert.equal(objects.filter(o => o.acInk).length, 4);
     result.checks.push('two rows of freehand ink, suffix-only preview, physical pen tap, original pixels after undo, redo and archive');
+    const single = await open({ firstLine: true });
+    await single.ghost.waitFor({ timeout: 60000 });
+    assert.match(await single.ghost.getAttribute('aria-label'), / 6$/);
+    assert.ok((await single.ghost.boundingBox()).x > single.x + 110);
+    await finish(single.page);
+    result.checks.push('single-line pause with trailing equals places the exact calculation after the equals sign');
     if (live) {
-        const dotted = await open(true);
+        const dotted = await open({ dotted: true });
         const beginning = Date.now();
         await dotted.ghost.waitFor({ timeout: 60000 });
         result.dottedPauseToPreviewMs = Date.now() - beginning;
@@ -188,6 +199,16 @@ async function main() {
         assert.equal(unaccepted.filter(o => o.acFormula).length, 0);
         result.checks.push('live dotted variable, stacked decimal denominator and unaccepted preview on exit');
     } else {
+        const later = await open();
+        await later.ghost.waitFor();
+        await app.evaluate(() => { globalThis.completionFixture = 'third'; });
+        await write(later.page, 'x+', later.x, later.y + 70);
+        await later.page.waitForFunction(() => document.querySelector('#ac-derivation-preview').getAttribute('aria-label')?.endsWith(' 1'));
+        assert.ok(await later.ghost.isVisible());
+        assert.equal((await finish(later.page)).filter(o => o.acFormula).length, 0);
+        const crops = await app.evaluate(() => globalThis.derivationReads);
+        assert.ok(crops[0].height > crops[1].height && crops.at(-1).height > crops[0].height, JSON.stringify(crops));
+        result.checks.push('third line triggers a fresh suggestion using preceding rows');
         const second = await open();
         await second.ghost.waitFor();
         const box = await second.ghost.boundingBox();

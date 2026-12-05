@@ -133,6 +133,7 @@ export const outputFormats = [
     "mermaid",
 ] as const;
 export type OutputFormat = (typeof outputFormats)[number];
+export type InkRecognitionMode = "derivation" | "completion";
 export const outputFormatLabels = {
     auto: "自动判断（公式用 $）",
     text: "普通文字",
@@ -411,9 +412,19 @@ export type AnnotationMessages = {
     inkRecognize: (
         id: string,
         png: string,
-        mode?: "derivation",
-    ) => { latex: string; model: string; prefixLatex?: string };
-    derivationSuffix: (previous: string, prefix: string) => string | null;
+        mode?: InkRecognitionMode,
+    ) => {
+        latex: string;
+        model: string;
+        prefixLatex?: string;
+        suffixLatex?: string;
+        calculation?: string;
+    };
+    derivationSuffix: (
+        previous: string,
+        prefix: string,
+        calculation?: string,
+    ) => string | null;
     inkCancel: (id: string) => void;
     typeset: (latex: string, font: FormulaFont, color: string) => string;
     screenshots: () => ScreenFrame[];
