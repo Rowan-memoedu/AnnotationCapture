@@ -8,6 +8,8 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
+import tempfile
 import time
 import urllib.request
 
@@ -22,6 +24,26 @@ def healthy(url):
             return response.status == 200 and json.load(response).get("status") == "ok"
     except (OSError, ValueError):
         return False
+
+
+def install_algebra(stage, app):
+    requirements = stage / "gateway/algebra-requirements.txt"
+    digest = hashlib.sha256(requirements.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    root = app / "algebra-dependencies"
+    root.mkdir(parents=True, exist_ok=True)
+    if root.is_symlink() or (root / digest).is_symlink():
+        raise ValueError("Managed algebra dependencies must not be symlinks")
+    root.chmod(0o755)
+    destination = root / digest
+    if not destination.is_dir():
+        with tempfile.TemporaryDirectory(prefix=".install-", dir=root) as work:
+            site = Path(work) / "site"
+            run(sys.executable, "-m", "pip", "--disable-pip-version-check", "install", "--no-index",
+                "--find-links", str(stage / "wheels"), "--require-hashes", "--no-compile",
+                "--target", str(site), "-r", str(requirements))
+            site.chmod(0o755)
+            site.rename(destination)
+    return destination
 
 
 def main():
@@ -46,7 +68,10 @@ def main():
         probe.close()
         if occupied:
             raise RuntimeError("Gateway port is occupied")
-    result = subprocess.run(["python3", "-m", "unittest", "discover", "-s", str(stage / "gateway"), "-p", "test_*.py"], capture_output=True, text=True)
+    algebra = install_algebra(stage, app)
+    test_env = {**os.environ, "ANNOTATION_ALGEBRA_DEPENDENCIES": str(algebra)}
+    result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(stage / "gateway"), "-p", "test_*.py"],
+                            env=test_env, capture_output=True, text=True)
     (stage / "tests.log").write_text(result.stdout + result.stderr)
     if result.returncode:
         raise RuntimeError("Linux gateway tests failed")
@@ -71,7 +96,9 @@ def main():
     unit = Path("/etc/systemd/system/annotationcapture.service")
     snippet = Path("/etc/nginx/snippets/annotationcapture.conf")
     original_nginx = nginx.read_bytes()
-    destinations = {app / "gateway/server.py": stage / "gateway/server.py", unit: stage / "gateway/annotationcapture.service", snippet: stage / "gateway/nginx-location.conf"}
+    gateway_files = ("server.py", "equation_solver.py", "algebra-requirements.txt")
+    destinations = {app / "gateway" / name: stage / "gateway" / name for name in gateway_files}
+    destinations.update({unit: stage / "gateway/annotationcapture.service", snippet: stage / "gateway/nginx-location.conf"})
     previous = {str(target): target.read_bytes() if target.exists() else None for target in destinations}
     stamp = app / "gateway/deployment.sha256"
     if stamp.is_symlink():
@@ -83,6 +110,11 @@ def main():
                 raise RuntimeError("Managed file must not be a symlink")
             shutil.copyfile(source, target)
             target.chmod(0o644)
+        result = subprocess.run(["runuser", "-u", "annotationcapture", "--", sys.executable, "-I",
+                                 str(app / "gateway/equation_solver.py")], input='["a+b=7","a-b=1"]',
+                                check=True, capture_output=True, text=True, timeout=8)
+        if json.loads(result.stdout) != ["a=4", "b=3"]:
+            raise RuntimeError("Installed algebra solver did not pass its isolated check")
         # Record the installed files and the installer that applied them before restarting the service.
         deployed = {source.relative_to(stage).as_posix(): target for target, source in destinations.items()}
         deployed["gateway/install.py"] = Path(__file__)

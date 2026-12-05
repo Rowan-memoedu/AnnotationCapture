@@ -156,7 +156,7 @@ Mac 版首批支持 Apple Silicon。维护机从同一源提交生成本机验�
 
 `Calculator` 和 `Calculator（含 CAS）` 输出精确结果，例如 `1/3` 和 `cos(1/3)`。独立的「Calculate（保留小数）」先做 CAS 化简，再对可计算的结果舍入。「设置 → 计算器小数位数」可设为 0–14，默认最多保留三位。
 
-普通选区识别和「提交 → CAS 化简」共用代入功能。圈选表达式和以「其中」等文字写出的条件后，可以直接代入 `a=3`，也可以先从 `4=1+a` 这类仅含一个未知量的线性等式求得 `a=3`，再化简表达式。CAS 输出只显示化简式，代入造成除零时会提示检查表达式。
+普通选区识别和「提交 → CAS 化简」共用代入功能。圈选表达式和以「其中」等文字写出的条件后，可以直接代入 `a=3`，也可以联立 `a+b=7`、`a-b=1` 求出 `a=4`、`b=3`。单变量多项式、分式、根式和多变量多项式或分式方程组也可用于代入。可以写 `a>0` 这样的约束来筛选实数解。条件仍有多解、无解或无法得到唯一的精确值时，工具会提示复核。CAS 输出只显示化简式。
 
 当前提供 Math Academy 站点适配。开发新的站点适配器参见[网页填答开发说明](docs/browser-answers.md)。
 
@@ -263,7 +263,7 @@ pnpm run release:win
 
 `scripts/capture-modes-acceptance.cjs` 核对两种入口、默认画笔及归档像素；`scripts/invite-login-acceptance.cjs` 验证真实网关登录、重启、多设备及单用户撤销；`scripts/ui-acceptance.cjs` 验证真实截图、绘画、归档与未登录状态；`scripts/edge-acceptance.cjs` 验证最后一笔、撤销重做、橡皮擦、保存失败、选区取消、文字编辑和 100%/150%/200% 显示缩放。`scripts/live-ocr-acceptance.cjs` 通过私密的 `ANNOTATION_INVITE_FILE` 登录，使用统一 API 做四个真实笔迹样例；客户端无需上游密钥。
 
-脚本需要 Playwright，可通过 `PLAYWRIGHT_MODULE` 指向模块目录；实际使用软件不需要 Playwright。设置 `ANNOTATION_EXE` 可针对打包后的程序执行相同验收。`pnpm run test:gateway` 运行隔离网关测试，使用本机假上游验证协议与权限，不计为真实模型识别通过。
+脚本需要 Playwright，可通过 `PLAYWRIGHT_MODULE` 指向模块目录；实际使用软件不需要 Playwright。设置 `ANNOTATION_EXE` 可针对打包后的程序执行相同验收。在网关的 Python 虚拟环境中先运行 `python -m pip install --require-hashes -r gateway/algebra-requirements.txt`，再用 `pnpm run test:gateway` 运行隔离网关测试。该测试用假上游验证协议、权限和条件求解。
 
 `node scripts/pressure-acceptance.cjs` 核对压感、鼠标交替书写、指针捕获失败、非主数位笔指针以及漏落笔或抬笔时的同窗口恢复。
 

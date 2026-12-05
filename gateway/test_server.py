@@ -67,14 +67,14 @@ class GatewayTests(unittest.TestCase):
             server.server_close()
         self.temporary.cleanup()
 
-    def request(self, route, value=None, token=None):
+    def request(self, route, value=None, token=None, timeout=5):
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
         request = urllib.request.Request("http://127.0.0.1:" + str(self.gateway.server_port) + route,
                                          data=json.dumps(value).encode() if value is not None else None, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=5) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.status, json.load(response)
         except urllib.error.HTTPError as error:
             with error:
@@ -687,6 +687,7 @@ class GatewayTests(unittest.TestCase):
             (r"\begin{gathered}3\begin{pmatrix}a\\2\end{pmatrix}\\a=4\end{gathered}", "3*[[a],[2]];a=4"),
             (r"\begin{gathered}y=\frac{3}{8}+Be^{-t}\\\text{其中 }\frac{1}{8}=\frac{3}{8}+B\end{gathered}",
              "y=((3)/(8))+B*e^(-t);B=-1/4"),
+            (r"a+t,\text{其中} a^3=8", "a+t;a=2"),
         )
         for written, expected in examples:
             with self.subTest(written=written):
@@ -735,6 +736,46 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual((status, result), (200, {"status": "ready", "answers": [
                     {"id": "s1", "value": value, "calculation": "a+t;a=3"},
                 ]}))
+
+    def test_calculator_modes_share_exact_algebraic_conditions(self):
+        tokens = [self.login(), self.login(self.bob)]
+        fields = [{"id": "s1", "format": "latex", "current": ""}]
+        payload = {"context": {"question": "Enter the expression.\n[[s1]]", "fields": fields},
+                   "png": png(), "includeCalculation": True}
+        cases = (
+            ("a+b", ["a+b=7", "a-b=1"], "a+b;a=4;b=3"),
+            ("a+b", ["a=b+1", "b=7-a"], "a+b;a=4;b=3"),
+            ("a+b", ["a^2+b^2=25", "a-b=1", "0<a<5"], "a+b;a=4;b=3"),
+            ("a+b", [r"\frac{1}{a}+\frac{1}{b}=\frac{5}{6}", "a-b=1", "b>0"], "a+b;a=3;b=2"),
+            ("a+t", ["a^3=8"], "a+t;a=2"),
+            ("a+t", ["a^2=2", "a>0"], "a+t;a=sqrt(2)"),
+            ("a+t", [r"\sqrt{a}=a-2"], "a+t;a=4"),
+            ("a+t", ["a^2=9"], None),
+            ("a+b", ["a+b=7"], None),
+            ("a+t", [r"\frac{a-1}{a-1}=a"], None),
+            ("a+t", ["a=1", "a>2"], None),
+        )
+        for index, (expression, rows, expected) in enumerate(cases):
+            token = tokens[index // 6]
+            with self.subTest(conditions=rows):
+                self.upstream.content = json.dumps({"candidates": [{
+                    "text": expression, "rows": [[expression]], "conditions": rows,
+                }], "preferred": 0})
+                status, result = self.request("/answer-fields", payload, token, timeout=10)
+                self.assertEqual(status, 200)
+                if expected is None:
+                    self.assertEqual(result["status"], "clarify")
+                else:
+                    self.assertEqual(result["status"], "ready", result)
+                    self.assertEqual(result["answers"][0]["calculation"], expected)
+                self.upstream.content = r"\begin{gathered}" + r"\\".join([expression, *rows]) + r"\end{gathered}"
+                status, result = self.request("/recognize", {"png": png(), "outputFormat": "calculator",
+                                                              "formulaMode": "shared"}, token, timeout=10)
+                self.assertEqual(status, 200)
+                if expected is None:
+                    self.assertFalse(result["calculatorSupported"])
+                else:
+                    self.assertEqual(result["latex"], expected)
 
     def test_matrix_notation_preserves_rows_columns_and_cell_structure(self):
         cases = {

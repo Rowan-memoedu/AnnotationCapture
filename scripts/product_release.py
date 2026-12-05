@@ -20,7 +20,10 @@ API = "https://api.github.com/repos/" + REPO
 SHA = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 ROOT = Path(__file__).resolve().parents[1]
-GATEWAY_FILES = ("gateway/annotationcapture.service", "gateway/install.py", "gateway/nginx-location.conf", "gateway/server.py")
+GATEWAY_FILES = ("gateway/algebra-requirements.txt", "gateway/annotationcapture.service", "gateway/equation_solver.py",
+                 "gateway/install.py", "gateway/nginx-location.conf", "gateway/server.py")
+RELEASE_TOOLS = {"scripts/after-main-sync.ps1", "scripts/gateway-deploy.cjs", "scripts/product_release.py",
+                 "scripts/test_product_release.py"}
 
 
 def run(*args, data=None, env=None):
@@ -50,7 +53,10 @@ def file_sha256(path):
 
 def gateway_identity(source):
     digest = hashlib.sha256()
+    tracked = set(git("ls-tree", "-r", "--name-only", source, "--", "gateway").splitlines())
     for name in GATEWAY_FILES:
+        if name not in tracked:
+            continue
         content = run("git", "show", source + ":" + name).replace(b"\r\n", b"\n")
         checksum = hashlib.sha256(content)
         digest.update(name.encode() + b"\0" + checksum.digest())
@@ -110,7 +116,7 @@ def plan():
         changes = git("diff", "--name-only", "--no-renames", prior["source"], source).splitlines()
     gateway = any(f in GATEWAY_FILES for f in changes)
     desktop = not prior or any(not f.startswith(("gateway/", "docs/", ".github/", "tests/"))
-                               and f not in {"AGENTS.md","CONTRIBUTING.md"} and not f.endswith(".md")
+                               and f not in RELEASE_TOOLS and f not in {"AGENTS.md","CONTRIBUTING.md"} and not f.endswith(".md")
                                for f in changes)
     if "docs/release-channel.mjs" in changes:
         desktop = True

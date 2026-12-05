@@ -11,7 +11,6 @@ if ($plan.gateway) {
     $inputs = @('gateway', 'scripts/gateway-deploy.cjs', 'scripts/gateway-connection.cjs')
     if (git status --porcelain -- @inputs) { throw 'The gateway source or its deployment scripts have local changes.' }
     if ((python scripts/verify_gateway_release.py $revision --state) -ne 'ready') {
-        npm run test:gateway
         node scripts/gateway-deploy.cjs
     }
     python scripts/verify_gateway_release.py $revision
