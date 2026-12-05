@@ -1,3 +1,4 @@
+import { holdToShape, recognizeHeldShape } from "./holdShape";
 import { type Position, polylineMatchesLasso } from "./lassoGeometry";
 import { type PressurePoint, pressurePreviewPath } from "./pressureGeometry";
 import { readScribble, scribbleTargets } from "./scribbleErase";
@@ -42,6 +43,8 @@ let selectionAnchor: Position | undefined;
 let tool: Tool = "pen";
 let locked = false;
 let scribbleEnabled = true;
+let holdShapeEnabled = true;
+let snapped: Stroke | undefined;
 let pointer: number | undefined;
 let strokeStartedAt = 0;
 let stroke: Stroke | undefined;
@@ -51,6 +54,21 @@ let start: Position | undefined;
 let movement: Position | undefined;
 let resizing: Resize | undefined;
 let frame = 0;
+const shapeHold = holdToShape(() => {
+    if (!holdShapeEnabled || stroke?.kind !== "pen") return;
+    const fitted = recognizeHeldShape(
+        stroke.points,
+        board.width / board.getBoundingClientRect().width,
+    );
+    if (!fitted) return;
+    snapped = {
+        kind: "pen",
+        color: stroke.color,
+        width: stroke.width,
+        points: fitted.points,
+    };
+    render();
+});
 const english =
     document.documentElement.lang === "en" ||
     new URL(location.href).searchParams.get("lang") === "en";
@@ -141,6 +159,11 @@ const scribbleButton = button("涂抹删除", "Scribble to erase", () => {
     scribbleButton.setAttribute("aria-pressed", String(scribbleEnabled));
 });
 scribbleButton.setAttribute("aria-pressed", String(scribbleEnabled));
+const holdButton = button("长按规整形状", "Hold to snap shapes", () => {
+    holdShapeEnabled = !holdShapeEnabled;
+    holdButton.setAttribute("aria-pressed", String(holdShapeEnabled));
+});
+holdButton.setAttribute("aria-pressed", String(holdShapeEnabled));
 const deleteButton = button("删除所选", "Delete selection", () =>
     remove(selected),
 );
@@ -302,7 +325,8 @@ function paint(guides = true) {
             width: Number(width.value),
             points: vertices,
         });
-    if (stroke) draw(stroke);
+    const ink = snapped ?? stroke;
+    if (ink) draw(ink);
     if (!polygon.length) return;
     context.beginPath();
     for (const point of polygon) context.lineTo(point.x, point.y);
@@ -556,6 +580,13 @@ board.addEventListener("pointerdown", (event) => {
             ...(tool === "pen" &&
                 event.pointerType === "pen" && { pressure: true as const }),
         };
+    if (
+        tool === "pen" &&
+        holdShapeEnabled &&
+        !event.shiftKey &&
+        (event.pointerType === "pen" || event.pointerType === "mouse")
+    )
+        shapeHold.move(event);
     render();
 });
 board.addEventListener("pointermove", (event) => {
@@ -570,14 +601,23 @@ board.addEventListener("pointermove", (event) => {
             Math.max(1, dx * dx + dy * dy);
         resizing.factor = Math.min(5, Math.max(0.2, 1 + change));
     } else if (movement) movement = { x: p[0] - start.x, y: p[1] - start.y };
-    else if (stroke?.kind === "pen" && stroke.points.length < 6000) {
+    else if (stroke?.kind === "pen") {
+        const holding =
+            holdShapeEnabled &&
+            !event.shiftKey &&
+            (event.pointerType === "pen" || event.pointerType === "mouse");
+        const moved = holding && shapeHold.move(event);
+        if (!holding) shapeHold.clear();
+        if (snapped && holding && !moved) return;
+        snapped = undefined;
+        if (stroke.points.length >= 6000) return;
         const events = event.getCoalescedEvents?.();
         stroke.points.push(
             ...(events?.length ? events : [event])
                 .slice(0, 6000 - stroke.points.length)
                 .map(point),
         );
-    } else if (stroke && stroke.kind !== "pen") stroke.points[1] = p;
+    } else if (stroke) stroke.points[1] = p;
     else if (polygon.length < 512 && polygon.length) {
         const last = polygon.at(-1)!;
         if (Math.hypot(last.x - p[0], last.y - p[1]) >= 3)
@@ -586,11 +626,15 @@ board.addEventListener("pointermove", (event) => {
     render();
 });
 function end(commit: boolean, duration?: number) {
+    shapeHold.clear();
     pointer = undefined;
     if (commit && stroke) {
         const unitsPerPixel = board.width / board.getBoundingClientRect().width;
         const scribble =
-            duration !== undefined && scribbleEnabled && stroke.kind === "pen"
+            !snapped &&
+            duration !== undefined &&
+            scribbleEnabled &&
+            stroke.kind === "pen"
                 ? readScribble(stroke.points, unitsPerPixel, duration)
                 : null;
         const targets =
@@ -603,7 +647,7 @@ function end(commit: boolean, duration?: number) {
                 unitsPerPixel,
             );
         if (targets?.size) remove(targets);
-        else if (items.length < 1000) update([...items, stroke]);
+        else if (items.length < 1000) update([...items, snapped ?? stroke]);
     } else if (commit && resizing && Math.abs(resizing.factor - 1) > 0.01) {
         const transform = resizing;
         const sameSelection = new Set(selected);
@@ -634,13 +678,14 @@ function end(commit: boolean, duration?: number) {
         remove(hits);
     } else if (commit && polygon.length > 2) select(matching(polygon));
     movement = stroke = start = undefined;
+    snapped = undefined;
     resizing = undefined;
     polygon = [];
     render();
 }
 board.addEventListener("pointerup", (event) => {
     if (event.pointerId === pointer) {
-        if (stroke?.kind === "pen" && stroke.points.length < 6000) {
+        if (stroke?.kind === "pen" && !snapped && stroke.points.length < 6000) {
             const [x, y] = point(event);
             const last = stroke.points.at(-1)!;
             if (x !== last[0] || y !== last[1])
@@ -654,6 +699,9 @@ board.addEventListener("pointerup", (event) => {
 });
 board.addEventListener("lostpointercapture", () => {
     if (pointer !== undefined) end(false);
+});
+board.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === pointer) end(false);
 });
 function finishVertices() {
     if (locked || (tool !== "polyline" && tool !== "polygon")) return;

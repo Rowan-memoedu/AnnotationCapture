@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "Expected main commit when resuming a private build"
+        description: "Expected commit when testing a candidate or resuming a release"
         required: false
         type: string
 
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' && (!inputs.source || inputs.source == github.sha)
+    if: (github.ref == 'refs/heads/main' && !inputs.source) || inputs.source == github.sha
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -150,7 +150,7 @@ jobs:
   publish:
     needs: [plan, desktop, editor, gateway, signed-mac]
     if: >-
-      always() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' &&
+      always() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' &&
       (needs.plan.outputs.desktop == 'true' && needs.desktop.result == 'success' && needs.editor.result == 'success' ||
        needs.plan.outputs.desktop == 'false') &&
       (needs.plan.outputs.gateway == 'false' || needs.gateway.result == 'success') &&

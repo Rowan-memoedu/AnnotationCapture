@@ -43,3 +43,29 @@ MathJax 4.1.3 and the MathJax STIX2 / New Computer Modern SVG font packages 4.1.
 ## Scribble to erase
 
 `src/renderer/annotation/scribbleGeometry.ts` adapts the [FineNotes 2.10.0 scribble detector](https://github.com/Joost-8/FineNotes/blob/b65f5a04f2843393275f3d05c73b1c9c0b2d3e9d/src/ink/scribble.ts), by Joost and contributors, licensed under GPL-3.0-or-later. AnnotationCapture uses its own ink-contact test to select strokes for deletion. See LICENSE for the GPLv3 text.
+
+## Hold to snap
+
+The still-pointer timer and straight-line test reuse MarkerOn [v2.38.2](https://github.com/ifer47/markeron/tree/v2.38.2), from `src/composables/useDrawing.ts` and `src/utils/strokeLineLock.ts`. AnnotationCapture adds closed-shape recognition and integrates both into its existing pointer and undo handling.
+
+MIT License
+
+Copyright (c) 2026 MarkerOn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

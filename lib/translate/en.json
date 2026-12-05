@@ -902,5 +902,14 @@
     "deriv3": "Reading both lines…",
     "deriv4": "Tap to insert the suggestion",
     "deriv5": "Completion inserted. Undo is available.",
-    "deriv6": "Derivation completion is unavailable"
+    "deriv6": "Derivation completion is unavailable",
+    "actool01": "Tool defaults",
+    "actool02": "Invalid tool setting",
+    "actool03": "Hold to snap shapes",
+    "actool04": "Pen shadow",
+    "actool05": "Outline opacity",
+    "actool06": "Fill opacity",
+    "actool07": "Gamma (red)",
+    "actool08": "Gamma (green)",
+    "actool09": "Gamma (blue)"
 }
