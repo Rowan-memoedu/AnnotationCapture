@@ -11,6 +11,8 @@
 - Chrome 和 Edge 使用同一份 Manifest V3 扩展。桌面资源和 Release 的 `*-chrome-edge-extension.zip` 都来自同一源提交的 `browser/`，ZIP 校验值纳入 SHA256SUMS，扩展版本记入 `build-info.json`。任何扩展更新只需更新共享源和一份 manifest 版本。
 - GraspMemoEdu 在创建新画布时读取清单，再核对编辑器来源、协议、大小和 SHA-256。已打开的画布持续使用原编辑器。离线或加载失败时，网站保留已经加载的版本，初次离线打开使用随 PWA 缓存的编辑器。
 
+合并前可通过 `gh workflow run product-release.yml --ref <分支> -f source=<该分支完整提交哈希>` 验证指定候选提交。候选分支会运行受影响的构建，发布步骤由 `main` 执行。
+
 ## Mac 本机验收
 
 在配好 Node 24 与项目指定 pnpm 的 Mac 上运行以下命令。安装包生成在 `ANNOTATION_ARTIFACTS/release`；默认构建目录在用户的 `Library/Caches/AnnotationCapture/build`。
