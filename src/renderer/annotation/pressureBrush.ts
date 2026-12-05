@@ -19,11 +19,16 @@ import {
 } from "./pressureInk";
 import { readScribble, scribbleTargets } from "./scribbleErase";
 
-type PenPath = Path & { acPenPoints?: PressurePoint[] };
+type PenPath = Path & { acPenPoints?: PressurePoint[]; acHeldShape?: true };
 FabricObject.customProperties = [
     ...FabricObject.customProperties,
     "acPenPoints",
+    "acHeldShape",
 ];
+
+export function isHeldShapePath(object: FabricObject) {
+    return object instanceof Path && (object as PenPath).acHeldShape === true;
+}
 
 type Options = {
     pressureEnabled: boolean;
@@ -168,6 +173,7 @@ export class PressureBrush extends PencilBrush {
                 ]),
             );
             path.acPenPoints = shape.points;
+            path.acHeldShape = true;
             this.addPath(path);
             return false;
         }

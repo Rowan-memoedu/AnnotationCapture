@@ -164,12 +164,16 @@ async function run() {
                 return { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor, png };
             }));
         });
-        const opened = app.waitForEvent("window");
-        await panel.evaluate(() => require("electron").ipcRenderer.invoke("annotation:capture", "full"));
-        const capture = await opened;
-        capture.on("pageerror", error => errors.push(String(error)));
-        await capture.waitForFunction(() => document.body.dataset.acReady === "true");
-        await isolateWindow(app, capture);
+        async function capturePage() {
+            const opened = app.waitForEvent("window");
+            await panel.evaluate(() => require("electron").ipcRenderer.invoke("annotation:capture", "full"));
+            const capture = await opened;
+            capture.on("pageerror", error => errors.push(String(error)));
+            await capture.waitForFunction(() => document.body.dataset.acReady === "true");
+            await isolateWindow(app, capture);
+            return capture;
+        }
+        const capture = await capturePage();
         await checkSurface(capture, "#draw_photo", [415, 320], "pen", "Control+y");
         await capture.locator("#ac-whiteboard").click();
         await capture.locator("#ac-whiteboard-adjust").click();
@@ -184,6 +188,19 @@ async function run() {
         assert.equal(recorded.canvas.objects.filter(object => object.acPressure).length, neighbor.length);
         assert.equal(recorded.canvas.objects.filter(object => object.acPenPoints).length, neighbor.length);
         assert.ok(recorded.canvas.objects.some(object => object.acWhiteboard));
+
+        const formula = await capturePage();
+        await formula.locator('#ac-formula-pen').click();
+        assert.equal(await formula.locator('#ac-scribble-enabled-capture').isChecked(), true);
+        await checkSurface(formula, "#draw_photo", [415, 320], "pen", "Control+y");
+        const formulaClosed = formula.waitForEvent("close");
+        await formula.keyboard.press("Escape");
+        await formulaClosed;
+        const [formulaFile] = fs.readdirSync(archive, { recursive: true })
+            .filter(file => path.basename(file) === "annotations.json" && !records.includes(file));
+        const formulaInk = JSON.parse(fs.readFileSync(path.join(archive, formulaFile), "utf8")).canvas.objects;
+        assert.equal(formulaInk.length, neighbor.length);
+        assert.ok(formulaInk.every(object => object.acInk && object.acPressure));
 
         const whiteboardHtml = path.resolve(exe ? path.join(path.dirname(exe), "resources", "app.asar") : ".", "out/renderer/whiteboard.html");
         const [board] = await Promise.all([
@@ -225,7 +242,7 @@ async function run() {
             await checkClipboard(board, board.frameLocator("iframe"));
         }
         assert.deepEqual(errors, []);
-        const report = { passed: true, adjacentStrokePreserved: true, capturePen: true, quickWhiteboardMouse: true, standaloneMouse: true, standaloneClipboard: true, websiteSandboxClipboard: !!website, archive: true, undoRedo: true, disable: true, hardwarePenTested: false };
+        const report = { passed: true, adjacentStrokePreserved: true, capturePen: true, formulaPen: true, quickWhiteboardMouse: true, standaloneMouse: true, standaloneClipboard: true, websiteSandboxClipboard: !!website, archive: true, undoRedo: true, disable: true, hardwarePenTested: false };
         fs.writeFileSync(path.join(root, "scribble-desktop.json"), JSON.stringify(report, null, 2));
         console.log(JSON.stringify(report));
     } finally {

@@ -327,22 +327,14 @@ export function toolFields(
     tool: string,
     config: PublicConfig,
     mode: "panel" | "capture",
-    change: (patch: ToolConfigInput) => void,
+    change: (patch: ToolConfigInput, tool: string) => void,
 ) {
     const group = view().class("ac-tool-fields");
     const section = toolSections[tool];
     let current = config;
     const options =
         mode === "capture" && tool === "formula"
-            ? [
-                  color,
-                  width,
-                  ...pressure,
-                  formulaFont,
-                  magnifier,
-                  ...recognition,
-                  decimal,
-              ]
+            ? [...pen, formulaFont, ...recognition, decimal]
             : mode === "capture" && tool === "gamma"
               ? [filterFields.gammaR, filterFields.gammaG, filterFields.gammaB]
               : mode === "capture" && tool === "submit"
@@ -355,8 +347,10 @@ export function toolFields(
     for (const option of options) {
         const label = t(option.label);
         const initial = option.read(config);
+        const owner =
+            tool === "formula" && pen.includes(option) ? "free" : tool;
         const update = (value: OptionValue) =>
-            change(option.patch(value as never, current));
+            change(option.patch(value as never, current), owner);
         if (mode === "capture" && option === lasso) {
             const choices = view("x").class("ac-toolbar-group").attr({
                 id: "ac-lasso-options",

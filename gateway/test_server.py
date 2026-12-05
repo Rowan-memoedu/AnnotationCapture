@@ -749,6 +749,7 @@ class GatewayTests(unittest.TestCase):
         for previous, prefix, suffix, calculation in (
             ("", r"\frac{2}{3}+1=", r"\frac{5}{3}", "((2)/(3))+1"),
             ("(x+1)^2", "x^2+2x+", "1", None),
+            (r"4\dot{v}+\frac{v}{0.5}=7", r"\dot{v}+", r"\frac{1}{2}v=\frac{7}{4}", None),
             ("", "2+3=5", "", None),
             ("", "", "7", None),
         ):
@@ -756,7 +757,7 @@ class GatewayTests(unittest.TestCase):
             status, result = self.request("/recognize", payload, token)
             self.assertEqual((status, result["latex"], result["prefixLatex"], result["suffixLatex"], result.get("calculation")),
                              (200, previous, prefix, suffix if prefix else "", calculation))
-        self.assertEqual(len(self.upstream.requests), 4)
+        self.assertEqual(len(self.upstream.requests), 5)
 
     def test_shared_calculator_notation_keeps_grouping(self):
         for latex, expected in (
