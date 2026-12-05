@@ -1738,8 +1738,11 @@ def calculator_selection_notation(latex, conditions=()):
     if conditions:
         expression = calculator_notation(latex)
         return normalize_output(";".join((expression, *calculator_bindings(conditions))), "calculator")
-    display = re.fullmatch(r"\\begin\{(aligned|gathered|split)\}(.*)\\end\{\1\}", latex.strip(), re.S)
+    display = re.fullmatch(r"\\begin\{(aligned|gathered|split|gather\*?|align\*?)\}(.*)\\end\{\1\}", latex.strip(), re.S)
     text = display[2] if display else latex
+    if display and display[1] not in CALCULATOR_DISPLAY_ENVIRONMENTS:
+        environment = "gathered" if display[1].startswith("gather") else "aligned"
+        latex = rf"\begin{{{environment}}}{text}\end{{{environment}}}"
     rows, start, depth, environments = [], 0, 0, 0
     for match in CALCULATOR_SELECTION_MARKER.finditer(text):
         marker = match[0]
