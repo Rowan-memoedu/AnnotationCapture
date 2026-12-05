@@ -854,6 +854,8 @@ class GatewayTests(unittest.TestCase):
             r"\begin{gathered}q=a+t\\\text{由初值可得：}a=3\\\text{在此时刻}t=1\\z=9\end{gathered}",
             "q=a+t，按初值代入：a=3，t=1",
             "q=a+t, a=3, t=1",
+            r"\begin{gather*}q=a+t\\a=3\\t=1\\z=9\end{gather*}",
+            r"\begin{align*}q&=a+t\\a&=3\\t&=1\end{align*}",
         )
         for latex in cases:
             with self.subTest(latex=latex):
