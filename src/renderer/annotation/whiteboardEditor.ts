@@ -51,6 +51,7 @@ let items: Item[] = [];
 let selected = new Set<number>();
 let selectionId = 0;
 let selectionPort: MessagePort | undefined;
+let overlay = false;
 let selectionAnchor: Position | undefined;
 let selectionClipboard: Item[] = [];
 let selectionClipboardBounds: Bounds;
@@ -321,8 +322,11 @@ function draw(item: Item, highlighted = false, surface = context) {
 }
 
 function paint(guides = true) {
-    context.fillStyle = "white";
-    context.fillRect(0, 0, board.width, board.height);
+    if (overlay && guides) context.clearRect(0, 0, board.width, board.height);
+    else {
+        context.fillStyle = "white";
+        context.fillRect(0, 0, board.width, board.height);
+    }
     items.forEach((item, index) => {
         const active = guides && selected.has(index);
         context.save();
@@ -1005,6 +1009,39 @@ function replaceSelection(value: { id: number; text: string }) {
 }
 
 choose("pen");
+function enableOverlay(port: MessagePort) {
+    overlay = true;
+    document.documentElement.dataset.overlay = "";
+    tools.setAttribute("aria-label", english ? "Annotation tools" : "批注工具");
+    board.setAttribute(
+        "aria-label",
+        english ? "Page annotations" : "全界面批注",
+    );
+    const size = () => {
+        const { width, height } = board.getBoundingClientRect();
+        if (width < 1 || height < 1) return;
+        board.width = Math.round(width);
+        board.height = Math.round(height);
+        render();
+    };
+    const observer = new ResizeObserver(size);
+    observer.observe(board);
+    size();
+    document.addEventListener(
+        "keydown",
+        (event) => {
+            if (event.key !== "Escape" || event.isComposing) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (pointer !== undefined) end(true);
+            if (vertices.length) finishVertices();
+            showShapes(false);
+            port.postMessage({ escape: true });
+        },
+        true,
+    );
+}
+
 function connect(event: MessageEvent) {
     if (
         window.parent === window ||
@@ -1016,6 +1053,7 @@ function connect(event: MessageEvent) {
     window.removeEventListener("message", connect);
     const port = event.ports[0];
     selectionPort = port;
+    if (event.data.overlay === true) enableOverlay(port);
     let reportGeometry = false;
     const geometry = () => {
         if (!reportGeometry) return;
@@ -1050,6 +1088,8 @@ function connect(event: MessageEvent) {
         try {
             let result: unknown;
             if (command === "lock") setLocked(value === true);
+            else if (command === "focusCanvas" && overlay)
+                board.focus({ preventScroll: true });
             else if (command === "reportGeometry") {
                 reportGeometry = value === true;
                 geometry();
