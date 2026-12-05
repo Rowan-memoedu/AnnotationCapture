@@ -91,6 +91,14 @@ async function checkClipboard(page, editor) {
     const deleteSelection = editor.getByRole("button", { name: "删除所选", exact: true });
     const paint = () => canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
     const bitmap = () => canvas.evaluate(layer => layer.toDataURL());
+    const inkAt = ([left, top]) => canvas.evaluate((layer, [offsetX, offsetY]) => {
+        const box = layer.getBoundingClientRect();
+        const sx = layer.width / box.width;
+        const sy = layer.height / box.height;
+        const pixels = layer.getContext('2d').getImageData(Math.round((offsetX - 4) * sx),
+            Math.round((offsetY - 4) * sy), Math.ceil(12 * sx), Math.ceil(47 * sy)).data;
+        return pixels.some((value, index) => index % 4 === 1 && value < 100 && pixels[index - 1] > value + 40);
+    }, [left - x, top - y]);
     await paint();
     assert.equal(await deleteSelection.isEnabled(), true);
     const before = await bitmap();
@@ -100,10 +108,17 @@ async function checkClipboard(page, editor) {
     await paint();
     assert.equal(await deleteSelection.isDisabled(), true);
     assert.notEqual(await bitmap(), before);
+    assert.equal(await inkAt([origin[0] + 74, origin[1]]), false);
+    const destination = [origin[0] + 235, origin[1] + 140];
+    await page.mouse.click(...destination);
     await page.keyboard.press("Control+v");
     await paint();
     assert.equal(await deleteSelection.isEnabled(), true);
     assert.notEqual(await bitmap(), before);
+    await page.keyboard.press("Escape");
+    await paint();
+    assert.equal(await inkAt(destination), true);
+    assert.equal(await inkAt([origin[0] + 74, origin[1]]), false);
     await page.keyboard.press("Control+z");
     await paint();
     assert.equal(await deleteSelection.isDisabled(), true);

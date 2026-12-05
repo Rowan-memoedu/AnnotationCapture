@@ -145,22 +145,22 @@ export function annotationStyles() {
             maxWidth: "calc(100vw - 16px)",
             maxHeight: "30vh",
             overflow: "auto",
+            boxSizing: "border-box",
+            gap: "4px 8px",
+            padding: "5px 6px",
+            borderRadius: "9px",
         },
-        "#ac-tool-options:not([hidden])": {
-            display: "flex",
-            flex: "1 0 100%",
-            minWidth: "0",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: "6px 12px",
-            order: "1",
-        },
+        "#ac-tool-options:not([hidden]), #ac-option-fields, #ac-option-fields > .ac-tool-fields":
+            {
+                display: "contents",
+            },
         "#ac-expand-settings[hidden]": { display: "none !important" },
         "#ac-collapse-settings": {
-            marginInlineStart: "auto",
-            width: "36px",
-            height: "36px",
+            flex: "0 0 32px",
+            width: "32px",
+            height: "32px",
             borderRadius: "6px",
+            order: "-2",
         },
         "#ac-collapse-settings:hover": { background: "var(--hover-color)" },
         "#ac-collapse-settings > .icon": { width: "16px", height: "16px" },
@@ -177,7 +177,22 @@ export function annotationStyles() {
         },
         ".ac-tool-field input[type='number']": { width: "5em" },
         ".ac-tool-field input[type='color']": { width: "40px", height: "32px" },
-        "#ac-pen-width:not([hidden])": {
+        "#ac-completion .ac-tool-field": { gap: "4px" },
+        "#ac-completion .ac-tool-field input[type='number']": {
+            width: "4.25em",
+        },
+        "#ac-completion .ac-tool-field input[type='color']": {
+            width: "32px",
+            height: "28px",
+        },
+        "#ac-save-defaults:disabled:not([aria-busy='true']), #ac-whiteboard-status:empty, #ac-completion:not([data-tool='whiteboard']) #ac-whiteboard-status":
+            {
+                display: "none",
+            },
+        "#ac-completion:not([data-tool='whiteboard']) #ac-whiteboard-tools": {
+            display: "contents",
+        },
+        "#ac-pen-width:not([hidden]), #ac-selection-hint": {
             position: "absolute",
             width: "1px",
             height: "1px",
@@ -267,6 +282,7 @@ export function annotationStyles() {
             whiteSpace: "nowrap",
             color: "var(--font-color)",
         },
+        "#ac-completion .ac-button": { minHeight: "34px", padding: "5px 8px" },
         "#ac-lasso-options .ac-button[aria-pressed='true'], #ac-derivation-toggle[aria-pressed='true']":
             {
                 background: "var(--emphasis-color)",
@@ -275,12 +291,11 @@ export function annotationStyles() {
             },
         ".ac-toolbar p": { margin: "0" },
         ".ac-toolbar > [role='status'], #ac-tool-options > [role='status']": {
-            flexBasis: "100%",
-            maxWidth: "60ch",
+            maxWidth: "min(100%, 54ch)",
             fontSize: "12px",
             color: "var(--ac-toolbar-muted)",
-            padding: "0 4px",
-            order: "2",
+            overflowWrap: "anywhere",
+            order: "1",
         },
         ".ac-toolbar > [role='status']:empty, #ac-tool-options > [role='status']:empty, #ac-pen-width:empty":
             {
@@ -293,9 +308,10 @@ export function annotationStyles() {
             color: "var(--ac-toolbar-muted)",
         },
         "#ac-formula-actions": {
+            display: "contents",
+        },
+        "#ac-formula-actions > .ac-button": {
             order: "-1",
-            paddingRight: "12px",
-            borderRight: "1px solid var(--ac-toolbar-border)",
         },
         "#ac-derivation-preview": {
             position: "absolute",
@@ -318,7 +334,6 @@ export function annotationStyles() {
             outline: "2px solid var(--ac-focus-color)",
         },
         "#ac-finish": {
-            marginLeft: "auto",
             fontWeight: "600",
             background: "var(--emphasis-color)",
             color: "var(--font-color-emphasis)",

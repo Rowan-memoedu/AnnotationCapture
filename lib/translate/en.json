@@ -906,6 +906,7 @@
     "deriv5": "Completion inserted. Undo is available.",
     "deriv6": "Derivation completion is unavailable",
     "ac-auto-complete": "Auto-complete",
+    "ac-lasso-pointed-paste": "Cut or copy the selection, then point to the target and paste",
     "ac-completion-hint": "Pause to see a suggestion, then tap it to insert",
     "ac-completion-reading": "Reading the handwriting and preparing a suggestion…",
     "actool01": "Tool defaults",
