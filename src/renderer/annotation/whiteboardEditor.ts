@@ -35,7 +35,9 @@ type Label = {
     y: number;
     text: string;
     fontSize?: number;
+    formula?: Formula;
 };
+type Formula = { svg: string; width: number; height: number };
 type Resize = { anchor: Position; handle: Position; factor: number };
 type Item = Stroke | Label;
 type Tool = Stroke["kind"] | "lasso" | "erase";
@@ -294,12 +296,57 @@ function hitInk(item: Stroke) {
     };
 }
 
+const formulaImages = new WeakMap<Formula, HTMLImageElement>();
+const formulaScale = (item: Label) => (item.fontSize ?? 25) / 25;
+
+async function loadFormula(formula: Formula, color: string) {
+    if (formulaImages.has(formula)) return;
+    if (
+        typeof formula.svg !== "string" ||
+        !formula.svg.startsWith("<svg ") ||
+        formula.svg.length > 200_000 ||
+        ![formula.width, formula.height].every(
+            (size) => Number.isFinite(size) && size >= 1 && size <= 1600,
+        )
+    )
+        throw Error("Invalid formula");
+    // SVG is decoded as an image in the opaque-origin frame.
+    const image = new Image();
+    const url = URL.createObjectURL(
+        new Blob([formula.svg.replaceAll("currentColor", color)], {
+            type: "image/svg+xml",
+        }),
+    );
+    try {
+        image.src = url;
+        await image.decode();
+        formulaImages.set(formula, image);
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
 const committedPaths = new WeakMap<Stroke, Path2D>();
 function draw(item: Item, highlighted = false, surface = context) {
     surface.fillStyle = surface.strokeStyle = highlighted
         ? "#2e67cf"
         : item.color;
     if (item.kind === "text") {
+        if (item.formula) {
+            const image = formulaImages.get(item.formula);
+            if (image) {
+                const scale = formulaScale(item);
+                const height = item.formula.height * scale;
+                surface.drawImage(
+                    image,
+                    item.x,
+                    item.y - height,
+                    item.formula.width * scale,
+                    height,
+                );
+                return;
+            }
+        }
         surface.font = `${item.fontSize ?? 25}px Cambria Math, serif`;
         surface.fillText(
             item.text,
@@ -373,6 +420,20 @@ function point(event: PointerEvent): PressurePoint {
 }
 
 function samples(item: Item): Position[] {
+    if (item.kind === "text" && item.formula) {
+        const scale = formulaScale(item);
+        const left = item.x,
+            right = left + item.formula.width * scale;
+        const bottom = item.y,
+            top = bottom - item.formula.height * scale;
+        return [
+            { x: left, y: top },
+            { x: right, y: top },
+            { x: right, y: bottom },
+            { x: left, y: bottom },
+            { x: left, y: top },
+        ];
+    }
     if (item.kind === "text")
         return [
             { x: item.x, y: item.y - (item.fontSize ?? 25) },
@@ -819,14 +880,55 @@ board.addEventListener("keydown", (event) => {
     event.preventDefault();
 });
 
+function inkBottom() {
+    return Math.max(
+        10,
+        ...items.map((item) => {
+            if (item.kind === "text") return item.y;
+            return item.points.reduce(
+                (bottom, [, y]) => Math.max(bottom, y),
+                0,
+            );
+        }),
+    );
+}
+
+async function insertFormula(value: { text: string; formula: Formula }) {
+    if (
+        locked ||
+        pointer !== undefined ||
+        items.length >= 1000 ||
+        typeof value?.text !== "string" ||
+        !value.text.trim() ||
+        value.text.length > 4000 ||
+        !value.formula
+    )
+        throw Error("Cannot write formula");
+    const penColor = color.value;
+    await loadFormula(value.formula, penColor);
+    if (locked || pointer !== undefined || items.length >= 1000)
+        throw Error("Cannot write formula");
+    const { width, height } = value.formula;
+    const scale = Math.min(
+        1,
+        (board.width - 48) / width,
+        (board.height - 40) / height,
+    );
+    const label: Label = {
+        kind: "text",
+        text: value.text,
+        formula: value.formula,
+        color: penColor,
+        fontSize: 25 * scale,
+        x: 24,
+        y: Math.min(inkBottom() + 14 + height * scale, board.height - 12),
+    };
+    update([...items, label]);
+}
+
 function insert(value: string) {
     const lines = value.trim().split(/\r?\n/).filter(Boolean).slice(0, 30);
-    let bottom = 10;
-    for (const item of items) {
-        if (item.kind === "text") bottom = Math.max(bottom, item.y);
-        else for (const [, y] of item.points) bottom = Math.max(bottom, y);
-    }
-    const y = Math.min(bottom + 34, board.height - 28 * lines.length);
+    const y = Math.min(inkBottom() + 34, board.height - 28 * lines.length);
     const added = lines.map(
         (text, index): Label => ({
             kind: "text",
@@ -840,13 +942,14 @@ function insert(value: string) {
         update([...items, ...added]);
 }
 
-function restore(scene: { version: number; items: Item[] }) {
+async function restore(scene: { version: number; items: Item[] }) {
     if (
         scene?.version !== 1 ||
         !Array.isArray(scene.items) ||
         scene.items.length > 1000
     )
         throw Error("Invalid whiteboard scene");
+    let formulaBytes = 0;
     for (const item of scene.items) {
         if (!item || !/^#[\da-f]{6}$/i.test(item.color))
             throw Error("Invalid ink");
@@ -855,13 +958,22 @@ function restore(scene: { version: number; items: Item[] }) {
                 !Number.isFinite(item.x) ||
                 !Number.isFinite(item.y) ||
                 typeof item.text !== "string" ||
-                item.text.length > 1000 ||
+                item.text.length > (item.formula ? 4000 : 1000) ||
                 (item.fontSize !== undefined &&
                     (!Number.isFinite(item.fontSize) ||
                         item.fontSize < 5 ||
                         item.fontSize > 160))
             )
                 throw Error("Invalid text");
+            if (item.formula) {
+                formulaBytes +=
+                    typeof item.formula.svg === "string"
+                        ? item.formula.svg.length
+                        : 0;
+                if (formulaBytes > 12_000_000)
+                    throw Error("Formula data too large");
+                await loadFormula(item.formula, item.color);
+            }
         } else if (
             (item.kind !== "pen" && !Object.hasOwn(shapeTitles, item.kind)) ||
             !Number.isFinite(item.width) ||
@@ -1045,7 +1157,7 @@ function connect(event: MessageEvent) {
     observer.observe(tools);
     window.addEventListener("resize", geometry);
     window.addEventListener("scroll", geometry, true);
-    port.onmessage = ({ data }) => {
+    port.onmessage = async ({ data }) => {
         const { id, command, value } = data;
         try {
             let result: unknown;
@@ -1059,7 +1171,8 @@ function connect(event: MessageEvent) {
                 result = snapshotSelection();
             else if (command === "replaceSelection")
                 result = replaceSelection(value);
-            else if (command === "restore") restore(value);
+            else if (command === "restore") await restore(value);
+            else if (command === "insertFormula") await insertFormula(value);
             else if (
                 command === "insert" &&
                 !locked &&
