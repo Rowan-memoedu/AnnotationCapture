@@ -22,7 +22,8 @@ class ReleaseTests(unittest.TestCase):
         source = "a" * 40
         prior = dict(source="b" * 40, version="900.2.1")
         def git(*args):
-            return {"rev-parse": source, "merge-base": "", "diff": "gateway/server.py"}[args[0]]
+            return {"rev-parse": source, "merge-base": "",
+                    "diff": "gateway/equation_solver.py\nscripts/gateway-deploy.cjs"}[args[0]]
         with patch.object(release, "previous", return_value=("c" * 40, prior)), patch.object(release, "git", side_effect=git):
             result = release.plan()
         self.assertEqual(result["version"], "900.2.2")
@@ -31,7 +32,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_config_only_deployment_changes_its_receipt(self):
         files = {name: b"first\n" for name in release.GATEWAY_FILES}
-        with patch.object(release, "run", side_effect=lambda *cmd: files[cmd[-1].split(":", 1)[1]]):
+        with (patch.object(release, "git", return_value="\n".join(files)),
+              patch.object(release, "run", side_effect=lambda *cmd: files[cmd[-1].split(":", 1)[1]])):
             original = release.gateway_identity("a" * 40)
             files["gateway/nginx-location.conf"] = b"second\r\n"
             changed = release.gateway_identity("b" * 40)

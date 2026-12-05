@@ -8,9 +8,16 @@ const {connection,remotePython}=require('./gateway-connection.cjs');
  const id=Date.now();
  const artifacts=`D:/Artifacts/AnnotationCapture/gateway-deploy-${id}`;
  const staging=path.join(artifacts,'package');fs.mkdirSync(staging,{recursive:true});
- const names=['gateway/server.py','gateway/test_server.py','gateway/install.py','gateway/annotationcapture.service','gateway/nginx-location.conf'];
+ const names=['gateway/server.py','gateway/test_server.py','gateway/equation_solver.py','gateway/algebra-requirements.txt','gateway/install.py','gateway/annotationcapture.service','gateway/nginx-location.conf'];
  const hashes={};
  for(const name of names){const target=path.join(staging,name);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(name,target);hashes[name]=crypto.createHash('sha256').update(fs.readFileSync(name)).digest('hex');}
+ const wheels=path.join(staging,'wheels');
+ execFileSync('python',['-m','pip','--disable-pip-version-check','download','--only-binary=:all:','--require-hashes','--dest',wheels,'-r','gateway/algebra-requirements.txt'],{windowsHide:true,stdio:'inherit',timeout:60000});
+ for(const file of fs.readdirSync(wheels)){
+  const name=`wheels/${file}`;
+  names.push(name);
+  hashes[name]=crypto.createHash('sha256').update(fs.readFileSync(path.join(staging,name))).digest('hex');
+ }
  fs.writeFileSync(path.join(staging,'manifest.json'),JSON.stringify(hashes));
  const archive=path.join(artifacts,'gateway.tar.gz');
  const tar=path.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe');
