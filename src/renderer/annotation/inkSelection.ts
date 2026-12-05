@@ -9,10 +9,79 @@ import {
 } from "fabric";
 import type { LassoRule } from "../../../lib/annotation";
 import { t } from "../../../lib/translate/translate";
-import { type Position, polylineMatchesLasso } from "./lassoGeometry";
+import {
+    boundsOf,
+    overlaps,
+    type Position,
+    polylineMatchesLasso,
+} from "./lassoGeometry";
 import { isPressurePath } from "./pressureInk";
 import { shapeMatchesLasso } from "./shapeGeometry";
 import { isWhiteboard } from "./whiteboard";
+
+function pathSampler() {
+    const cache = new WeakMap<
+        Path,
+        {
+            path: Path["path"];
+            transform: string;
+            scale: number;
+            parts: { points: Position[]; closed: boolean }[];
+        }
+    >();
+    return (object: Path) => {
+        const matrix = object.calcTransformMatrix();
+        const { x, y } = object.pathOffset;
+        const transform = [...matrix, x, y].join(",");
+        const cached = cache.get(object);
+        if (cached?.path === object.path && cached.transform === transform)
+            return cached;
+        const scale = Math.max(
+            Math.hypot(matrix[0], matrix[1]),
+            Math.hypot(matrix[2], matrix[3]),
+        );
+        const paths: Path["path"][] = [];
+        for (const command of object.path) {
+            if (command[0] === "M" || !paths.length) paths.push([]);
+            paths.at(-1)?.push(command);
+        }
+        const parts = paths.map((path) => {
+            const segments = util.getPathSegmentsInfo(path);
+            const length = segments.at(-1)?.length ?? 0;
+            const samples = Math.min(
+                10000,
+                Math.max(0, Math.ceil((length * scale) / 2)),
+            );
+            const points: Position[] = [];
+            let index = 0;
+            let start = 0;
+            let segmentPath = [path[index]];
+            let segmentInfo = [segments[index]];
+            for (let i = 0; i <= samples; i++) {
+                const distance = samples ? (length * i) / samples : 0;
+                while (
+                    index < path.length - 1 &&
+                    distance - start > segments[index].length
+                ) {
+                    start += segments[index++].length;
+                    segmentPath = [path[index]];
+                    segmentInfo = [segments[index]];
+                }
+                const p = util.getPointOnPath(
+                    segmentPath,
+                    distance - start,
+                    segmentInfo,
+                );
+                if (p)
+                    points.push(new Point(p.x - x, p.y - y).transform(matrix));
+            }
+            return { points, closed: path.at(-1)?.[0] === "Z" };
+        });
+        const geometry = { path: object.path, transform, scale, parts };
+        cache.set(object, geometry);
+        return geometry;
+    };
+}
 
 export function installInkSelection(
     canvas: Canvas,
@@ -28,6 +97,10 @@ export function installInkSelection(
     let used = false;
     let pointer: number | undefined;
     let polygon: Position[] = [];
+    let outlinePoints = "";
+    let outlineFrame = 0;
+    let lastPointer: Position;
+    const samplePath = pathSampler();
     const upper = canvas.upperCanvasEl;
     const overlay = document.createElementNS(
         "http://www.w3.org/2000/svg",
@@ -126,6 +199,7 @@ export function installInkSelection(
     function complete() {
         overlay.style.display = "none";
         if (polygon.length < 3) return;
+        const boundary = boundsOf(polygon);
         function matches(object: FabricObject): boolean {
             if (!object.visible) return false;
             if (object instanceof Group) {
@@ -139,63 +213,36 @@ export function installInkSelection(
                         : children.some(matches))
                 );
             }
+            const { left, top, width, height } = object.getBoundingRect();
+            if (
+                !overlaps(boundary, {
+                    left,
+                    top,
+                    right: left + width,
+                    bottom: top + height,
+                })
+            )
+                return false;
             if (object instanceof Path) {
-                const matrix = object.calcTransformMatrix();
-                const scale = Math.max(
-                    Math.hypot(matrix[0], matrix[1]),
-                    Math.hypot(matrix[2], matrix[3]),
-                );
-                const paths: (typeof object.path)[] = [];
-                for (const command of object.path) {
-                    if (command[0] === "M" || !paths.length) paths.push([]);
-                    paths.at(-1)?.push(command);
-                }
-                const results = paths.map((path) => {
-                    const segments = util.getPathSegmentsInfo(path);
-                    const length = segments.at(-1)?.length ?? 0;
-                    const samples = Math.min(
-                        10000,
-                        Math.max(1, Math.ceil((length * scale) / 2)),
-                    );
-                    const points: Position[] = [];
-                    for (let i = 0; i <= samples; i++) {
-                        const p = util.getPointOnPath(
-                            path,
-                            (length * i) / samples,
-                            segments,
-                        );
-                        if (p)
-                            points.push(
-                                new Point(
-                                    p.x - object.pathOffset.x,
-                                    p.y - object.pathOffset.y,
-                                ).transform(matrix),
-                            );
-                    }
-                    return (
-                        polylineMatchesLasso(
-                            points,
-                            polygon,
-                            rule,
-                            object.stroke
-                                ? (object.strokeWidth *
-                                      (object.strokeUniform ? 1 : scale)) /
-                                      2
-                                : 0,
-                        ) ||
-                        ((isPressurePath(object) ||
-                            (object.形状 === "arrow" &&
-                                object.fill &&
-                                path.at(-1)?.[0] === "Z")) &&
-                            rule === "intersect" &&
-                            polylineMatchesLasso(polygon, points, "intersect"))
-                    );
-                });
+                const { scale, parts } = samplePath(object);
+                const hit = ({ points, closed }: (typeof parts)[number]) =>
+                    polylineMatchesLasso(
+                        points,
+                        polygon,
+                        rule,
+                        object.stroke
+                            ? (object.strokeWidth *
+                                  (object.strokeUniform ? 1 : scale)) /
+                                  2
+                            : 0,
+                    ) ||
+                    ((isPressurePath(object) ||
+                        (object.形状 === "arrow" && object.fill && closed)) &&
+                        rule === "intersect" &&
+                        polylineMatchesLasso(polygon, points, "intersect"));
                 return (
-                    results.length > 0 &&
-                    (rule === "contain"
-                        ? results.every(Boolean)
-                        : results.some(Boolean))
+                    parts.length > 0 &&
+                    (rule === "contain" ? parts.every(hit) : parts.some(hit))
                 );
             }
             const shapeMatch = shapeMatchesLasso(object, polygon, rule);
@@ -246,7 +293,9 @@ export function installInkSelection(
             used = true;
             canvas.discardActiveObject();
             polygon = [canvas.getScenePoint(event)];
-            outline.setAttribute("points", `${event.clientX},${event.clientY}`);
+            lastPointer = { x: event.clientX, y: event.clientY };
+            outlinePoints = `${event.clientX},${event.clientY}`;
+            outline.setAttribute("points", outlinePoints);
             outline.setAttribute("stroke", "var(--ac-lasso-color)");
             outline.setAttribute("fill", "var(--ac-lasso-fill)");
             overlay.style.display = "block";
@@ -254,6 +303,18 @@ export function installInkSelection(
         },
         true,
     );
+    function appendPoint(event: PointerEvent, spacing: number) {
+        if (
+            Math.hypot(
+                event.clientX - lastPointer.x,
+                event.clientY - lastPointer.y,
+            ) <= spacing
+        )
+            return;
+        lastPointer = { x: event.clientX, y: event.clientY };
+        polygon.push(canvas.getScenePoint(event));
+        outlinePoints += ` ${event.clientX},${event.clientY}`;
+    }
     document.addEventListener(
         "pointermove",
         (event) => {
@@ -261,11 +322,12 @@ export function installInkSelection(
             event.preventDefault();
             event.stopImmediatePropagation();
             if (mode === "off") return;
-            polygon.push(canvas.getScenePoint(event));
-            outline.setAttribute(
-                "points",
-                `${outline.getAttribute("points")} ${event.clientX},${event.clientY}`,
-            );
+            appendPoint(event, 1);
+            if (!outlineFrame)
+                outlineFrame = requestAnimationFrame(() => {
+                    outlineFrame = 0;
+                    outline.setAttribute("points", outlinePoints);
+                });
         },
         true,
     );
@@ -273,7 +335,10 @@ export function installInkSelection(
         if (event.pointerId !== pointer) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!cancelled) complete();
+        if (!cancelled && mode !== "off") {
+            appendPoint(event, 0);
+            complete();
+        }
         polygon = [];
         overlay.style.display = "none";
         const id = pointer;
@@ -306,5 +371,7 @@ export function installInkSelection(
         cancel,
         enter: () => enter("select"),
         setRule,
+        canClipboard: (target: EventTarget | null) =>
+            mode === "select" && pointer === undefined && !blocked(target),
     };
 }

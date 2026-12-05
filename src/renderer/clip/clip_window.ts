@@ -22,6 +22,7 @@ import {
     type RectProps,
     Shadow,
     SprayBrush,
+    util,
 } from "fabric";
 import hotkeys from "hotkeys-js";
 import { findOffset } from "picture_match";
@@ -42,11 +43,13 @@ import renderStore from "../../../lib/store/renderStore";
 import { t } from "../../../lib/translate/translate";
 import { installCompletion } from "../annotation/capture";
 import { DrawingCanvas } from "../annotation/drawingCanvas";
+import type { InkObject } from "../annotation/formulaGraphics";
 import { installFormulaInk } from "../annotation/formulaInk";
 import { installInkSelection } from "../annotation/inkSelection";
 import { PressureBrush } from "../annotation/pressureBrush";
 import { isPressurePath, resizePressurePath } from "../annotation/pressureInk";
 import initScreenShots from "../annotation/screenshot";
+import { selectionShortcut } from "../annotation/selectionShortcut";
 import { createArrow } from "../annotation/shapeGeometry";
 import {
     bindToolHover,
@@ -2743,7 +2746,6 @@ function showSideBar(index?: number) {
 
 function showBars(b: boolean) {
     isShowBars = b;
-    if (!b) showSideBar();
     setToolbarExpanded(b);
 }
 function pencilElClick() {
@@ -3391,27 +3393,38 @@ function exitFilter() {
 }
 
 async function fabricCopy() {
+    const activeObject = fabricCanvas.getActiveObject();
+    if (activeObject) insertFabricCopy(await activeObject.clone());
+}
+
+function insertFabricCopy(clonedObj: FabricObject, offset = 1) {
     const dx = store.get("图像编辑.复制偏移.x");
     const dy = store.get("图像编辑.复制偏移.y");
-    const activeObject = fabricCanvas.getActiveObject();
-    if (!activeObject) return;
-    const fabricClipboard = await activeObject.clone();
-    const clonedObj = await fabricClipboard.clone();
     fabricCanvas.discardActiveObject();
     clonedObj.set({
-        left: clonedObj.left + dx,
-        top: clonedObj.top + dy,
+        left: clonedObj.left + dx * offset,
+        top: clonedObj.top + dy * offset,
         evented: true,
     });
+    const batch = crypto.randomUUID();
+    for (const object of clonedObj instanceof ActiveSelection
+        ? clonedObj.getObjects()
+        : [clonedObj]) {
+        const ink = object as InkObject;
+        if (ink.acInk) {
+            ink.acInk = crypto.randomUUID();
+            ink.acBatch = batch;
+        }
+    }
     if (clonedObj instanceof ActiveSelection) {
         clonedObj.canvas = fabricCanvas;
         clonedObj.forEachObject((obj) => {
             fabricCanvas.add(obj);
         });
-        clonedObj.setCoords();
     } else {
         fabricCanvas.add(clonedObj);
     }
+    clonedObj.setCoords();
     fabricCanvas.setActiveObject(clonedObj);
     fabricCanvas.requestRenderAll();
     hisPush();
@@ -4575,20 +4588,45 @@ hotkeys.filter = (event) => {
     return v;
 };
 
-// Selection-capture utilities inject Ctrl+C on mouse release. The annotation
-// canvas copies only through its toolbar; text editors retain native copying.
+let selectionClipboard: ReturnType<FabricObject["toObject"]> | undefined;
+let selectionPasteCount = 0;
 document.addEventListener(
     "keydown",
     (event) => {
-        const target = event.target as HTMLElement;
+        const shortcut = selectionShortcut(event);
+        if (!shortcut) return;
         if (
-            (event.ctrlKey || event.metaKey) &&
-            event.key.toLowerCase() === "c" &&
-            !target.isContentEditable &&
-            !["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
-        ) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
+            fabricCanvas.getActiveObject() instanceof IText &&
+            (fabricCanvas.getActiveObject() as IText).isEditing
+        )
+            return;
+        const lasso = inkSelection?.canClipboard(event.target);
+        // Some selection utilities inject Ctrl+C at the end of a pointer gesture.
+        if (!lasso && shortcut !== "c") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!lasso || event.repeat || fabricCanvas.hasStroke) return;
+        if (shortcut !== "v") {
+            const active = fabricCanvas.getActiveObject();
+            if (!active) return;
+            selectionClipboard = active.toObject();
+            selectionPasteCount = 0;
+            if (shortcut === "x") fabricDelete();
+        } else if (selectionClipboard) {
+            const snapshot = selectionClipboard;
+            const offset = ++selectionPasteCount;
+            pendingCanvasWork = pendingCanvasWork
+                .then(async () => {
+                    const [object] = await util.enlivenObjects<FabricObject>([
+                        snapshot,
+                    ]);
+                    await fabricCanvas.waitForStrokeEnd();
+                    if (inkSelection?.canClipboard(document.activeElement))
+                        insertFabricCopy(object, offset);
+                })
+                .catch((error) => {
+                    completion.status.el.textContent = String(error);
+                });
         }
     },
     true,
@@ -5539,16 +5577,9 @@ const saveToolDefaults = button(t("保存为默认"))
         }
     });
 const optionBar = view()
-    .class("ac-toolbar")
     .attr({ id: "ac-tool-options", hidden: true })
     .add([optionFields, penWidthStatus, saveToolDefaults, optionStatus])
-    .addInto();
-new ResizeObserver(() => {
-    document.body.style.setProperty(
-        "--ac-option-height",
-        `${optionBar.el.offsetHeight}px`,
-    );
-}).observe(optionBar.el);
+    .addInto(completion.toolbar);
 function changeDrawingWidth(delta: number) {
     const style = nowType === "draw" ? editType.draw : editType.shape;
     const width = Math.max(1, Math.min(50, getShapePro(style).sw + delta));
@@ -5609,8 +5640,10 @@ function applyToolChanges(patch: ToolConfigInput) {
 }
 const setToolbarExpanded = installToolbarDock(
     completion.toolbar.el,
-    [toolBar, drawBar, whEl.el],
-    optionBar.el,
+    toolBar,
+    drawBar,
+    document.querySelector<HTMLElement>("#draw_main")!,
+    whEl.el,
     showBars,
 );
 showBars(isShowBars);

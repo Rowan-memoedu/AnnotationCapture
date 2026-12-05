@@ -117,7 +117,8 @@ async function select(page) {
         await panel.locator('#ac-lasso-rule').selectOption(rule);
         await panel.locator('#ac-save-settings').click();
         await panel.waitForFunction(rule => require('electron').ipcRenderer.invoke('annotation:state').then(s => s.config.lassoRule === rule), rule);
-        await panel.reload(); await panel.waitForSelector('#ac-lasso-rule');
+        await panel.reload();
+        await panel.waitForFunction(rule => document.querySelector('#ac-lasso-rule')?.value === rule, rule);
         assert.equal(await panel.locator('#ac-lasso-rule').inputValue(), rule);
         for (const mode of ['full', 'region']) for (const erase of [false, true]) {
             const page = await open(mode);
@@ -153,7 +154,7 @@ async function select(page) {
         await contain.click();
         assert.equal(await contain.getAttribute('aria-pressed'), 'true');
         assert.equal(await intersect.getAttribute('aria-pressed'), 'false');
-        await page.locator('#ac-tool-options').screenshot({ path: path.join(root, `${mode}-lasso-toolbar.png`) });
+        await page.locator('#ac-completion').screenshot({ path: path.join(root, `${mode}-lasso-toolbar.png`) });
         const before = await inkPixels(page);
         await stroke(page, loop);
         await page.keyboard.press('Delete');
@@ -322,19 +323,42 @@ async function select(page) {
     checks.push('pen pointer events support hold-to-clear and resumed writing');
 
     page = await open();
+    await stroke(page, [[350, 310], [420, 350]]);
+    await stroke(page, [[370, 315], [430, 360]]);
+    await select(page);
+    const initialInk = await image(page);
+    await page.keyboard.press('Control+c');
+    assert.equal(await image(page), initialInk);
+    await page.keyboard.press('Control+v');
+    await page.waitForFunction(before => document.querySelector('#draw_photo').toDataURL() !== before, initialInk);
+    const doubledInk = await image(page);
+    await page.keyboard.press('Control+x');
+    await page.waitForFunction(before => document.querySelector('#draw_photo').toDataURL() !== before, doubledInk);
+    await page.keyboard.press('Control+v');
+    await page.waitForFunction(before => document.querySelector('#draw_photo').toDataURL() !== before, initialInk);
+    const copied = (await finish(page)).canvas.objects;
+    assert.equal(copied.length, 4);
+    assert.ok(copied[2].left > copied[0].left && copied[2].top > copied[0].top);
+    assert.ok(copied[3].left > copied[1].left && copied[3].top > copied[1].top);
+    checks.push('copy does not change ink, cut removes the selection, and paste restores a multi-stroke selection with preserved geometry');
+
+    page = await open();
     for (const width of [320, 375, 414, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         for (const formula of [false, true]) {
             await page.locator(formula ? '#ac-formula-pen' : '#draw_free').click();
             const geometry = await page.locator('#ac-completion').evaluate(el => {
-                const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: innerWidth, overflow: el.scrollWidth > el.clientWidth };
+                const r = el.getBoundingClientRect();
+                const collapse = el.querySelector('#ac-collapse-settings').getBoundingClientRect();
+                return { left: r.left, right: r.right, width: innerWidth, overflow: el.scrollWidth > el.clientWidth,
+                    collapseVisible: collapse.top >= r.top && collapse.bottom <= r.bottom };
             });
-            assert.ok(geometry.left >= 0 && geometry.right <= geometry.width && !geometry.overflow, JSON.stringify({ width, formula, geometry }));
+            assert.ok(geometry.left >= 0 && geometry.right <= geometry.width && !geometry.overflow && geometry.collapseVisible, JSON.stringify({ width, formula, geometry }));
             await page.screenshot({ path: path.join(root, `toolbar-${width}-${formula ? 'formula' : 'pencil'}.png`) });
         }
         await page.keyboard.press('d');
         assert.equal(await page.locator('#ac-lasso-options').isVisible(), true);
-        const fits = await page.locator('#ac-tool-options').evaluate(el => {
+        const fits = await page.locator('#ac-completion').evaluate(el => {
             const { left, right } = el.getBoundingClientRect();
             return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth;
         });

@@ -21,7 +21,7 @@ export function unionBox(a: InkBox, b: InkBox): InkBox {
 /** A new line starts below the previous one, usually with a return to its left margin.
  * Keep a stacked fraction and its denominator together while the pen advances across a line. */
 export function derivationRows<T extends Item>(items: T[], latest: T) {
-    let previous: Row<T> | undefined;
+    const earlier: Row<T>[] = [];
     let current: Row<T> | undefined;
     for (const object of items) {
         const box = object.getBoundingRect();
@@ -47,25 +47,28 @@ export function derivationRows<T extends Item>(items: T[], latest: T) {
                 box.top + box.height < row.top - em ||
                 box.left > row.left + row.width + Math.max(48, em * 3));
         if (!current || wraps || separate) {
-            previous = current;
+            if (current) earlier.push(current);
             current = { objects: [object], box };
         } else {
             current.objects.push(object);
             current.box = unionBox(current.box, box);
         }
     }
-    if (!previous || !current?.objects.includes(latest)) return;
-    const a = previous.box,
-        b = current.box;
-    const em = Math.max(12, a.height, b.height);
-    if (
-        b.top <= a.top + a.height * 0.5 ||
-        b.top - (a.top + a.height) > 3 * em ||
-        Math.abs(b.left - a.left) > 2.5 * em ||
-        b.left > a.left + a.width + em ||
-        b.width < 8 ||
-        b.height < 6
-    )
-        return;
-    return { previous, current };
+    if (!current?.objects.includes(latest)) return;
+    const context: Row<T>[] = [];
+    let lower = current.box;
+    for (const row of earlier.slice(-3).reverse()) {
+        const upper = row.box;
+        const em = Math.max(12, upper.height, lower.height);
+        if (
+            lower.top <= upper.top + upper.height * 0.5 ||
+            lower.top - upper.top - upper.height > 3 * em ||
+            Math.abs(lower.left - upper.left) > 2.5 * em ||
+            lower.left > upper.left + upper.width + em
+        )
+            break;
+        context.unshift(row);
+        lower = upper;
+    }
+    return { context, current };
 }

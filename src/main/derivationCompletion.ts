@@ -53,17 +53,36 @@ function typesetTerm(rational: string, symbol: string, first: boolean) {
     return (negative || (first ? "" : "+")) + coefficient + symbol;
 }
 
-/** Divide every term on both sides by the same finite, nonzero leading coefficient. */
-export async function derivationSuffix(previous: string, written: string) {
+export async function derivationSuffix(
+    previous: string,
+    written: string,
+    calculation?: string,
+) {
     if (
         typeof previous !== "string" ||
         typeof written !== "string" ||
-        !previous.trim() ||
         !written.trim() ||
         previous.length > 400 ||
-        written.length > 160
+        written.length > 400
     )
         return null;
+    if (
+        typeof calculation === "string" &&
+        calculation.length <= 400 &&
+        written.trimEnd().endsWith("=") &&
+        !/[=;]/.test(calculation)
+    ) {
+        try {
+            return await calculateWhiteboardFormula(
+                calculation,
+                false,
+                undefined,
+                true,
+            );
+        } catch {
+            // Context-dependent and unsupported expressions can still use the recognized continuation.
+        }
+    }
     const sides = notation(previous).split("=");
     if (sides.length !== 2) return null;
     const left = terms(sides[0]);

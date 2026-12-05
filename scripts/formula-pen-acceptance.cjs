@@ -11,8 +11,8 @@ async function fixture(values={}) {return app.evaluate((_electron,values)=>Objec
 async function stroke(page,points) {await page.mouse.move(...points[0]);await page.mouse.down();for(const p of points.slice(1))await page.mouse.move(...p,{steps:4});await page.mouse.up();}
 async function write(page,x=350,y=310){await stroke(page,[[x,y],[x+40,y+60]]);await stroke(page,[[x,y+60],[x+40,y]]);await stroke(page,[[x+65,y+30],[x+105,y+30]]);await stroke(page,[[x+85,y+10],[x+85,y+50]]);await stroke(page,[[x+130,y+12],[x+145,y],[x+145,y+60]]);}
 async function inkBox(page){return page.locator('#draw_photo').evaluate(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let l=c.width,r=0,t=c.height,b=0;for(let i=0;i<d.length;i+=4)if(d[i+3]>50){const x=(i/4)%c.width,y=Math.floor(i/4/c.width);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}const box=c.getBoundingClientRect();return {left:box.left+l/c.width*box.width,right:box.left+r/c.width*box.width,top:box.top+t/c.height*box.height,bottom:box.top+b/c.height*box.height};});}
-async function blankDoubleClick(page) {
- const p = await page.locator('.upper-canvas').evaluate(canvas => {
+async function blankPoint(page) {
+ return page.locator('.upper-canvas').evaluate(canvas => {
   const r = canvas.getBoundingClientRect();
   const right = Math.min(r.right, innerWidth);
   const bottom = Math.min(r.bottom, innerHeight);
@@ -22,6 +22,9 @@ async function blankDoubleClick(page) {
   }
   throw Error('No blank canvas point outside the toolbars');
  });
+}
+async function blankDoubleClick(page) {
+ const p = await blankPoint(page);
  await page.mouse.dblclick(p.x,p.y);
 }
 async function open(mode='full') {
@@ -39,7 +42,7 @@ async function converted(page){await page.waitForFunction(()=>document.querySele
  await app.evaluate(({ipcMain,nativeImage,screen,clipboard})=>{
   globalThis.inkFixture={calls:0,replies:0,cancelled:0,delay:20,latex:'x+1',fail:false,inputs:[]};
   ipcMain.removeHandler('annotation:inkRecognize');ipcMain.removeHandler('annotation:inkCancel');ipcMain.removeHandler('annotation:screenshots');
-  ipcMain.handle('annotation:inkRecognize',async(_e,id,png)=>{const s=globalThis.inkFixture;const im=nativeImage.createFromDataURL(png);s.calls++;s.inputs.push({id,size:im.getSize()});const {delay,latex,fail}=s;await new Promise(r=>setTimeout(r,delay));s.replies++;if(fail)throw new Error('Controlled recognition failure');return {latex,model:'fixture'};});
+  ipcMain.handle('annotation:inkRecognize',async(_e,id,png,mode)=>{if(mode==='completion')return {latex:'',prefixLatex:'',suffixLatex:'',model:'fixture'};const s=globalThis.inkFixture;const im=nativeImage.createFromDataURL(png);s.calls++;s.inputs.push({id,size:im.getSize()});const {delay,latex,fail}=s;await new Promise(r=>setTimeout(r,delay));s.replies++;if(fail)throw new Error('Controlled recognition failure');return {latex,model:'fixture'};});
   ipcMain.handle('annotation:inkCancel',()=>{globalThis.inkFixture.cancelled++;});
   ipcMain.handle('annotation:screenshots',()=>screen.getAllDisplays().map(d=>{const width=Math.round(d.size.width*d.scaleFactor),height=Math.round(d.size.height*d.scaleFactor);return {id:d.id,bounds:d.bounds,scaleFactor:d.scaleFactor,png:nativeImage.createFromBitmap(Buffer.alloc(width*height*4,255),{width,height}).toDataURL()};}));
   globalThis.inkClipboardWrites=0;
@@ -111,7 +114,7 @@ async function converted(page){await page.waitForFunction(()=>document.querySele
  page=await open();await page.locator('#ac-formula-pen').click();await page.evaluate(()=>{window.penMouseMessages=0;document.addEventListener('pointerdown',e=>{if(e.pointerType==='pen')e.preventDefault();},true);document.addEventListener('mousedown',e=>{if(e.target.classList.contains('upper-canvas'))window.penMouseMessages++;},true);});const cdp=await page.context().newCDPSession(page);
  async function pen(type,x,y,clickCount=1){await cdp.send('Input.dispatchMouseEvent',{type,x,y,pointerType:'pen',button:type==='mouseMoved'?'none':'left',buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:clickCount,force:type==='mouseReleased'?0:0.6});}
  for(const points of [[[350,310],[390,370]],[[350,370],[390,310]],[[415,340],[455,340]],[[435,320],[435,360]],[[480,322],[495,310],[495,370]]]){await pen('mouseMoved',...points[0]);await pen('mousePressed',...points[0]);for(const point of points.slice(1))await pen('mouseMoved',...point);await pen('mouseReleased',...points.at(-1));}
- const blank=await page.locator('.upper-canvas').evaluate(c=>{const r=c.getBoundingClientRect();return {x:Math.min(r.right-20,innerWidth-40),y:Math.min(r.bottom-20,innerHeight-130)};});for(const clicks of [1,2]){await pen('mouseMoved',blank.x,blank.y);await pen('mousePressed',blank.x,blank.y,clicks);await pen('mouseReleased',blank.x,blank.y,clicks);}await converted(page);assert.equal(await page.evaluate(()=>window.penMouseMessages),0);const penSaved=await finish(page);assert.equal(penSaved.canvas.objects.find(o=>o.acFormula).acFormula.source.length,5);checks.push('pen-only formula ink and double tap without mouse compatibility events');
+ const blank=await blankPoint(page);for(const clicks of [1,2]){await pen('mouseMoved',blank.x,blank.y);await pen('mousePressed',blank.x,blank.y,clicks);await pen('mouseReleased',blank.x,blank.y,clicks);}await converted(page);assert.equal(await page.evaluate(()=>window.penMouseMessages),0);const penSaved=await finish(page);assert.equal(penSaved.canvas.objects.find(o=>o.acFormula).acFormula.source.length,5);checks.push('pen-only formula ink and double tap without mouse compatibility events');
  assert.equal(await app.evaluate(()=>globalThis.inkClipboardWrites),0);checks.push('canvas conversion never writes or clears the clipboard; external user copies are allowed');
  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(root,'report.json'),JSON.stringify({passed:true,checks,errors},null,2));console.log('FORMULA_PEN_PASSED',checks);
 })().catch(e=>{fs.writeFileSync(path.join(root,'report.json'),JSON.stringify({passed:false,checks,error:String(e),errors},null,2));console.error(e,errors);process.exitCode=1;}).finally(async()=>{if(app)await app.evaluate(({app})=>app.exit());});

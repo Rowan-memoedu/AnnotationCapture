@@ -414,6 +414,8 @@ export class AnnotationAuth {
                     provider?: OcrProvider;
                     latex: string;
                     prefixLatex?: string;
+                    suffixLatex?: string;
+                    calculation?: string;
                     model: string;
                     upstreamMs?: unknown;
                     calculatorSupported?: boolean;
@@ -427,8 +429,7 @@ export class AnnotationAuth {
                     !value ||
                     typeof value.latex !== "string" ||
                     typeof value.model !== "string" ||
-                    (mode === "derivation" &&
-                        typeof value.prefixLatex !== "string")
+                    (mode && typeof value.prefixLatex !== "string")
                 )
                     throw new Error("识别服务返回无效数据");
                 this.state = {
@@ -440,7 +441,7 @@ export class AnnotationAuth {
                 this.changed();
                 return {
                     latex:
-                        mode === "derivation" && !value.latex
+                        mode && !value.latex
                             ? ""
                             : normalizeOutput(
                                   value.latex,
@@ -448,8 +449,16 @@ export class AnnotationAuth {
                                   value.detectedType,
                               ),
                     model: value.model,
-                    ...(mode === "derivation"
-                        ? { prefixLatex: value.prefixLatex }
+                    ...(mode ? { prefixLatex: value.prefixLatex } : {}),
+                    ...(mode === "completion" &&
+                    typeof value.suffixLatex === "string" &&
+                    value.suffixLatex.length <= 400
+                        ? { suffixLatex: value.suffixLatex }
+                        : {}),
+                    ...(mode === "completion" &&
+                    typeof value.calculation === "string" &&
+                    value.calculation.length <= 400
+                        ? { calculation: value.calculation }
                         : {}),
                     ...(typeof value.upstreamMs === "number" &&
                     Number.isFinite(value.upstreamMs) &&

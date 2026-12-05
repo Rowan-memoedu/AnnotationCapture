@@ -726,6 +726,21 @@ class GatewayTests(unittest.TestCase):
         first, *other = [request["body"]["messages"] for request in self.upstream.requests]
         self.assertTrue(all(messages == first for messages in other))
 
+    def test_completion_accepts_single_line_and_converts_left_side_for_exact_calculation(self):
+        token = self.login()
+        payload = {"png": png(), "formulaMode": "completion"}
+        for previous, prefix, suffix, calculation in (
+            ("", r"\frac{2}{3}+1=", r"\frac{5}{3}", "((2)/(3))+1"),
+            ("(x+1)^2", "x^2+2x+", "1", None),
+            ("", "2+3=5", "", None),
+            ("", "", "7", None),
+        ):
+            self.upstream.content = json.dumps(dict(previous=previous, prefix=prefix, suffix=suffix))
+            status, result = self.request("/recognize", payload, token)
+            self.assertEqual((status, result["latex"], result["prefixLatex"], result["suffixLatex"], result.get("calculation")),
+                             (200, previous, prefix, suffix if prefix else "", calculation))
+        self.assertEqual(len(self.upstream.requests), 4)
+
     def test_shared_calculator_notation_keeps_grouping(self):
         for latex, expected in (
             (r"2x_2+\sqrt{(x+1)^2}", "2*x_2+sqrt((x+1)^(2))"),
