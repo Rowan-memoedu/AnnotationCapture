@@ -11,7 +11,19 @@ async function fixture(values={}) {return app.evaluate((_electron,values)=>Objec
 async function stroke(page,points) {await page.mouse.move(...points[0]);await page.mouse.down();for(const p of points.slice(1))await page.mouse.move(...p,{steps:4});await page.mouse.up();}
 async function write(page,x=350,y=310){await stroke(page,[[x,y],[x+40,y+60]]);await stroke(page,[[x,y+60],[x+40,y]]);await stroke(page,[[x+65,y+30],[x+105,y+30]]);await stroke(page,[[x+85,y+10],[x+85,y+50]]);await stroke(page,[[x+130,y+12],[x+145,y],[x+145,y+60]]);}
 async function inkBox(page){return page.locator('#draw_photo').evaluate(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let l=c.width,r=0,t=c.height,b=0;for(let i=0;i<d.length;i+=4)if(d[i+3]>50){const x=(i/4)%c.width,y=Math.floor(i/4/c.width);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}const box=c.getBoundingClientRect();return {left:box.left+l/c.width*box.width,right:box.left+r/c.width*box.width,top:box.top+t/c.height*box.height,bottom:box.top+b/c.height*box.height};});}
-async function blankDoubleClick(page){const p=await page.locator('.upper-canvas').evaluate(c=>{const r=c.getBoundingClientRect();return {x:Math.min(r.right-20,innerWidth-40),y:Math.min(r.bottom-20,innerHeight-130)};});await page.mouse.dblclick(p.x,p.y);}
+async function blankDoubleClick(page) {
+ const p = await page.locator('.upper-canvas').evaluate(canvas => {
+  const r = canvas.getBoundingClientRect();
+  const right = Math.min(r.right, innerWidth);
+  const bottom = Math.min(r.bottom, innerHeight);
+  for (const [dx, dy] of [[80, 200], [240, 200], [160, 270]]) {
+   const x = right - dx, y = bottom - dy;
+   if (document.elementFromPoint(x, y) === canvas) return { x, y };
+  }
+  throw Error('No blank canvas point outside the toolbars');
+ });
+ await page.mouse.dblclick(p.x,p.y);
+}
 async function open(mode='full') {
  const next=app.waitForEvent('window');await panel.evaluate(mode=>require('electron').ipcRenderer.invoke('annotation:capture',mode),mode);const page=await next;
  page.on('pageerror',e=>errors.push(String(e)));await page.waitForFunction(()=>document.querySelector('#ac-formula-pen')&&document.body.style.opacity!=='0');await isolateWindow(app,page);
