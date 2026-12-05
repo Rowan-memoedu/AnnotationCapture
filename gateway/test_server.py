@@ -314,6 +314,56 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("写下选项编号", result["message"])
         self.assertNotIn("answers", result)
 
+    def test_cas_choice_calculates_from_written_conditions_then_matches_rounded_option(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}]
+        question = ("Find the result rounded to three decimal places.\n[[s1]]\n"
+                    "<row><cell>a</cell><cell>$1.631$</cell></row>\n"
+                    "<row><cell>b</cell><cell>$1.632$</cell></row>\n"
+                    "<row><cell>c</cell><cell>$1.633$</cell></row>")
+        payload = {"png": png(), "context": {"question": question, "fields": fields},
+                   "includeCalculation": True, "includeTrace": True}
+        formula = r"v_1=2+Ae^{-t}"
+        self.upstream.content = json.dumps({"candidates": [{
+            "text": formula, "rows": [[formula]], "conditions": ["1=2+A", "t=1"],
+        }], "preferred": 0})
+        status, result = self.request("/answer-fields", payload, token, timeout=15)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "b"}])
+        self.assertEqual(result["trace"]["choiceCalculation"]["bindings"], {"A": "-1", "t": "1"})
+        self.assertEqual(result["trace"]["choiceCalculation"]["decimalPlaces"], 3)
+        self.assertEqual(len(self.upstream.requests), 1)
+        self.assertIn('"conditions"', self.upstream.requests[0]["body"]["messages"][0]["content"])
+
+        self.upstream.replies = map(json.dumps, (handwritten(formula), {"status": "clarify", "message": "请圈选最终答案"}))
+        status, result = self.request("/answer-fields", {**payload, "includeCalculation": False}, token)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertNotIn("choiceCalculation", result["trace"])
+
+    def test_numeric_choices_require_unique_exact_match_and_keep_an_explicit_option(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}]
+        for text, options, expected in (
+            (r"\frac{1}{3}", (r"\frac{2}{6}", "0.333"), "a"),
+            ("0.332", (r"\frac{1}{3}", "0.333"), None),
+            ("0.5", (r"\frac{1}{2}", "0.50"), None),
+            ("a+t", ("0.5", "0.8"), None),
+            ("B", ("0.5", "0.8"), "b"),
+        ):
+            with self.subTest(ink=text, options=options):
+                table = "\n".join(f"<row><cell>{key}</cell><cell>${value}$</cell></row>"
+                                  for key, value in zip(("a", "b"), options))
+                payload = {"png": png(), "context": {"question": "Choose the result.\n[[s1]]\n" + table,
+                                                      "fields": fields}, "includeCalculation": True}
+                self.upstream.content = json.dumps(handwritten(text))
+                status, result = self.request("/answer-fields", payload, token, timeout=12)
+                self.assertEqual(status, 200)
+                if expected:
+                    self.assertEqual(result, {"status": "ready", "answers": [{"id": "s1", "value": expected}]})
+                else:
+                    self.assertEqual(result["status"], "clarify")
+                    self.assertNotIn("answers", result)
+
     def test_overlapping_guides_keep_complete_unframed_entries_in_layout_order(self):
         token = self.login()
         fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
