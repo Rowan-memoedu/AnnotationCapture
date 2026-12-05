@@ -6,6 +6,7 @@ fs.mkdirSync(root,{recursive:true});
 const data=path.join(root,`profile-${Date.now()}`);prepareProfile(data);
 let app,panel;const checks=[],errors=[];
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const painted=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 async function fixture(values={}) {return app.evaluate((_electron,values)=>Object.assign(globalThis.inkFixture,values),values);}
 async function stroke(page,points) {await page.mouse.move(...points[0]);await page.mouse.down();for(const p of points.slice(1))await page.mouse.move(...p,{steps:4});await page.mouse.up();}
 async function write(page,x=350,y=310){await stroke(page,[[x,y],[x+40,y+60]]);await stroke(page,[[x,y+60],[x+40,y]]);await stroke(page,[[x+65,y+30],[x+105,y+30]]);await stroke(page,[[x+85,y+10],[x+85,y+50]]);await stroke(page,[[x+130,y+12],[x+145,y],[x+145,y+60]]);}
@@ -19,7 +20,7 @@ async function open(mode='full') {
 }
 function records(){const out=[];function walk(d){if(!fs.existsSync(d))return;for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=path.join(d,e.name);if(e.isDirectory())walk(f);else if(e.name==='annotations.json')out.push(f);}}walk(path.join(data,'Archive'));return out;}
 async function finish(page){const before=records();const closing=page.waitForEvent('close');await page.keyboard.press('Escape');await closing;const fresh=records().filter(f=>!before.includes(f));assert.equal(fresh.length,1);return JSON.parse(fs.readFileSync(fresh[0],'utf8'));}
-async function converted(page){await page.waitForFunction(()=>document.querySelector('#ac-ink-status').textContent.includes('公式已回填'),undefined,{timeout:20000});assert.equal(page.isClosed(),false);}
+async function converted(page){await page.waitForFunction(()=>document.querySelector('#ac-ink-status').textContent.includes('公式已回填'),undefined,{timeout:20000});await painted(page);assert.equal(page.isClosed(),false);}
 (async()=>{
  app=await _electron.launch({executablePath:process.env.ANNOTATION_EXE||path.resolve('node_modules/electron/dist/electron.exe'),args:[...(process.env.ANNOTATION_EXE?[]:['.']),'--userData',data,'--testMode',...(process.env.ANNOTATION_SCALE?['--force-device-scale-factor='+process.env.ANNOTATION_SCALE]:[])],timeout:30000});
  panel=await app.firstWindow();await panel.waitForSelector('#ac-save-settings');await isolateWindow(app,panel);
@@ -74,6 +75,7 @@ async function converted(page){await page.waitForFunction(()=>document.querySele
  // A ready OCR result must wait for the ordinary pencil to lift before changing the canvas.
  const replies = (await fixture({delay:1000})).replies;
  page=await open();await page.locator('#ac-formula-pen').click();await write(page);
+ await painted(page);
  const baseInk = await page.locator('#draw_photo').evaluate(canvas=>canvas.toDataURL());
  await page.locator('#ac-typeset').click();await page.locator('#draw_free').click();
  await page.mouse.move(650,470);await page.mouse.down();await page.mouse.move(710,500,{steps:8});

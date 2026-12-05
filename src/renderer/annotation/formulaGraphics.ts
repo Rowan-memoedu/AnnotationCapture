@@ -18,7 +18,15 @@ export type InkObject = FabricObject & {
 };
 
 export function inkBox(objects: InkObject[]) {
-    return objects.map((o) => o.getBoundingRect()).reduce(unionBox);
+    const box = objects.map((o) => o.getBoundingRect()).reduce(unionBox);
+    const left = Math.floor(box.left),
+        top = Math.floor(box.top);
+    return {
+        left,
+        top,
+        width: Math.ceil(box.left + box.width) - left,
+        height: Math.ceil(box.top + box.height) - top,
+    };
 }
 
 export function formulaColor(object: InkObject) {
