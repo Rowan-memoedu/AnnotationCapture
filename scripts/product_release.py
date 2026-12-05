@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_FILES = ("gateway/algebra-requirements.txt", "gateway/annotationcapture.service", "gateway/equation_solver.py",
                  "gateway/install.py", "gateway/nginx-location.conf", "gateway/server.py")
 RELEASE_TOOLS = {"scripts/after-main-sync.ps1", "scripts/gateway-deploy.cjs", "scripts/product_release.py",
-                 "scripts/test_product_release.py"}
+                 "scripts/test_product_release.py", "scripts/package_release.py", "scripts/stage-calculator.cjs"}
 
 
 def run(*args, data=None, env=None):
@@ -115,7 +115,8 @@ def plan():
         git("merge-base", "--is-ancestor", prior["source"], source)
         changes = git("diff", "--name-only", "--no-renames", prior["source"], source).splitlines()
     gateway = any(f in GATEWAY_FILES for f in changes)
-    desktop = not prior or any(not f.startswith(("gateway/", "docs/", ".github/", "tests/"))
+    # Calculator changes are tracked by scripts/calculator-source.json.
+    desktop = not prior or any(not f.startswith(("gateway/", "docs/", ".github/", "tests/", "scripts/build-inputs/"))
                                and f not in RELEASE_TOOLS and f not in {"AGENTS.md","CONTRIBUTING.md"} and not f.endswith(".md")
                                for f in changes)
     if "docs/release-channel.mjs" in changes:

@@ -8,19 +8,19 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-from product_release import ROOT, SHA, VERSION, check, encoded, extension_asset_name, file_sha256, read_public
+from product_release import ROOT, SHA, VERSION, check, encoded, extension_asset_name, file_sha256
 
-BUNDLER = "https://raw.githubusercontent.com/memoedu/GraspMemoEdu/40d7ee0d692e1f0355e308c74a6d83e02bc875c2/scripts/bundle_whiteboard.py"
+BUNDLER = ROOT / "scripts/build-inputs/bundle_whiteboard.py"
 
 
 def web_export(build, output, source):
-    # Use the website's existing CSP and GPL packager without touching its working tree.
+    # Give the whiteboard packager its own output directory.
     with tempfile.TemporaryDirectory(prefix="ac-editor-") as temp:
         base = Path(temp)
         (base / "web").mkdir()
         (base / "scripts").mkdir()
         script = base / "scripts/bundle_whiteboard.py"
-        script.write_bytes(read_public(BUNDLER))
+        shutil.copyfile(BUNDLER, script)
         subprocess.run([sys.executable, str(script), str(build.resolve()), str(ROOT / "docs/whiteboard/v4"), source], check=True)
         module = (base / "web/whiteboard-editor.js").read_text(encoding="utf-8")
         header, marker, body = module.partition("export const whiteboardDocument = ")

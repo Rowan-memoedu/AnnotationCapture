@@ -1,18 +1,16 @@
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
-const {mkdir, writeFile} = require('node:fs/promises');
+const {mkdir, readFile, writeFile} = require('node:fs/promises');
 const {join} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const source = require('./calculator-source.json');
 
 async function stage(directory) {
     assert.match(source.commit, /^[a-f0-9]{40}$/);
-    const base = `https://raw.githubusercontent.com/memoedu/GraspMemoEdu/${source.commit}/web/`;
+    const input = join(__dirname, 'build-inputs', 'calculator');
     const assets = await Promise.all(Object.entries(source.files).map(async ([file, expected]) => {
         assert.match(file, /^(?:calculator-(?:engine|policy)\.js|vendor\/calculator\/[a-zA-Z0-9.]+)$/);
-        const response = await fetch(base + file, {signal: AbortSignal.timeout(30000)});
-        if (!response.ok) throw Error(`Shared calculator asset unavailable: ${file}`);
-        const bytes = Buffer.from(await response.arrayBuffer());
+        const bytes = await readFile(join(input, file));
         assert.equal(createHash('sha256').update(bytes).digest('hex'), expected, file);
         return [file, bytes];
     }));
