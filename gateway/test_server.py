@@ -685,6 +685,8 @@ class GatewayTests(unittest.TestCase):
             (r"\begin{aligned}z&=x+y\\x&=\frac{4}{7}\\y&=-0.5\end{aligned}", "z=x+y;x=((4)/(7));y=-0.5"),
             ("t=1.25\nt^2+1", "t^(2)+1;t=1.25"),
             (r"\begin{gathered}3\begin{pmatrix}a\\2\end{pmatrix}\\a=4\end{gathered}", "3*[[a],[2]];a=4"),
+            (r"\begin{gathered}y=\frac{3}{8}+Be^{-t}\\\text{其中 }\frac{1}{8}=\frac{3}{8}+B\end{gathered}",
+             "y=((3)/(8))+B*e^(-t);B=-1/4"),
         )
         for written, expected in examples:
             with self.subTest(written=written):
@@ -692,6 +694,47 @@ class GatewayTests(unittest.TestCase):
                 self.upstream.content = written
                 status, result = self.request("/recognize", {"png": png(), "outputFormat": "calculator", "formulaMode": "shared"}, token)
                 self.assertEqual((status, result["latex"]), (200, expected))
+
+    def test_submit_keeps_written_conditions_with_the_selected_answer(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "latex", "current": ""}]
+        payload = {"context": {"question": "Enter the result.\n[[s1]]", "fields": fields}, "png": png()}
+        formula = r"\frac{3}{8}+Be^{-t}"
+        main = {"text": formula, "rows": [[formula]], "conditions": [r"\frac{1}{8}=\frac{3}{8}+B"]}
+        scratch = {"text": "B=9", "rows": [["B=9"]]}
+        payload["includeCalculation"] = True
+        for conditions, expected in (
+            (main["conditions"], {"value": formula, "calculation": "((3)/(8))+B*e^(-t);B=-1/4"}),
+            (["B=2"], {"value": formula, "calculation": "((3)/(8))+B*e^(-t);B=2"}),
+            ([], {"value": formula, "calculation": "((3)/(8))+B*e^(-t)"}),
+        ):
+            with self.subTest(conditions=conditions):
+                self.upstream.content = json.dumps({"candidates": [{**main, "conditions": conditions}, scratch], "preferred": 0})
+                self.assertEqual(self.request("/answer-fields", payload, token),
+                                 (200, {"status": "ready", "answers": [{"id": "s1", **expected}]}))
+        self.assertIn('"conditions"', self.upstream.requests[-1]["body"]["messages"][0]["content"])
+
+        self.upstream.content = json.dumps({"candidates": [{**main, "conditions": ["B^2=4"]}], "preferred": 0})
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+        self.upstream.content = json.dumps({"candidates": [main, scratch], "preferred": 0})
+        self.assertEqual(self.request("/answer-fields", {**payload, "includeCalculation": False}, token),
+                         (200, {"status": "ready", "answers": [{"id": "s1", "value": formula}]}))
+        self.assertNotIn('"conditions"', self.upstream.requests[-1]["body"]["messages"][0]["content"])
+
+    def test_submit_attaches_conditions_after_matching_a_labeled_formula(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "latex", "current": ""}]
+        for template, formula, value in (("y=[[s1]]", "y=a+t", "a+t"), ("y=1+[[s1]]", "y=1+a+t", "a+t")):
+            with self.subTest(template=template):
+                context = {"question": f"Enter the expression.\n${template}$", "fields": fields}
+                self.upstream.content = json.dumps(handwritten(candidates=[{
+                    "text": formula, "rows": [[formula]], "conditions": ["a=3"],
+                }]))
+                status, result = self.request("/answer-fields", {"context": context, "png": png(), "includeCalculation": True}, token)
+                self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+                    {"id": "s1", "value": value, "calculation": "a+t;a=3"},
+                ]}))
 
     def test_matrix_notation_preserves_rows_columns_and_cell_structure(self):
         cases = {
