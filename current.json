@@ -1,45 +1,45 @@
 {
   "desktop": {
-    "tag_name": "v0.10.28",
+    "tag_name": "v0.10.29",
     "draft": false,
     "prerelease": false,
-    "source": "4a17db9113f48305ce36e9c8203d2c831418d61d",
+    "source": "859d504a7293892b800d64c5b5a2b37744ed18b3",
     "assets": [
       {
-        "name": "AnnotationCapture-0.10.28-windows-x64.zip",
-        "size": 159270370,
-        "digest": "sha256:d35cb8cc614cf625b3904ec42d3e4860f01f6e4e6a6b35b0ed55615f5f599eb0",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.28/AnnotationCapture-0.10.28-windows-x64.zip"
+        "name": "AnnotationCapture-0.10.29-windows-x64.zip",
+        "size": 159270479,
+        "digest": "sha256:4d1f2c35bda2f3eece079ce3c12deca8a9af5a8fe3b5cdc7f452dcf9dac12886",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.29/AnnotationCapture-0.10.29-windows-x64.zip"
       },
       {
-        "name": "AnnotationCapture-0.10.28-source.zip",
-        "size": 3182936,
-        "digest": "sha256:067280b52bbb9c6e47ac666d6c56aae3bde9cab8a7a375d4aa7213b1561e3a04",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.28/AnnotationCapture-0.10.28-source.zip"
+        "name": "AnnotationCapture-0.10.29-source.zip",
+        "size": 3183690,
+        "digest": "sha256:192f31f219ee56f8d403f917e5ae4e69a6b08f76577c5664a448e75f45e6851e",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.29/AnnotationCapture-0.10.29-source.zip"
       },
       {
-        "name": "AnnotationCapture-0.10.28-chrome-edge-extension.zip",
+        "name": "AnnotationCapture-0.10.29-chrome-edge-extension.zip",
         "size": 21604,
-        "digest": "sha256:bd02e2ae59276287b5d1b1f788986c31aa357d8aea9e77dc590919f2583ae022",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.28/AnnotationCapture-0.10.28-chrome-edge-extension.zip"
+        "digest": "sha256:15f39d5a69c0594f7ed249d735c243fc691afc7a1fee967e0ef08cf96a871373",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.29/AnnotationCapture-0.10.29-chrome-edge-extension.zip"
       },
       {
         "name": "build-info.json",
         "size": 805,
-        "digest": "sha256:cfe1e18ef7700e6c79d42b92445199d5da865b2b75e82e97f3dbf28de716767f",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.28/build-info.json"
+        "digest": "sha256:c95bb5f6f0324dfd43516052f2fa2373a2dbaf06c8d00942998480be14bd6912",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.29/build-info.json"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 329,
-        "digest": "sha256:074f9bf78ea8dc263b9101dc64638a184a3f32b889b37b5ff985db4c639800dd",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.28/SHA256SUMS.txt"
+        "digest": "sha256:d7eebb803371ce8a4dacb98d6a54c886a2b7459b5688aa1cd35b2b56b6cb81a2",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.29/SHA256SUMS.txt"
       }
     ]
   },
   "schema": 1,
-  "version": "0.10.28",
-  "source": "4a17db9113f48305ce36e9c8203d2c831418d61d",
+  "version": "0.10.29",
+  "source": "859d504a7293892b800d64c5b5a2b37744ed18b3",
   "whiteboard": {
     "source": "4a17db9113f48305ce36e9c8203d2c831418d61d",
     "url": "https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/web/4a17db9113f48305ce36e9c8203d2c831418d61d/whiteboard.html",
@@ -48,8 +48,8 @@
     "protocol": 1
   },
   "gateway": {
-    "source": "4a17db9113f48305ce36e9c8203d2c831418d61d",
-    "sha256": "9dfdaf1a3b312930a5fa58c3d751eb586063e0845cb9adbced7a6cc6176fa27a",
-    "deploymentSha256": "61b1442217284639f3f4e6733356ee6036005159d35e82e129ca7f80c4354581"
+    "source": "859d504a7293892b800d64c5b5a2b37744ed18b3",
+    "sha256": "a0445c707c020989279c1e97b2fc884e19371fc0fd973e84275334912181ec81",
+    "deploymentSha256": "6c24a754fb409c5bb61b78616a9161fc811ed1ccb6236520ca524239d889124f"
   }
 }
