@@ -1139,7 +1139,7 @@ class Provider:
         latex = normalize_latex(value)
         if output_format == "calculator":
             try:
-                return {"latex": calculator_selection_notation(latex), "model": self.model}
+                return {"latex": calculator_selection_notation(latex), "sourceLatex": latex, "model": self.model}
             except ValueError:
                 return {"latex": latex, "model": self.model, "calculatorSupported": False}
         return {"latex": normalize_output(latex, output_format), "model": self.model}

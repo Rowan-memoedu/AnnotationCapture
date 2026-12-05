@@ -934,6 +934,13 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(latex=latex), self.assertRaises(ValueError):
                 calculator_notation(latex)
 
+    def test_shared_calculator_returns_the_original_matrix_layout(self):
+        column = r"\begin{pmatrix}1\\2\end{pmatrix}"
+        with patch.object(self.gateway.provider, "_compat_completion", return_value=column):
+            result = self.gateway.provider.recognize_formula(png(), "calculator")
+        self.assertEqual(result["latex"], "[[1],[2]]")
+        self.assertEqual(result["sourceLatex"], column)
+
     def test_shared_calculator_distinguishes_unreadable_from_unsupported(self):
         provider = self.gateway.provider
         with patch.object(provider, "_compat_completion", return_value=r"\int_0^1 x\,dx") as upstream:
