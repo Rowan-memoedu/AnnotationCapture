@@ -8,7 +8,11 @@ import {
 } from "./lassoGeometry";
 import { type PressurePoint, pressurePreviewPath } from "./pressureGeometry";
 import { readScribble, scribbleTargets } from "./scribbleErase";
-import { selectionShortcut } from "./selectionShortcut";
+import {
+    pasteTranslation,
+    selectionShortcut,
+    trackPastePointer,
+} from "./selectionShortcut";
 import {
     arrowPoints,
     bindToolHover,
@@ -39,6 +43,7 @@ type Tool = Stroke["kind"] | "lasso" | "erase";
 const board = document.querySelector<HTMLCanvasElement>("#board")!;
 const tools = document.querySelector<HTMLElement>("#tools")!;
 const context = board.getContext("2d")!;
+const currentPastePointer = trackPastePointer(board);
 const controls = new Map<Tool, HTMLButtonElement>();
 const undo: Item[][] = [];
 const redo: Item[][] = [];
@@ -48,7 +53,7 @@ let selectionId = 0;
 let selectionPort: MessagePort | undefined;
 let selectionAnchor: Position | undefined;
 let selectionClipboard: Item[] = [];
-let selectionPasteCount = 0;
+let selectionClipboardBounds: Bounds;
 let tool: Tool = "pen";
 let locked = false;
 let scribbleEnabled = true;
@@ -435,6 +440,16 @@ const selectionGeometry = new WeakMap<
     { points: Position[]; bounds: Bounds }
 >();
 
+function itemGeometry(item: Item) {
+    let geometry = selectionGeometry.get(item);
+    if (!geometry) {
+        const points = samples(item);
+        geometry = { points, bounds: boundsOf(points) };
+        selectionGeometry.set(item, geometry);
+    }
+    return geometry;
+}
+
 function matching(
     boundary: Position[],
     candidates: Iterable<number> = items.keys(),
@@ -442,13 +457,7 @@ function matching(
     const area = boundsOf(boundary);
     const result = new Set<number>();
     for (const index of candidates) {
-        const item = items[index];
-        let geometry = selectionGeometry.get(item);
-        if (!geometry) {
-            const points = samples(item);
-            geometry = { points, bounds: boundsOf(points) };
-            selectionGeometry.set(item, geometry);
-        }
+        const geometry = itemGeometry(items[index]);
         if (
             overlaps(area, geometry.bounds) &&
             polylineMatchesLasso(geometry.points, boundary, "intersect")
@@ -736,33 +745,56 @@ function finishVertices() {
     render();
 }
 board.addEventListener("dblclick", finishVertices);
+document.addEventListener("keydown", (event) => {
+    const shortcut = selectionShortcut(event);
+    if (!shortcut || locked || event.repeat || pointer !== undefined) return;
+    if (shortcut === "v") {
+        const destination = currentPastePointer();
+        if (
+            !destination ||
+            vertices.length ||
+            !selectionClipboard.length ||
+            items.length + selectionClipboard.length > 1000
+        )
+            return;
+        const [x, y] = point(destination);
+        const delta = pasteTranslation(
+            selectionClipboardBounds,
+            { x, y },
+            {
+                left: 0,
+                top: 0,
+                right: board.width,
+                bottom: board.height,
+            },
+        );
+        const inserted = selectionClipboard.map((item) => moved(item, delta));
+        if (tool !== "lasso") choose("lasso");
+        const first = items.length;
+        update(
+            [...items, ...inserted],
+            new Set(inserted.map((_, index) => first + index)),
+        );
+    } else {
+        if (tool !== "lasso" || !selected.size) return;
+        selectionClipboard = items.filter((_, index) => selected.has(index));
+        selectionClipboardBounds = boundsOf(
+            selectionClipboard.flatMap((item) => {
+                const { left, top, right, bottom } = itemGeometry(item).bounds;
+                return [
+                    { x: left, y: top },
+                    { x: right, y: bottom },
+                ];
+            }),
+        );
+        if (shortcut === "x") remove(selected);
+    }
+    board.focus({ preventScroll: true });
+    event.preventDefault();
+});
 board.addEventListener("keydown", (event) => {
     if (locked) return;
-    const shortcut = selectionShortcut(event);
-    if (shortcut && tool === "lasso" && pointer === undefined) {
-        if (
-            !event.repeat &&
-            shortcut === "v" &&
-            selectionClipboard.length &&
-            items.length + selectionClipboard.length <= 1000
-        ) {
-            const start = items.length;
-            const distance = 12 * ++selectionPasteCount;
-            const inserted = selectionClipboard.map((item) =>
-                moved(item, { x: distance, y: distance }),
-            );
-            update(
-                [...items, ...inserted],
-                new Set(inserted.map((_, index) => start + index)),
-            );
-        } else if (!event.repeat && shortcut !== "v" && selected.size) {
-            selectionClipboard = items.filter((_, index) =>
-                selected.has(index),
-            );
-            selectionPasteCount = 0;
-            if (shortcut === "x") remove(selected);
-        }
-    } else if (event.key === "Delete") remove(selected);
+    if (event.key === "Delete") remove(selected);
     else if (event.key === "Enter" && vertices.length) finishVertices();
     else if (event.key === "Escape" && (selected.size || vertices.length)) {
         vertices = [];

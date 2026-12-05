@@ -15,7 +15,7 @@ import {
     filters,
     IText,
     Line,
-    type Point,
+    Point,
     Polygon,
     Polyline,
     Rect,
@@ -46,10 +46,15 @@ import { DrawingCanvas } from "../annotation/drawingCanvas";
 import type { InkObject } from "../annotation/formulaGraphics";
 import { installFormulaInk } from "../annotation/formulaInk";
 import { installInkSelection } from "../annotation/inkSelection";
+import { boundsOf, type Position } from "../annotation/lassoGeometry";
 import { isHeldShapePath, PressureBrush } from "../annotation/pressureBrush";
 import { isPressurePath, resizePressurePath } from "../annotation/pressureInk";
 import initScreenShots from "../annotation/screenshot";
-import { selectionShortcut } from "../annotation/selectionShortcut";
+import {
+    pasteTranslation,
+    selectionShortcut,
+    trackPastePointer,
+} from "../annotation/selectionShortcut";
 import { createArrow } from "../annotation/shapeGeometry";
 import {
     bindToolHover,
@@ -3394,39 +3399,36 @@ function exitFilter() {
 }
 
 async function fabricCopy() {
-    const activeObject = fabricCanvas.getActiveObject();
-    if (activeObject) insertFabricCopy(await activeObject.clone());
+    const objects = await util.enlivenObjects<FabricObject>(
+        fabricCanvas.serializeSelection(),
+    );
+    if (objects.length) insertFabricCopy(objects);
 }
 
-function insertFabricCopy(clonedObj: FabricObject, offset = 1) {
-    const dx = store.get("图像编辑.复制偏移.x");
-    const dy = store.get("图像编辑.复制偏移.y");
+function insertFabricCopy(objects: FabricObject[], delta?: Position) {
+    const dx = delta?.x ?? store.get("图像编辑.复制偏移.x");
+    const dy = delta?.y ?? store.get("图像编辑.复制偏移.y");
     fabricCanvas.discardActiveObject();
-    clonedObj.set({
-        left: clonedObj.left + dx * offset,
-        top: clonedObj.top + dy * offset,
-        evented: true,
-    });
     const batch = crypto.randomUUID();
-    for (const object of clonedObj instanceof ActiveSelection
-        ? clonedObj.getObjects()
-        : [clonedObj]) {
+    for (const object of objects) {
+        object.set({
+            left: object.left + dx,
+            top: object.top + dy,
+            evented: true,
+        });
+        object.setCoords();
         const ink = object as InkObject;
         if (ink.acInk) {
             ink.acInk = crypto.randomUUID();
             ink.acBatch = batch;
         }
     }
-    if (clonedObj instanceof ActiveSelection) {
-        clonedObj.canvas = fabricCanvas;
-        clonedObj.forEachObject((obj) => {
-            fabricCanvas.add(obj);
-        });
-    } else {
-        fabricCanvas.add(clonedObj);
-    }
-    clonedObj.setCoords();
-    fabricCanvas.setActiveObject(clonedObj);
+    fabricCanvas.add(...objects);
+    fabricCanvas.setActiveObject(
+        objects.length === 1
+            ? objects[0]
+            : new ActiveSelection(objects, { canvas: fabricCanvas }),
+    );
     fabricCanvas.requestRenderAll();
     hisPush();
 }
@@ -4589,41 +4591,63 @@ hotkeys.filter = (event) => {
     return v;
 };
 
-let selectionClipboard: ReturnType<FabricObject["toObject"]> | undefined;
-let selectionPasteCount = 0;
+let selectionClipboard: ReturnType<DrawingCanvas["serializeSelection"]> = [];
 document.addEventListener(
     "keydown",
     (event) => {
         const shortcut = selectionShortcut(event);
         if (!shortcut) return;
-        if (
-            fabricCanvas.getActiveObject() instanceof IText &&
-            (fabricCanvas.getActiveObject() as IText).isEditing
-        )
-            return;
-        const lasso = inkSelection?.canClipboard(event.target);
+        const active = fabricCanvas.getActiveObject();
+        if (active instanceof IText && active.isEditing) return;
+        const allowed = inkSelection?.canClipboard(
+            event.target,
+            shortcut === "v",
+        );
         // Some selection utilities inject Ctrl+C at the end of a pointer gesture.
-        if (!lasso && shortcut !== "c") return;
+        if (!allowed && shortcut !== "c") return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!lasso || event.repeat || fabricCanvas.hasStroke) return;
+        if (!allowed || event.repeat || fabricCanvas.hasStroke) return;
         if (shortcut !== "v") {
-            const active = fabricCanvas.getActiveObject();
             if (!active) return;
-            selectionClipboard = active.toObject();
-            selectionPasteCount = 0;
+            selectionClipboard = structuredClone(
+                fabricCanvas.serializeSelection(),
+            );
             if (shortcut === "x") fabricDelete();
-        } else if (selectionClipboard) {
+        } else if (selectionClipboard.length) {
+            const pointer = currentPastePointer();
+            if (!pointer) return;
+            const rect = fabricCanvas.upperCanvasEl.getBoundingClientRect();
+            const target = new Point(
+                ((pointer.clientX - rect.left) * fabricCanvas.getWidth()) /
+                    rect.width,
+                ((pointer.clientY - rect.top) * fabricCanvas.getHeight()) /
+                    rect.height,
+            ).transform(util.invertTransform(fabricCanvas.viewportTransform));
+            const [x, y, w, h] = finalRect;
+            const area = { left: x, top: y, right: x + w, bottom: y + h };
             const snapshot = selectionClipboard;
-            const offset = ++selectionPasteCount;
             pendingCanvasWork = pendingCanvasWork
                 .then(async () => {
-                    const [object] = await util.enlivenObjects<FabricObject>([
-                        snapshot,
-                    ]);
+                    const objects =
+                        await util.enlivenObjects<FabricObject>(snapshot);
                     await fabricCanvas.waitForStrokeEnd();
-                    if (inkSelection?.canClipboard(document.activeElement))
-                        insertFabricCopy(object, offset);
+                    if (
+                        !inkSelection?.canClipboard(
+                            document.activeElement,
+                            true,
+                        )
+                    )
+                        return;
+                    if (!inkSelection.canClipboard(document.activeElement))
+                        inkSelection.enter();
+                    const bounds = boundsOf(
+                        objects.flatMap((object) => object.getCoords()),
+                    );
+                    insertFabricCopy(
+                        objects,
+                        pasteTranslation(bounds, target, area),
+                    );
                 })
                 .catch((error) => {
                     completion.status.el.textContent = String(error);
@@ -5182,6 +5206,7 @@ const fabricCanvas = new DrawingCanvas("draw_photo", {
     // Screenshot coordinates already use physical pixels; avoid scaling them twice.
     enableRetinaScaling: false,
 });
+const currentPastePointer = trackPastePointer(fabricCanvas.upperCanvasEl);
 
 hisPush();
 
@@ -5466,10 +5491,6 @@ hotkeys("esc", "drawing", () => {
     setEditType("select", "draw");
 });
 
-hotkeys("Ctrl+v", () => {
-    fabricCopy();
-});
-
 setEditType("select", editType.select);
 
 fabricCanvas.on("object:added", ({ target }) => {
@@ -5554,12 +5575,13 @@ const completion = installCompletion(
 const optionStatus = p()
     .class("ac-status")
     .attr({ role: "status", ariaLive: "polite" });
-const optionFields = view();
+const optionFields = view().attr({ id: "ac-option-fields" });
 const penWidthStatus = p().attr({ id: "ac-pen-width", ariaLive: "polite" });
 const saveToolDefaults = button(t("保存为默认"))
     .class("ac-button")
     .attr({ id: "ac-save-defaults" })
     .on("click", async () => {
+        if (saveToolDefaults.el.hasAttribute("aria-busy")) return;
         const invalid =
             optionFields.el.querySelector<HTMLInputElement>("input:invalid");
         if (invalid) return void invalid.reportValidity();
@@ -5570,6 +5592,7 @@ const saveToolDefaults = button(t("保存为默认"))
             (key) => [key, sessionChanges[key]] as const,
         );
         saveToolDefaults.el.disabled = true;
+        saveToolDefaults.el.setAttribute("aria-busy", "true");
         try {
             await invoke("configureTools", optionEditor.defaults());
             for (const [key, draft] of pending) {
@@ -5579,6 +5602,7 @@ const saveToolDefaults = button(t("保存为默认"))
         } catch (error) {
             optionStatus.el.textContent = String(error);
         } finally {
+            saveToolDefaults.el.removeAttribute("aria-busy");
             saveToolDefaults.el.disabled = !toolSettingsChanged(selectedTool);
         }
     });
@@ -5604,6 +5628,7 @@ function toolSettingsChanged(tool: string) {
 function setActiveTool(tool: string) {
     selectedTool = tool;
     if (!captureOptions) return;
+    completion.toolbar.el.dataset.tool = tool;
     optionEditor = toolFields(
         tool,
         captureOptions,

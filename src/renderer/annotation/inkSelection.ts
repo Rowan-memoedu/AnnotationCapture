@@ -102,6 +102,7 @@ export function installInkSelection(
     let lastPointer: Position;
     const samplePath = pathSampler();
     const upper = canvas.upperCanvasEl;
+    upper.tabIndex = -1;
     const overlay = document.createElementNS(
         "http://www.w3.org/2000/svg",
         "svg",
@@ -140,7 +141,7 @@ export function installInkSelection(
         hint.textContent = t(
             value === "erase"
                 ? "按住 D 圈选清除，松开恢复画笔"
-                : "圈选后拖动，Delete 删除；再按 D 恢复画笔",
+                : "圈选后可剪切或复制，将指针移到目标位置后粘贴",
         );
     }
     function blocked(target: EventTarget | null) {
@@ -281,6 +282,7 @@ export function installInkSelection(
         (event) => {
             if (mode === "off" || event.button !== 0 || pointer !== undefined)
                 return;
+            upper.focus({ preventScroll: true });
             if (
                 mode === "select" &&
                 canvas.getActiveObject() &&
@@ -358,6 +360,7 @@ export function installInkSelection(
     });
     window.addEventListener("blur", () => {
         const active = mode !== "off";
+        if (mode === "select" && pointer === undefined) return;
         cancel();
         if (pointer !== undefined && upper.hasPointerCapture(pointer))
             upper.releasePointerCapture(pointer);
@@ -371,7 +374,9 @@ export function installInkSelection(
         cancel,
         enter: () => enter("select"),
         setRule,
-        canClipboard: (target: EventTarget | null) =>
-            mode === "select" && pointer === undefined && !blocked(target),
+        canClipboard: (target: EventTarget | null, paste = false) =>
+            (mode === "select" || (paste && mode === "off")) &&
+            pointer === undefined &&
+            !blocked(target),
     };
 }

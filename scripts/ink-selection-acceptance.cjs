@@ -325,44 +325,95 @@ async function select(page) {
     page = await open();
     await stroke(page, [[350, 310], [420, 350]]);
     await stroke(page, [[370, 315], [430, 360]]);
-    await select(page);
-    const initialInk = await image(page);
-    await page.keyboard.press('Control+c');
-    assert.equal(await image(page), initialInk);
-    await page.keyboard.press('Control+v');
-    await page.waitForFunction(before => document.querySelector('#draw_photo').toDataURL() !== before, initialInk);
-    const doubledInk = await image(page);
+    const inkBounds = () => page.locator('#draw_photo').evaluate(canvas => {
+        const { width, height } = canvas;
+        const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+        let left = width, top = height, right = -1, bottom = -1;
+        for (let i = 0; i < width * height; i++) {
+            const pixel = i * 4;
+            if (data[pixel + 3] < 128 || data[pixel] < 200 || data[pixel + 1] > 60 || data[pixel + 2] > 60) continue;
+            const x = i % width, y = Math.floor(i / width);
+            left = Math.min(left, x); right = Math.max(right, x);
+            top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+        return right < 0 ? null : { left, top, width: right - left, height: bottom - top };
+    });
+    const initialInk = await inkBounds();
+    await page.keyboard.press('d');
+    await page.evaluate(() => {
+        const field = document.createElement('textarea');
+        field.id = 'clipboard-focus-canary';
+        field.value = 'Keep this text';
+        document.body.append(field);
+        field.focus();
+        field.select();
+    });
+    await stroke(page, loop);
     await page.keyboard.press('Control+x');
-    await page.waitForFunction(before => document.querySelector('#draw_photo').toDataURL() !== before, doubledInk);
+    assert.equal(await page.locator('#clipboard-focus-canary').inputValue(), 'Keep this text');
+    assert.equal(await inkBounds(), null, 'Cut must remove all selected ink before any paste');
+    await page.locator('#clipboard-focus-canary').evaluate(field => field.remove());
+    await page.keyboard.press('Control+z');
+    const undoDeadline = Date.now() + 3000;
+    while (!(await inkBounds()) && Date.now() < undoDeadline) await delay(30);
+    assert.deepEqual(await inkBounds(), initialInk);
+    await page.keyboard.press('Control+y');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await inkBounds(), null);
+    await page.locator('#draw_free').click();
+    const place = [600, 365];
+    const expected = await page.locator('.upper-canvas').evaluate((canvas, [x, y]) => {
+        const bounds = canvas.getBoundingClientRect();
+        return [(x - bounds.left) * canvas.width / bounds.width, (y - bounds.top) * canvas.height / bounds.height];
+    }, place);
+    await page.mouse.move(...place);
     await page.keyboard.press('Control+v');
-    await page.waitForFunction(before => document.querySelector('#draw_photo').toDataURL() !== before, initialInk);
+    let pasted;
+    const ready = Date.now() + 5000;
+    while (!(pasted = await inkBounds()) && Date.now() < ready) await delay(30);
+    assert.ok(pasted && Math.abs(pasted.left - expected[0]) < 8 && Math.abs(pasted.top - expected[1]) < 8, JSON.stringify({ pasted, expected }));
+    assert.ok(Math.abs(pasted.width - initialInk.width) <= 2 && Math.abs(pasted.height - initialInk.height) <= 2);
+    await page.keyboard.press('Control+c');
+    assert.deepEqual(await inkBounds(), pasted);
+    await page.mouse.click(795, 400);
+    await page.keyboard.press('Control+v');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const copied = (await finish(page)).canvas.objects;
     assert.equal(copied.length, 4);
     assert.ok(copied[2].left > copied[0].left && copied[2].top > copied[0].top);
     assert.ok(copied[3].left > copied[1].left && copied[3].top > copied[1].top);
-    checks.push('copy does not change ink, cut removes the selection, and paste restores a multi-stroke selection with preserved geometry');
+    checks.push('lasso retakes focus from an input, cut removes the selection before paste, Undo restores it, and paste follows the pointer after a tool switch or click');
 
     page = await open();
     for (const width of [320, 375, 414, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
+        let formulaGeometry;
         for (const formula of [false, true]) {
             await page.locator(formula ? '#ac-formula-pen' : '#draw_free').click();
             const geometry = await page.locator('#ac-completion').evaluate(el => {
                 const r = el.getBoundingClientRect();
                 const collapse = el.querySelector('#ac-collapse-settings').getBoundingClientRect();
-                return { left: r.left, right: r.right, width: innerWidth, overflow: el.scrollWidth > el.clientWidth,
-                    collapseVisible: collapse.top >= r.top && collapse.bottom <= r.bottom };
+                const actions = [...el.querySelectorAll('#ac-finish, #ac-formula-actions > button')]
+                    .map(button => button.getBoundingClientRect())
+                    .filter(button => button.width && Math.abs(button.top - collapse.top) < 6);
+                const firstAction = Math.min(...actions.map(button => button.left));
+                return { left: r.left, right: r.right, width: innerWidth, area: r.width * r.height, height: r.height, overflow: el.scrollWidth > el.clientWidth,
+                    collapseVisible: collapse.top >= r.top && collapse.bottom <= r.bottom,
+                    actionGap: Number.isFinite(firstAction) ? firstAction - collapse.right : null };
             });
             assert.ok(geometry.left >= 0 && geometry.right <= geometry.width && !geometry.overflow && geometry.collapseVisible, JSON.stringify({ width, formula, geometry }));
+            assert.ok(geometry.actionGap !== null && geometry.actionGap <= 9, JSON.stringify({ width, formula, geometry }));
+            if (formula) formulaGeometry = geometry;
             await page.screenshot({ path: path.join(root, `toolbar-${width}-${formula ? 'formula' : 'pencil'}.png`) });
         }
         await page.keyboard.press('d');
         assert.equal(await page.locator('#ac-lasso-options').isVisible(), true);
-        const fits = await page.locator('#ac-completion').evaluate(el => {
-            const { left, right } = el.getBoundingClientRect();
-            return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth;
+        const lassoGeometry = await page.locator('#ac-completion').evaluate(el => {
+            const { left, right, width, height } = el.getBoundingClientRect();
+            return { area: width * height, height, fits: left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth };
         });
-        assert.ok(fits, `Lasso toolbar must fit at ${width}px`);
+        assert.ok(lassoGeometry.fits && lassoGeometry.area < formulaGeometry.area, JSON.stringify({ width, lassoGeometry, formulaGeometry }));
+        if (width >= 768) assert.ok(lassoGeometry.height <= 46, JSON.stringify(lassoGeometry));
         await page.keyboard.press('d');
     }
     await finish(page);

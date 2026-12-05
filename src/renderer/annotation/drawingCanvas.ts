@@ -78,6 +78,12 @@ export class DrawingCanvas extends Canvas {
         }
     }
 
+    serializeSelection() {
+        return this.getActiveObjects().map((object) =>
+            this._toObject(object, "toObject", []),
+        );
+    }
+
     override _isMainEvent(event: TPointerEvent) {
         // Fabric and its brushes must accept every sample from the pen that
         // owns the stroke, even when Chromium marks it non-primary.

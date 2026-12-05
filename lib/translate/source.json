@@ -965,6 +965,7 @@
     "安装更新并重启": "c81360",
     "按住 D 圈选清除，松开恢复画笔": "06086e",
     "圈选后拖动，Delete 删除；再按 D 恢复画笔": "a7b216",
+    "圈选后可剪切或复制，将指针移到目标位置后粘贴": "ac-lasso-pointed-paste",
     "Math Academy 公式": "74d2c7",
     "复制到 Math Academy": "1750dc",
     "基于 eSearch 15.6.1 · GPL-3.0。支持 LaTeX、Markdown 和 Math Academy 公式输出。": "976b62",
