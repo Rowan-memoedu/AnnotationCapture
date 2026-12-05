@@ -51,9 +51,17 @@ export class FormulaJobs {
         png: string,
         rect: PixelRect,
         outputFormat: OutputFormat = "latex",
+        decimalPlaces?: number,
     ) {
         if (!outputFormats.includes(outputFormat))
             throw new Error("识别输出格式无效");
+        if (
+            decimalPlaces !== undefined &&
+            (!Number.isInteger(decimalPlaces) ||
+                decimalPlaces < 0 ||
+                decimalPlaces > 14)
+        )
+            throw new Error("小数位数须为 0 到 14");
         const id = randomUUID();
         const archive = this.archives.records.get(archiveId);
         if (
@@ -76,6 +84,10 @@ export class FormulaJobs {
             path,
             rect,
             outputFormat,
+            decimalPlaces:
+                outputFormat === "calculatorDecimal"
+                    ? decimalPlaces
+                    : undefined,
             status: "unconfigured",
             latex: "",
             message: "请先使用邀请码登录；截图与公式图已保存",
@@ -164,7 +176,7 @@ export class FormulaJobs {
             }
             const decimalPlaces =
                 format === "calculatorDecimal"
-                    ? this.decimalPlaces()
+                    ? (result.decimalPlaces ?? this.decimalPlaces())
                     : undefined;
             const recognized = await prepared.response;
             upstreamMs = recognized.upstreamMs;

@@ -298,6 +298,25 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
         const [cx, cy] = await centerOfBall();
         assert.ok(x === 0 ? cx < 50 : x === viewport.w - 1 ? viewport.w - cx < 50 : y === 0 ? cy < 50 : viewport.h - cy < 50,
             `Ball at ${cx},${cy} did not dock after dragging to ${x},${y}`);
+        const edge = x === 0 ? 'left' : x === viewport.w - 1 ? 'right' : y === 0 ? 'top' : 'bottom';
+        await ball.click();
+        const dock = await page.locator('#ac-docked-toolbar').boundingBox();
+        const [first, second] = await page.locator('#draw_main').evaluate(el =>
+            [...el.children].slice(0, 2).map(child => {
+                const { x, y } = child.getBoundingClientRect();
+                return { x, y };
+            }));
+        const horizontal = edge === 'top' || edge === 'bottom';
+        assert.equal(horizontal ? first.y : first.x, horizontal ? second.y : second.x);
+        assert.ok(horizontal ? second.x > first.x : second.y > first.y);
+        assert.ok(
+            edge === 'left' ? dock.x === 8 :
+                edge === 'right' ? Math.abs(dock.x + dock.width - viewport.w + 8) < 2 :
+                    edge === 'top' ? dock.y === 8 : Math.abs(dock.y + dock.height - viewport.h + 8) < 2,
+            JSON.stringify({ edge, dock, viewport }),
+        );
+        assert.ok(dock.x >= 0 && dock.y >= 0 && dock.x + dock.width <= viewport.w && dock.y + dock.height <= viewport.h);
+        await page.locator('#ac-collapse-tools').click();
     }
     await stroke(page, await pixel(.35, .51), await pixel(.55, .51));
     await page.screenshot({ path: path.join(root, 'collapsed-toolbar.png') });
@@ -306,7 +325,7 @@ async function point(page, x, y) { return page.locator('#main_photo').evaluate((
     const afterDrag = await checkpoint(page);
     assert.equal(afterDrag.length, 4, 'Only the intentional canvas stroke is added while collapsed');
     await finish(page);
-    checks.push('toolbar ball stays inside the viewport, snaps to four edges and click restores toolbars');
+    checks.push('toolbar expands from each snapped edge, horizontal on top/bottom and vertical on both sides');
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(root, 'report.json'), JSON.stringify({ passed: true, checks, timings, errors }, null, 2));
     console.log('WHITEBOARD_ACCEPTANCE_PASSED', JSON.stringify({ checks, timings }));

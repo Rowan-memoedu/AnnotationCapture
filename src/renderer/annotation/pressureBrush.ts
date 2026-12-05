@@ -9,6 +9,7 @@ import {
     type TSimplePathData,
     util,
 } from "fabric";
+import { type HeldShape, holdToShape, recognizeHeldShape } from "./holdShape";
 import { pressurePreviewPath } from "./pressureGeometry";
 import {
     createPressurePath,
@@ -24,7 +25,11 @@ FabricObject.customProperties = [
     "acPenPoints",
 ];
 
-type Options = { pressureEnabled: boolean; pressureSensitivity: number };
+type Options = {
+    pressureEnabled: boolean;
+    pressureSensitivity: number;
+    holdShapeEnabled?: boolean;
+};
 
 export class PressureBrush extends PencilBrush {
     private ink?: PressureInk;
@@ -36,6 +41,23 @@ export class PressureBrush extends PencilBrush {
     private releaseDuration?: number;
     private strokeStartedAt = 0;
     private readonly releasedPaths = new WeakMap<Path, number>();
+    private heldShape?: HeldShape;
+    private readonly hold = holdToShape(() => {
+        if (!this.drawing || !this.options().holdShapeEnabled) return;
+        const samples =
+            this.ink?.points ??
+            this._points.map(({ x, y }): PressurePoint => [x, y, 0.5]);
+        this.heldShape = recognizeHeldShape(samples, this.unitsPerPixel());
+        if (this.heldShape) this._render();
+    });
+
+    private unitsPerPixel() {
+        return (
+            this.canvas.getWidth() /
+            (this.canvas.upperCanvasEl.getBoundingClientRect().width *
+                this.canvas.getZoom())
+        );
+    }
 
     constructor(
         canvas: Canvas,
@@ -49,8 +71,16 @@ export class PressureBrush extends PencilBrush {
         this.cancel();
         this.drawing = true;
         const e = event.e;
+        if ("pointerId" in e) this.pointerId = e.pointerId;
         this.strokeStartedAt = e.timeStamp;
         const options = this.options();
+        if (
+            options.holdShapeEnabled &&
+            !e.shiftKey &&
+            "pointerType" in e &&
+            (e.pointerType === "mouse" || e.pointerType === "pen")
+        )
+            this.hold.move(e);
         if (
             !("pointerType" in e) ||
             e.pointerType !== "pen" ||
@@ -75,13 +105,30 @@ export class PressureBrush extends PencilBrush {
 
     onMouseMove(pointer: Point, event: TEvent) {
         if (!this.drawing) return;
+        const e = event.e;
+        if (
+            this.pointerId !== undefined &&
+            (!("pointerId" in e) || e.pointerId !== this.pointerId)
+        )
+            return;
+        const holding =
+            this.options().holdShapeEnabled &&
+            !e.shiftKey &&
+            "pointerType" in e &&
+            (e.pointerType === "mouse" || e.pointerType === "pen");
+        const moved = holding && this.hold.move(e);
+        if (!holding) this.hold.clear();
+        if (this.heldShape) {
+            if (holding && !moved) return;
+            this.heldShape = undefined;
+            this.canvas.clearContext(this.canvas.contextTop);
+            this._render();
+        }
         if (!this.ink) {
             super.onMouseMove(pointer, event);
             return;
         }
-        const e = event.e as PointerEvent;
-        if (e.pointerId !== this.pointerId || !this.canvas._isMainEvent(e))
-            return;
+        if (!("pointerId" in e) || !this.canvas._isMainEvent(e)) return;
         if (this.limitedToCanvasSize && this._isOutSideCanvas(pointer)) return;
         const coalesced = e.getCoalescedEvents?.() ?? [];
         const events = coalesced.length ? coalesced : [e];
@@ -109,6 +156,21 @@ export class PressureBrush extends PencilBrush {
 
     onMouseUp(event: TEvent) {
         if (!this.drawing) return false;
+        if (!this.canvas._isMainEvent(event.e)) return true;
+        this.hold.clear();
+        if (this.heldShape) {
+            const shape = this.heldShape;
+            const path: PenPath = super.createPath(
+                shape.points.map(([x, y], i): ["M" | "L", number, number] => [
+                    i ? "L" : "M",
+                    x,
+                    y,
+                ]),
+            );
+            path.acPenPoints = shape.points;
+            this.addPath(path);
+            return false;
+        }
         this.releaseDuration =
             event.e.isTrusted && !event.e.shiftKey
                 ? event.e.timeStamp - this.strokeStartedAt
@@ -131,13 +193,17 @@ export class PressureBrush extends PencilBrush {
             path.shadow = this.inkShadow;
             path.shadow.affectStroke = false;
         }
+        this.addPath(path);
+        return false;
+    }
+
+    private addPath(path: Path) {
         this.cancel();
         this.canvas.fire("before:path:created", { path });
         this.canvas.add(path);
         path.setCoords();
         this.canvas.requestRenderAll();
         this.canvas.fire("path:created", { path });
-        return false;
     }
 
     createPath(data: TSimplePathData): Path {
@@ -152,10 +218,7 @@ export class PressureBrush extends PencilBrush {
         if (!(path instanceof Path)) return false;
         const duration = this.releasedPaths.get(path);
         if (duration === undefined) return false;
-        const unitsPerPixel =
-            this.canvas.getWidth() /
-            (this.canvas.upperCanvasEl.getBoundingClientRect().width *
-                this.canvas.getZoom());
+        const unitsPerPixel = this.unitsPerPixel();
         const scribble = readScribble(
             scenePoints(path) ?? [],
             unitsPerPixel,
@@ -209,6 +272,19 @@ export class PressureBrush extends PencilBrush {
     }
 
     _render() {
+        if (this.heldShape) {
+            const ctx = this.canvas.contextTop;
+            this.canvas.clearContext(ctx);
+            this._saveAndTransform(ctx);
+            this._setBrushStyles(ctx);
+            ctx.beginPath();
+            const [[x, y], ...points] = this.heldShape.points;
+            ctx.moveTo(x, y);
+            for (const [px, py] of points) ctx.lineTo(px, py);
+            ctx.stroke();
+            ctx.restore();
+            return;
+        }
         if (!this.ink) {
             if (this.drawing) super._render();
             return;
@@ -222,6 +298,8 @@ export class PressureBrush extends PencilBrush {
     }
 
     cancel() {
+        this.hold.clear();
+        this.heldShape = undefined;
         if (this.frame !== undefined) cancelAnimationFrame(this.frame);
         this.frame = undefined;
         this.drawing = false;
