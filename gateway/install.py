@@ -70,11 +70,14 @@ def main():
             raise RuntimeError("Gateway port is occupied")
     algebra = install_algebra(stage, app)
     test_env = {**os.environ, "ANNOTATION_ALGEBRA_DEPENDENCIES": str(algebra)}
-    result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(stage / "gateway"), "-p", "test_*.py"],
-                            env=test_env, capture_output=True, text=True)
-    (stage / "tests.log").write_text(result.stdout + result.stderr)
-    if result.returncode:
+    tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(stage / "gateway"), "-p", "test_*.py"],
+                           env=test_env, capture_output=True, text=True)
+    test_output = tests.stdout + tests.stderr
+    (stage / "tests.log").write_text(test_output)
+    summary = re.search(r"Ran (\d+) tests", test_output)
+    if tests.returncode or summary is None:
         raise RuntimeError("Linux gateway tests failed")
+    test_count = int(summary[1])
     try:
         account = pwd.getpwnam("annotationcapture")
     except KeyError:
@@ -110,10 +113,10 @@ def main():
                 raise RuntimeError("Managed file must not be a symlink")
             shutil.copyfile(source, target)
             target.chmod(0o644)
-        result = subprocess.run(["runuser", "-u", "annotationcapture", "--", sys.executable, "-I",
-                                 str(app / "gateway/equation_solver.py")], input='["a+b=7","a-b=1"]',
-                                check=True, capture_output=True, text=True, timeout=8)
-        if json.loads(result.stdout) != ["a=4", "b=3"]:
+        solver_check = subprocess.run(["runuser", "-u", "annotationcapture", "--", sys.executable, "-I",
+                                       str(app / "gateway/equation_solver.py")], input='["a+b=7","a-b=1"]',
+                                      check=True, capture_output=True, text=True, timeout=8)
+        if json.loads(solver_check.stdout) != ["a=4", "b=3"]:
             raise RuntimeError("Installed algebra solver did not pass its isolated check")
         # Record the installed files and the installer that applied them before restarting the service.
         deployed = {source.relative_to(stage).as_posix(): target for target, source in destinations.items()}
@@ -152,7 +155,6 @@ def main():
         else:
             raise RuntimeError("Public gateway or existing service health failed")
         marker.write_text("AnnotationCapture managed gateway\n")
-        test_count = int(re.search(r"Ran (\d+) tests", result.stdout + result.stderr).group(1))
         print(json.dumps({"deployed": True, "gatewayHealthy": True, "learningServiceHealthy": True, "linuxGatewayTests": test_count, "hashes": manifest}))
     except Exception:
         if not marker.exists():
