@@ -448,5 +448,18 @@ export function toolFields(
         for (const update of sync) update(next);
     }
     refresh(config);
-    return { element: group.el, refresh, hasOptions: options.length > 0 };
+    return {
+        element: group.el,
+        refresh,
+        hasOptions: options.length > 0,
+        defaults: () =>
+            options.reduce<ToolConfigInput>(
+                (patch, option) =>
+                    mergeToolChanges(
+                        patch,
+                        option.patch(option.read(current) as never, current),
+                    ),
+                {},
+            ),
+    };
 }

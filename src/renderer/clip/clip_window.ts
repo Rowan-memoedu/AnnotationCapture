@@ -3658,6 +3658,7 @@ const whiteboardModes = {
 const submitModes = {
     region: toolbarIcon("rect_select", "区域选择"),
     decimal: toolbarIcon("number", "保留小数"),
+    settings: toolbarIcon("setting", "设置"),
 } as const;
 
 const drawSideFree = {
@@ -5494,6 +5495,22 @@ const completion = installCompletion(
     () => fabricCanvas.hasStroke,
     () => captureOptions,
     setActiveTool,
+    (enabled, fromDialog) => {
+        if (!captureOptions) return;
+        if (
+            !fromDialog &&
+            Object.values(sessionChanges).some(
+                (draft) => draft.exitAfterRecognition !== undefined,
+            )
+        )
+            return;
+        if (fromDialog) {
+            for (const pending of Object.values(sessionChanges))
+                delete pending.exitAfterRecognition;
+        }
+        captureOptions = { ...captureOptions, exitAfterRecognition: enabled };
+        optionEditor?.refresh(captureOptions);
+    },
 );
 const optionStatus = p()
     .class("ac-status")
@@ -5509,10 +5526,10 @@ const saveToolDefaults = button(t("保存为默认"))
         if (invalid) return void invalid.reportValidity();
         const tool = selectedTool;
         const pending = sessionChanges[tool];
-        if (!pending) return;
+        if (!pending || !optionEditor) return;
         saveToolDefaults.el.disabled = true;
         try {
-            await invoke("configureTools", pending);
+            await invoke("configureTools", optionEditor.defaults());
             if (sessionChanges[tool] === pending) delete sessionChanges[tool];
             optionStatus.el.textContent = t("默认设置已保存");
         } catch (error) {
@@ -5648,6 +5665,10 @@ function submitWebAnswer(input: Parameters<typeof completion.submitAnswer>[0]) {
 drawMainElsx.submit.on("click", () => submitWebAnswer("latex"));
 submitModes.region.on("click", () => submitWebAnswer("region"));
 submitModes.decimal.on("click", () => submitWebAnswer("calculatorDecimal"));
+submitModes.settings.on("click", () => {
+    showSideBar();
+    setActiveTool("submit");
+});
 inkSelection = installInkSelection(
     fabricCanvas,
     hisPush,

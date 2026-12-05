@@ -122,6 +122,7 @@ export function installCompletion(
     hasStroke: () => boolean,
     toolConfig: () => PublicConfig | undefined,
     selectTool: (tool: string) => void,
+    syncExitDefault: (enabled: boolean, fromDialog?: boolean) => void,
 ) {
     annotationStyles();
     const capturedAt = new Date().toISOString();
@@ -132,6 +133,12 @@ export function installCompletion(
         | { png: string; metadata: string; record: ArchiveRecord }
         | undefined;
     let selectionOpen = false;
+    ipcRenderer.on(
+        "annotation:exitAfterRecognitionChanged",
+        (_event, enabled: boolean) => {
+            syncExitDefault(enabled);
+        },
+    );
     const status = p()
         .attr({ role: "status", ariaLive: "polite", id: "ac-capture-status" })
         .class("ac-status");
@@ -502,8 +509,10 @@ export function installCompletion(
                 _event: unknown,
                 enabled: boolean,
             ) {
-                savedExitAfterRecognition = enabled;
-                if (!saving) exitAfterRecognition.el.checked = enabled;
+                savedExitAfterRecognition =
+                    toolConfig()?.exitAfterRecognition ?? enabled;
+                if (!saving)
+                    exitAfterRecognition.el.checked = savedExitAfterRecognition;
             }
             exitAfterRecognition.el.checked = savedExitAfterRecognition;
             exitAfterRecognition.on("change", () => {
@@ -514,6 +523,7 @@ export function installCompletion(
                 const request = invoke("setExitAfterRecognition", enabled)
                     .then((saved) => {
                         savedExitAfterRecognition = saved;
+                        syncExitDefault(saved, true);
                         return true;
                     })
                     .catch(() => {
