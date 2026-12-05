@@ -348,9 +348,12 @@ async function select(page) {
         for (const formula of [false, true]) {
             await page.locator(formula ? '#ac-formula-pen' : '#draw_free').click();
             const geometry = await page.locator('#ac-completion').evaluate(el => {
-                const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: innerWidth, overflow: el.scrollWidth > el.clientWidth };
+                const r = el.getBoundingClientRect();
+                const collapse = el.querySelector('#ac-collapse-settings').getBoundingClientRect();
+                return { left: r.left, right: r.right, width: innerWidth, overflow: el.scrollWidth > el.clientWidth,
+                    collapseVisible: collapse.top >= r.top && collapse.bottom <= r.bottom };
             });
-            assert.ok(geometry.left >= 0 && geometry.right <= geometry.width && !geometry.overflow, JSON.stringify({ width, formula, geometry }));
+            assert.ok(geometry.left >= 0 && geometry.right <= geometry.width && !geometry.overflow && geometry.collapseVisible, JSON.stringify({ width, formula, geometry }));
             await page.screenshot({ path: path.join(root, `toolbar-${width}-${formula ? 'formula' : 'pencil'}.png`) });
         }
         await page.keyboard.press('d');

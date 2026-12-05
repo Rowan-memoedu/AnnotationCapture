@@ -147,7 +147,13 @@ export function annotationStyles() {
             overflow: "auto",
         },
         "#ac-tool-options:not([hidden])": {
-            display: "contents",
+            display: "flex",
+            flex: "1 0 100%",
+            minWidth: "0",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "6px 12px",
+            order: "1",
         },
         "#ac-expand-settings[hidden]": { display: "none !important" },
         "#ac-collapse-settings": {
