@@ -12,8 +12,12 @@ const live = !!process.env.ANNOTATION_INVITE_FILE;
 const glyphs = {
     '2': ['0,2 2,0 7,0 10,2 8,5 0,10 10,10'],
     '4': ['7,0 0,7 10,7', '7,0 7,10'],
+    '0': ['5,0 2,1 0,5 1,9 5,10 9,8 10,4 8,1 5,0'],
+    '5': ['9,0 1,0 0,5 5,4 8,5 9,7 7,10 1,10'],
     '7': ['0,0 10,0 4,10'],
     x: ['1,2 8,10', '8,2 1,10'],
+    v: ['0,2 4,10 9,2'],
+    '.': ['4,9 4.5,9.5'],
     '+': ['0,6 9,6', '4.5,2 4.5,10'],
     '=': ['0,4 9,4', '0,8 9,8'],
 };
@@ -34,6 +38,7 @@ async function write(page, content, left, top) {
     }
 }
 const bitmap = page => page.locator('#draw_photo').evaluate(canvas => canvas.toDataURL());
+const painted = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const result = { live, checks: [] };
 let app, currentPage;
 async function main() {
@@ -98,7 +103,7 @@ async function main() {
         assert.equal(actual, expected, `${previous} / ${prefix}`);
     }
     result.checks.push('real bundled calculator, exact fractions, ambiguous and unsupported prefixes, zero divisor');
-    async function open() {
+    async function open(dotted = false) {
         const opened = app.waitForEvent('window');
         await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
         const page = await opened;
@@ -109,12 +114,21 @@ async function main() {
         const x = bounds.x + Math.min(340, bounds.width * 0.28);
         const y = bounds.y + Math.min(220, bounds.height * 0.28);
         await page.locator('#draw_free').click();
-        await write(page, '2x+4=7', x, y);
+        if (dotted) {
+            await write(page, '4v+', x, y);
+            await stroke(page, [[x + 40, y - 5], [x + 41, y - 4]]);
+            await write(page, 'v', x + 126, y - 23);
+            await stroke(page, [[x + 92, y + 12], [x + 180, y + 12]]);
+            await write(page, '0.5', x + 94, y + 22);
+            await write(page, '=7', x + 196, y);
+        } else await write(page, '2x+4=7', x, y);
         await page.locator('#ac-formula-pen').click();
         const toggle = page.locator('#ac-derivation-toggle');
         if (await toggle.getAttribute('aria-pressed') === 'false') await toggle.click();
-        await write(page, 'x+', x, y + 70);
-        return { page, x, y: y + 70, ghost: page.locator('#ac-derivation-preview') };
+        const nextY = y + (dotted ? 104 : 70);
+        await write(page, dotted ? 'v+' : 'x+', x, nextY);
+        if (dotted) await stroke(page, [[x + 9, nextY - 5], [x + 10, nextY - 4]]);
+        return { page, x, y: nextY, ghost: page.locator('#ac-derivation-preview') };
     }
     async function finish(page) {
         const before = fs.existsSync(archive) ? fs.readdirSync(archive, { recursive: true }) : [];
@@ -122,7 +136,7 @@ async function main() {
         const deadline = Date.now() + 15000;
         while (Date.now() < deadline) {
             const files = fs.existsSync(archive) ? fs.readdirSync(archive, { recursive: true }) : [];
-            const fresh = files.find(f => path.basename(f) === 'annotations.json' && !before.includes(f));
+            const fresh = files.find(f => path.basename(f) === 'annotations.json' && !f.includes('.pending-') && !before.includes(f));
             if (fresh) return JSON.parse(fs.readFileSync(path.join(archive, fresh), 'utf8')).canvas.objects;
             await delay(100);
         }
@@ -131,6 +145,7 @@ async function main() {
     const first = await open();
     const { page, ghost } = first;
     const start = Date.now();
+    await painted(page);
     const ink = await bitmap(page);
     await ghost.waitFor({ timeout: 60000 });
     result.pauseToPreviewMs = Date.now() - start;
@@ -157,7 +172,22 @@ async function main() {
     assert.deepEqual(objects.filter(o => o.acFormula).map(o => o.acFormula.latex), ['2=\\frac{7}{2}']);
     assert.equal(objects.filter(o => o.acInk).length, 4);
     result.checks.push('two rows of freehand ink, suffix-only preview, physical pen tap, original pixels after undo, redo and archive');
-    if (!live) {
+    if (live) {
+        const dotted = await open(true);
+        const beginning = Date.now();
+        await dotted.ghost.waitFor({ timeout: 60000 });
+        result.dottedPauseToPreviewMs = Date.now() - beginning;
+        assert.match(await dotted.ghost.getAttribute('aria-label'), /\\frac\{1\}\{2\}[vV]=\\frac\{7\}\{4\}$/);
+        const pair = await app.evaluate(() => globalThis.derivationReads.at(-1));
+        assert.match(pair.previous, /\\dot\s*(?:\{[vV]\}|[vV])/);
+        assert.match(pair.prefix, /\\dot\s*(?:\{[vV]\}|[vV])\s*\+/);
+        await dotted.page.screenshot({ path: path.join(root, 'dotted-preview.png'), clip: {
+            x: Math.floor(dotted.x - 14), y: Math.floor(dotted.y - 144), width: 320, height: 220,
+        } });
+        const unaccepted = await finish(dotted.page);
+        assert.equal(unaccepted.filter(o => o.acFormula).length, 0);
+        result.checks.push('live dotted variable, stacked decimal denominator and unaccepted preview on exit');
+    } else {
         const second = await open();
         await second.ghost.waitFor();
         const box = await second.ghost.boundingBox();

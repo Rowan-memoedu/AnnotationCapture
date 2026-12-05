@@ -201,10 +201,22 @@ export function installDerivationPreview(
                 (available.left + available.width - left) / group.width,
             );
             if (scale < em / 1500) return;
-            const last = latest.getBoundingRect();
-            const axis = /[+=-]\s*$/.test(written)
-                ? last.top + last.height / 2
-                : b.top + b.height * 0.52;
+            const rightEdge = b.left + b.width;
+            const lastSign = prefix.objects
+                .map((o) => o.getBoundingRect())
+                .filter(
+                    (box) =>
+                        rightEdge - (box.left + box.width / 2) <=
+                        Math.min(b.width * 0.42, em * 0.65),
+                )
+                .reduce<InkBox | undefined>(
+                    (bounds, box) => (bounds ? unionBox(bounds, box) : box),
+                    undefined,
+                );
+            const axis =
+                lastSign && /[+=-]\s*$/.test(written)
+                    ? lastSign.top + lastSign.height / 2
+                    : b.top + b.height * 0.52;
             const top = axis - (baseline - 250) * scale;
             group.set({
                 originX: "left",
