@@ -121,9 +121,26 @@ let app;
     page = await open();
     assert.equal(await enabled(page).isChecked(), true);
     await finish(page);
+    page = await open();
+    await page.locator('#ac-formula-pen').click();
+    assert.equal(await enabled(page).isChecked(), true);
+    await page.locator('#ac-pen-width-setting-capture').fill('5');
+    await page.locator('#draw_free').click();
+    assert.equal(await page.locator('#ac-pen-width-setting-capture').inputValue(), '5');
+    assert.equal(await page.locator('#ac-save-defaults').isEnabled(), true);
+    await page.locator('#ac-formula-pen').click();
+    await stroke(page, triangle, { hold: true, pen: true });
+    await stroke(page, line);
+    const formulaInk = await finish(page);
+    assert.equal(formulaInk.length, 2);
+    assert.equal(formulaInk[0].acHeldShape, true);
+    assert.equal(formulaInk[0].acInk, undefined);
+    assert.equal(formulaInk[0].acPenPoints.length, 4);
+    assert.equal(formulaInk[0].strokeWidth, 5);
+    assert.equal(typeof formulaInk[1].acInk, 'string');
     fs.writeFileSync(path.join(root, 'report.json'), JSON.stringify({
         passed: true,
-        checks: ['mouse and pen shapes', 'quick release', 'capture-local pen style', 'hold defaults saved from both surfaces'],
+        checks: ['mouse and pen shapes', 'quick release', 'capture-local pen style', 'hold defaults saved from both surfaces', 'formula and ordinary pen share settings and snapped geometry stays out of formula recognition'],
     }, null, 2));
     console.log('TOOL_CONTROLS_ACCEPTANCE_PASSED');
 })().catch(error => {

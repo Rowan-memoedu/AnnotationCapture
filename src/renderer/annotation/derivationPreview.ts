@@ -10,6 +10,7 @@ import {
     type InkObject,
     renderFormulaGroup,
 } from "./formulaGraphics";
+import { isHeldShapePath } from "./pressureBrush";
 import { isWhiteboard } from "./whiteboard";
 
 function contains(outer: InkBox, inner: InkBox) {
@@ -141,6 +142,7 @@ export function installDerivationPreview(
         const items = (canvas.getObjects() as InkObject[]).filter(
             (o) =>
                 !isWhiteboard(o) &&
+                !isHeldShapePath(o) &&
                 !("形状" in o && o.形状) &&
                 (o.acFormula || o.type.toLowerCase() === "path"),
         );

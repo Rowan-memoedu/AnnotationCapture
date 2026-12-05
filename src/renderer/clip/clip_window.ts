@@ -46,7 +46,7 @@ import { DrawingCanvas } from "../annotation/drawingCanvas";
 import type { InkObject } from "../annotation/formulaGraphics";
 import { installFormulaInk } from "../annotation/formulaInk";
 import { installInkSelection } from "../annotation/inkSelection";
-import { PressureBrush } from "../annotation/pressureBrush";
+import { isHeldShapePath, PressureBrush } from "../annotation/pressureBrush";
 import { isPressurePath, resizePressurePath } from "../annotation/pressureInk";
 import initScreenShots from "../annotation/screenshot";
 import { selectionShortcut } from "../annotation/selectionShortcut";
@@ -2749,12 +2749,13 @@ function showBars(b: boolean) {
     setToolbarExpanded(b);
 }
 function pencilElClick() {
-    fabricCanvas.freeDrawingBrush = new PressureBrush(fabricCanvas, () => ({
-        pressureEnabled: captureOptions?.pressureEnabled ?? true,
-        pressureSensitivity: captureOptions?.pressureSensitivity ?? 50,
-        holdShapeEnabled:
-            !!captureOptions?.holdShapeEnabled && !formulaInk?.isActive(),
-    }));
+    if (!(fabricCanvas.freeDrawingBrush instanceof PressureBrush)) {
+        fabricCanvas.freeDrawingBrush = new PressureBrush(fabricCanvas, () => ({
+            pressureEnabled: captureOptions?.pressureEnabled ?? true,
+            pressureSensitivity: captureOptions?.pressureSensitivity ?? 50,
+            holdShapeEnabled: captureOptions?.holdShapeEnabled ?? true,
+        }));
+    }
     fabricCanvas.freeDrawingBrush.color = getShapePro("free").sc;
     fabricCanvas.freeDrawingBrush.width = getShapePro("free").sw;
 
@@ -5478,12 +5479,12 @@ fabricCanvas.on("path:created", ({ path }) => {
     const brush = fabricCanvas.freeDrawingBrush;
     if (
         (captureOptions?.scribbleEnabled ?? true) &&
-        !formulaInk?.isActive() &&
         brush instanceof PressureBrush &&
         brush.eraseScribble(path)
     )
         hisPush();
-    else if (formulaInk?.isActive()) formulaInk.pathCreated(path);
+    else if (formulaInk?.isActive() && !isHeldShapePath(path))
+        formulaInk.pathCreated(path);
     else hisPush();
 });
 const completion = installCompletion(
@@ -5563,17 +5564,22 @@ const saveToolDefaults = button(t("保存为默认"))
             optionFields.el.querySelector<HTMLInputElement>("input:invalid");
         if (invalid) return void invalid.reportValidity();
         const tool = selectedTool;
-        const pending = sessionChanges[tool];
-        if (!pending || !optionEditor) return;
+        if (!toolSettingsChanged(tool) || !optionEditor) return;
+        const savedTools = tool === "formula" ? ["formula", "free"] : [tool];
+        const pending = savedTools.map(
+            (key) => [key, sessionChanges[key]] as const,
+        );
         saveToolDefaults.el.disabled = true;
         try {
             await invoke("configureTools", optionEditor.defaults());
-            if (sessionChanges[tool] === pending) delete sessionChanges[tool];
+            for (const [key, draft] of pending) {
+                if (sessionChanges[key] === draft) delete sessionChanges[key];
+            }
             optionStatus.el.textContent = t("默认设置已保存");
         } catch (error) {
             optionStatus.el.textContent = String(error);
         } finally {
-            saveToolDefaults.el.disabled = !sessionChanges[selectedTool];
+            saveToolDefaults.el.disabled = !toolSettingsChanged(selectedTool);
         }
     });
 const optionBar = view()
@@ -5587,6 +5593,12 @@ function changeDrawingWidth(delta: number) {
         style === "free"
             ? { penWidth: width }
             : { drawingStyles: { [style]: { width } } },
+        style === "free" ? "free" : selectedTool,
+    );
+}
+function toolSettingsChanged(tool: string) {
+    return (
+        !!sessionChanges[tool] || (tool === "formula" && !!sessionChanges.free)
     );
 }
 function setActiveTool(tool: string) {
@@ -5606,16 +5618,13 @@ function setActiveTool(tool: string) {
     penWidthStatus.el.hidden = tool !== "free" && tool !== "formula";
     penWidthStatus.el.textContent = `${captureOptions.penWidth} px`;
     saveToolDefaults.el.hidden = !optionEditor.hasOptions;
-    saveToolDefaults.el.disabled = !sessionChanges[tool];
+    saveToolDefaults.el.disabled = !toolSettingsChanged(tool);
     optionStatus.el.textContent = "";
 }
-function applyToolChanges(patch: ToolConfigInput) {
+function applyToolChanges(patch: ToolConfigInput, tool = selectedTool) {
     if (!captureOptions) return;
     captureOptions = mergeToolOptions(captureOptions, patch);
-    sessionChanges[selectedTool] = mergeToolChanges(
-        sessionChanges[selectedTool] ?? {},
-        patch,
-    );
+    sessionChanges[tool] = mergeToolChanges(sessionChanges[tool] ?? {}, patch);
     if (patch.formulaFont !== undefined) formulaInk?.setFont(patch.formulaFont);
     if (patch.lassoRule !== undefined) inkSelection?.setRule(patch.lassoRule);
     showAnnotationMagnifier = captureOptions.showMagnifier;
@@ -5635,7 +5644,7 @@ function applyToolChanges(patch: ToolConfigInput) {
         void whiteboard?.initialize(captureOptions, true);
     optionEditor?.refresh(captureOptions);
     penWidthStatus.el.textContent = `${captureOptions.penWidth} px`;
-    saveToolDefaults.el.disabled = false;
+    saveToolDefaults.el.disabled = !toolSettingsChanged(selectedTool);
     optionStatus.el.textContent = "";
 }
 const setToolbarExpanded = installToolbarDock(
