@@ -364,6 +364,23 @@ class GatewayTests(unittest.TestCase):
                     self.assertEqual(result["status"], "clarify")
                     self.assertNotIn("answers", result)
 
+    def test_choice_links_separate_condition_candidates_without_a_heading(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}
+        context = {"question": "Choose the result.\n[[s1]]\n<row><cell>a</cell><cell>4</cell></row>\n"
+                               "<row><cell>b</cell><cell>6</cell></row>", "fields": [field]}
+        expressions = ["q=a+t", "7=4+a", "t=1", "w=8"]
+        for preferred in ({"preferred": 0}, {}):
+            with self.subTest(preferred=preferred):
+                self.upstream.content = json.dumps({"candidates": [{"text": row, "rows": [[row]]} for row in expressions],
+                                                   **preferred})
+                status, result = self.request("/answer-fields", {"context": context, "png": png(),
+                                                               "includeCalculation": True}, token, timeout=15)
+                self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": "s1", "value": "a"}]}))
+        self.upstream.content = json.dumps({"candidates": [{"text": row, "rows": [[row]]} for row in ("b", "b=4")], "preferred": 0})
+        status, result = self.request("/answer-fields", {"context": context, "png": png(), "includeCalculation": True}, token)
+        self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": "s1", "value": "b"}]}))
+
     def test_overlapping_guides_keep_complete_unframed_entries_in_layout_order(self):
         token = self.login()
         fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
@@ -816,6 +833,32 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual((status, result), (200, {"status": "ready", "answers": [
                     {"id": "s1", "value": value, "calculation": "a+t;a=3"},
                 ]}))
+
+    def test_cas_uses_unlabeled_conditions_for_the_requested_formula(self):
+        token = self.login()
+        context = {"question": "Find the expression.\n[[s1]]", "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        rows = ["a+t", "a=b+1", "b=2", "z=9"]
+        for candidates in ([{"text": row, "rows": [[row]]} for row in rows],
+                           [{"text": r"\\".join(rows), "rows": [[row] for row in rows]}]):
+            with self.subTest(candidates=candidates):
+                self.upstream.content = json.dumps({"candidates": candidates})
+                status, result = self.request("/answer-fields", {"context": context, "png": png(), "includeCalculation": True},
+                                              token, timeout=12)
+                self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+                    {"id": "s1", "value": "a+t", "calculation": "a+t;a=b+1;b=2"},
+                ]}))
+
+    def test_ordinary_cas_accepts_conditions_with_or_without_prose(self):
+        cases = (
+            "q=a+t\na=3\nt=1",
+            "a=3\nq=a+t\nt=1",
+            r"\begin{gathered}q=a+t\\\text{由初值可得：}a=3\\\text{在此时刻}t=1\\z=9\end{gathered}",
+            "q=a+t，按初值代入：a=3，t=1",
+            "q=a+t, a=3, t=1",
+        )
+        for latex in cases:
+            with self.subTest(latex=latex):
+                self.assertEqual(calculator_selection_notation(latex), "q=a+t;a=3;t=1")
 
     def test_calculator_modes_share_exact_algebraic_conditions(self):
         tokens = [self.login(), self.login(self.bob)]
