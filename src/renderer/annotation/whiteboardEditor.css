@@ -85,3 +85,29 @@ body {
     cursor: crosshair;
     background: white;
 }
+
+html[data-overlay] {
+    background: transparent;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+[data-overlay] #paper {
+    padding: 0;
+    overflow: hidden;
+}
+[data-overlay] #board {
+    border: 0;
+    height: 100dvh;
+    background: transparent;
+    outline: none;
+}
+[data-overlay] #tools {
+    position: fixed;
+    inset: auto 8px 8px;
+    width: fit-content;
+    border: 1px solid #d9e1ec;
+    border-radius: 8px;
+}
+[data-overlay] .whiteboardShapeOptions {
+    inset: auto auto 100% 0;
+}
