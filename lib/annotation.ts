@@ -383,7 +383,12 @@ export type AnnotationMessages = {
     checkUpdates: () => UpdateState;
     installUpdate: () => UpdateState;
     setAutoUpdate: (enabled: boolean) => UpdateState;
-    inkRecognize: (id: string, png: string) => { latex: string; model: string };
+    inkRecognize: (
+        id: string,
+        png: string,
+        mode?: "derivation",
+    ) => { latex: string; model: string; prefixLatex?: string };
+    derivationSuffix: (previous: string, prefix: string) => string | null;
     inkCancel: (id: string) => void;
     typeset: (latex: string, font: FormulaFont, color: string) => string;
     screenshots: () => ScreenFrame[];

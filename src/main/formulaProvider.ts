@@ -2,6 +2,7 @@ import type { OutputFormat } from "../../lib/annotation";
 
 export type Recognition = {
     latex: string;
+    prefixLatex?: string;
     model: string;
     upstreamMs?: number;
     calculatorSupported?: boolean;
@@ -12,6 +13,7 @@ export type FormulaProvider = {
         png: string,
         signal: AbortSignal,
         outputFormat?: OutputFormat,
+        mode?: "derivation",
     ) => Promise<Recognition>;
 };
 

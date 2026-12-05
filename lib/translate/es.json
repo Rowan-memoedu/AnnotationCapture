@@ -830,5 +830,11 @@
     "21efe7": "Usar XDG Desktop Portal",
     "b9c720": "Usar XDG Desktop Portal para capturas en Linux. Adecuado para entornos Wayland, pero puede ser borroso con escalado fraccionario en múltiples monitores.",
     "ef8a00": "Ruta del modelo de detección global",
-    "1194ea": "Ruta del modelo de detección compartida por todos los modelos OCR sin conexión. Déjelo vacío para usar el modelo predeterminado."
+    "1194ea": "Ruta del modelo de detección compartida por todos los modelos OCR sin conexión. Déjelo vacío para usar el modelo predeterminado.",
+    "deriv1": "Completar el paso",
+    "deriv2": "Empieza la línea siguiente debajo de la ecuación y toca la vista previa para completarla",
+    "deriv3": "Leyendo ambas líneas…",
+    "deriv4": "Toca para insertar la sugerencia",
+    "deriv5": "Sugerencia insertada. Puedes deshacerla.",
+    "deriv6": "La sugerencia no está disponible"
 }

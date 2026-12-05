@@ -896,5 +896,11 @@
     "mafill13": "Calculator decimal places",
     "mafill14": "Write your final answer first",
     "70a7c3": "Automatically exit after recognition",
-    "acexit1": "The auto-exit setting could not be saved"
+    "acexit1": "The auto-exit setting could not be saved",
+    "deriv1": "Complete derivation",
+    "deriv2": "Start the next line below the equation, then tap the preview to complete it",
+    "deriv3": "Reading both lines…",
+    "deriv4": "Tap to insert the suggestion",
+    "deriv5": "Completion inserted. Undo is available.",
+    "deriv6": "Derivation completion is unavailable"
 }

@@ -5468,8 +5468,16 @@ const setToolbarExpanded = installToolbarDock(
     showBars,
 );
 showBars(isShowBars);
-formulaInk = installFormulaInk(fabricCanvas, hisPush, () =>
-    setEditType("draw", "free"),
+formulaInk = installFormulaInk(
+    fabricCanvas,
+    hisPush,
+    () => setEditType("draw", "free"),
+    () => ({
+        left: finalRect[0],
+        top: finalRect[1],
+        width: finalRect[2],
+        height: finalRect[3],
+    }),
 );
 whiteboard = installWhiteboard(
     fabricCanvas,
