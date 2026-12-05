@@ -89,6 +89,7 @@ export type WebAnswerSubmission = {
     rect: PixelRect;
     screenId: number;
     mode: WebAnswerMode;
+    decimalPlaces?: number;
 };
 export type WebAnswerRecognition = WebAnswerSubmission & {
     archiveId: string;
@@ -190,6 +191,7 @@ export type FormulaResult = {
     }[];
     outputIssue?: string;
     outputFormat?: OutputFormat;
+    decimalPlaces?: number;
     detectedType?: "text" | "markdown" | "mermaid" | "formula";
     message: string;
     model?: string;
@@ -197,6 +199,13 @@ export type FormulaResult = {
 };
 export const ocrProviders = ["openai", "deepseek"] as const;
 export type OcrProvider = (typeof ocrProviders)[number];
+export type DrawingStyle = {
+    color?: string;
+    fill?: string;
+    width?: number;
+    shadow?: number;
+};
+export type DrawingStyles = Record<string, DrawingStyle>;
 export type PublicConfig = {
     whiteboard: WhiteboardSettings;
     archiveRoot: string;
@@ -208,6 +217,9 @@ export type PublicConfig = {
     pressureEnabled: boolean;
     pressureSensitivity: number;
     scribbleEnabled: boolean;
+    holdShapeEnabled: boolean;
+    drawingStyles: DrawingStyles;
+    filterValues: import("./annotationToolFilters").AnnotationFilterValues;
     showMagnifier: boolean;
     exitAfterRecognition: boolean;
     outputFormat: OutputFormat;
@@ -238,6 +250,9 @@ export type ConfigInput = {
     pressureEnabled?: boolean;
     pressureSensitivity?: number;
     scribbleEnabled?: boolean;
+    holdShapeEnabled?: boolean;
+    drawingStyles?: DrawingStyles;
+    filterValues?: import("./annotationToolFilters").AnnotationFilterValues;
     showMagnifier?: boolean;
     exitAfterRecognition?: boolean;
     outputFormat?: OutputFormat;
@@ -247,6 +262,15 @@ export type ConfigInput = {
     lassoRule?: LassoRule;
     archiveRetentionDays?: number;
 };
+export type ToolConfigInput = Omit<
+    ConfigInput,
+    | "archiveRoot"
+    | "archiveRetentionDays"
+    | "shortcut"
+    | "fullShortcut"
+    | "ocrShortcut"
+    | "ocrProvider"
+>;
 export type AppState = {
     startup: StartupState;
     update: UpdateState;
@@ -376,6 +400,7 @@ export type AnnotationMessages = {
     setAutoStart: (enabled: boolean) => StartupState;
     detectWhitespace: (
         png: string,
+        settings?: WhiteboardSettings,
     ) => import("./whiteboard").WhiteboardDetection;
     captureVisibility: (visible: boolean) => void;
     captureConfig: () => PublicConfig;
@@ -404,9 +429,11 @@ export type AnnotationMessages = {
         rect: PixelRect;
         outputFormat?: OutputFormat;
         preparedId?: string;
+        decimalPlaces?: number;
     }) => FormulaResult;
     state: () => AppState;
     configure: (config: ConfigInput) => PublicConfig;
+    configureTools: (config: ToolConfigInput) => PublicConfig;
     copy: (id: string, text: string) => FormulaResult;
     retry: (id: string) => FormulaResult;
     openArchive: () => void;

@@ -9,17 +9,23 @@ import { dirname, isAbsolute, join } from "node:path";
 import { app, safeStorage } from "electron";
 import type {
     ConfigInput,
+    DrawingStyles,
     FormulaFont,
     LassoRule,
     LoginSession,
     OcrProvider,
     PublicConfig,
+    ToolConfigInput,
 } from "../../lib/annotation";
 import {
     type OutputFormat,
     ocrProviders,
     outputFormats,
 } from "../../lib/annotation";
+import {
+    type AnnotationFilterValues,
+    annotationFilterControls,
+} from "../../lib/annotationToolFilters";
 import {
     type WhiteboardSettings,
     whiteboardSettings,
@@ -37,6 +43,9 @@ type StoredConfig = {
     pressureEnabled: boolean;
     pressureSensitivity: number;
     scribbleEnabled: boolean;
+    holdShapeEnabled: boolean;
+    drawingStyles: DrawingStyles;
+    filterValues: AnnotationFilterValues;
     showMagnifier: boolean;
     exitAfterRecognition: boolean;
     outputFormat: OutputFormat;
@@ -65,6 +74,9 @@ export class AnnotationConfig {
             pressureEnabled: true,
             pressureSensitivity: 50,
             scribbleEnabled: true,
+            holdShapeEnabled: true,
+            drawingStyles: {},
+            filterValues: {},
             showMagnifier: false,
             exitAfterRecognition: false,
             outputFormat: "latex",
@@ -93,6 +105,7 @@ export class AnnotationConfig {
             }
         }
         this.config.whiteboard = whiteboardSettings(this.config.whiteboard);
+        this.config.holdShapeEnabled = this.config.holdShapeEnabled !== false;
         this.config.exitAfterRecognition =
             this.config.exitAfterRecognition === true;
         if (!validDecimalPlaces(this.config.calculatorDecimalPlaces))
@@ -134,6 +147,9 @@ export class AnnotationConfig {
             pressureEnabled: this.config.pressureEnabled,
             pressureSensitivity: this.config.pressureSensitivity,
             scribbleEnabled: this.config.scribbleEnabled,
+            holdShapeEnabled: this.config.holdShapeEnabled,
+            drawingStyles: structuredClone(this.config.drawingStyles),
+            filterValues: { ...this.config.filterValues },
             showMagnifier: this.config.showMagnifier,
             exitAfterRecognition: this.config.exitAfterRecognition,
             outputFormat: this.config.outputFormat,
@@ -144,6 +160,15 @@ export class AnnotationConfig {
             archiveRetentionDays: this.config.archiveRetentionDays,
             version: app.getVersion(),
         };
+    }
+    saveTools(input: ToolConfigInput) {
+        return this.save({
+            ...input,
+            archiveRoot: this.config.archiveRoot,
+            shortcut: this.config.shortcut,
+            fullShortcut: this.config.fullShortcut,
+            ocrShortcut: this.config.ocrShortcut,
+        });
     }
     save(input: ConfigInput): PublicConfig {
         const whiteboard = whiteboardSettings({
@@ -167,6 +192,59 @@ export class AnnotationConfig {
             typeof input.scribbleEnabled !== "boolean"
         )
             throw new Error("涂抹删除设置无效");
+        if (
+            input.holdShapeEnabled !== undefined &&
+            typeof input.holdShapeEnabled !== "boolean"
+        )
+            throw new Error("长按规整形状设置无效");
+        const drawingStyles = { ...this.config.drawingStyles };
+        const filterValues = { ...this.config.filterValues };
+        for (const key of Object.keys(
+            input.filterValues ?? {},
+        ) as (keyof AnnotationFilterValues)[]) {
+            const control = annotationFilterControls[key];
+            const value = input.filterValues?.[key];
+            if (
+                !Object.hasOwn(annotationFilterControls, key) ||
+                value === undefined ||
+                !Number.isFinite(value) ||
+                value < control.min ||
+                value > control.max
+            )
+                throw new Error("滤镜设置值无效");
+            filterValues[key] = value;
+        }
+        for (const [tool, style] of Object.entries(input.drawingStyles ?? {})) {
+            if (
+                !/^(free|eraser|spray|rect|ellipse|diamond|circle|line|arrow|polyline|polygon|text|number|mask)$/.test(
+                    tool,
+                )
+            )
+                throw new Error("绘图工具无效");
+            if (
+                [style.color, style.fill].some(
+                    (value) =>
+                        value !== undefined &&
+                        !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value),
+                )
+            )
+                throw new Error("绘图颜色无效");
+            if (
+                style.width !== undefined &&
+                (!Number.isInteger(style.width) ||
+                    style.width < 1 ||
+                    style.width > 50)
+            )
+                throw new Error("绘图粗细须为 1 到 50");
+            if (
+                style.shadow !== undefined &&
+                (!Number.isInteger(style.shadow) ||
+                    style.shadow < 0 ||
+                    style.shadow > 20)
+            )
+                throw new Error("画笔阴影须为 0 到 20");
+            drawingStyles[tool] = { ...drawingStyles[tool], ...style };
+        }
         if (
             input.archiveRetentionDays !== undefined &&
             (!Number.isInteger(input.archiveRetentionDays) ||
@@ -246,6 +324,10 @@ export class AnnotationConfig {
                 input.pressureSensitivity ?? this.config.pressureSensitivity,
             scribbleEnabled:
                 input.scribbleEnabled ?? this.config.scribbleEnabled,
+            holdShapeEnabled:
+                input.holdShapeEnabled ?? this.config.holdShapeEnabled,
+            drawingStyles,
+            filterValues,
             showMagnifier: input.showMagnifier ?? this.config.showMagnifier,
             exitAfterRecognition:
                 input.exitAfterRecognition ?? this.config.exitAfterRecognition,

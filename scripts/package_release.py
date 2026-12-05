@@ -27,7 +27,12 @@ def web_export(build, output, source):
         check(marker and source in header, "Unexpected website whiteboard export")
         html = json.loads(body.strip().removesuffix(";"))
         (output / "whiteboard.html").write_bytes(html.encode())
-        shutil.copyfile(base / "web/whiteboard-license.txt", output / "whiteboard-license.txt")
+        license_text = (base / "web/whiteboard-license.txt").read_bytes()
+        notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes()
+        markeron = notices.split(b"## Hold to snap", 1)[1]
+        (output / "whiteboard-license.txt").write_bytes(
+            license_text + b"\n\n## Hold to snap" + markeron
+        )
 
 
 def main():

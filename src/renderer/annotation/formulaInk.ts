@@ -32,6 +32,7 @@ export function installFormulaInk(
     history: () => void,
     pencil: () => void,
     area: () => InkBox,
+    selectOptions: () => void,
 ) {
     let active = false;
     let batch = crypto.randomUUID();
@@ -86,6 +87,7 @@ export function installFormulaInk(
     tool.onclick = () => {
         pencil();
         setActive(true);
+        selectOptions();
         for (const element of document.querySelectorAll(
             "#draw_main > .select",
         )) {

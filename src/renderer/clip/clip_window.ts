@@ -25,8 +25,16 @@ import {
 } from "fabric";
 import hotkeys from "hotkeys-js";
 import { findOffset } from "picture_match";
-import type { CaptureMode } from "../../../lib/annotation";
+import type {
+    CaptureMode,
+    PublicConfig,
+    ToolConfigInput,
+} from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
+import {
+    annotationFilterControls,
+    annotationFilterValue,
+} from "../../../lib/annotationToolFilters";
 import { ele2jsKeyCode, jsKeyCodeDisplay } from "../../../lib/key";
 import open_with from "../../../lib/open_with";
 import { xget, xset } from "../../../lib/store/parse";
@@ -46,6 +54,12 @@ import {
     shapeTitles,
 } from "../annotation/shapeTools";
 import { installToolbarDock } from "../annotation/toolbarDock";
+import {
+    drawingStyle,
+    mergeToolChanges,
+    mergeToolOptions,
+    toolFields,
+} from "../annotation/toolOptions";
 import { installWhiteboard, isWhiteboard } from "../annotation/whiteboard";
 import { writeImage, writeText } from "../lib/clipboard";
 import { Class, cssColor, getImgUrl, initStyle, setTitle } from "../root/root";
@@ -54,8 +68,10 @@ const screenShots = initScreenShots();
 let pendingCanvasWork = Promise.resolve();
 let entryMode: CaptureMode = "region";
 let showAnnotationMagnifier = false;
-let pressureOptions = { pressureEnabled: true, pressureSensitivity: 50 };
-let scribbleEnabled = true;
+let captureOptions: PublicConfig | undefined;
+let selectedTool = "move";
+let sessionChanges: Record<string, ToolConfigInput> = {};
+let optionEditor: ReturnType<typeof toolFields> | undefined;
 let formulaInk: ReturnType<typeof installFormulaInk> | undefined;
 let inkSelection: ReturnType<typeof installInkSelection> | undefined;
 let whiteboard: ReturnType<typeof installWhiteboard> | undefined;
@@ -2140,6 +2156,10 @@ function copy(e: ElType<HTMLElement>) {
  * 工具栏自动跟随
  */
 function followBar(op?: { x: number; y: number }) {
+    if (drawBar.parentElement?.id === "ac-docked-toolbar") {
+        drawBar.style.opacity = toolBar.style.opacity = "1";
+        return;
+    }
     const zx = (finalRect[0] + editorP.x) * editorP.zoom;
     const zy = (finalRect[1] + editorP.y) * editorP.zoom;
     const zw = finalRect[2] * editorP.zoom;
@@ -2512,6 +2532,15 @@ function undo(v: boolean) {
 }
 
 function getShapePro(name: keyof typeof shapePro) {
+    if (captureOptions) {
+        const style = drawingStyle(captureOptions, name);
+        return {
+            fc: style.fill,
+            sc: name === "free" ? captureOptions.penColor : style.color,
+            sw: name === "free" ? captureOptions.penWidth : style.width,
+            shadow: style.shadow,
+        };
+    }
     const v = {
         fc: fillColor,
         sc: strokeColor,
@@ -2651,6 +2680,9 @@ function setEditType<T extends keyof EditType>(
         mainType === "draw" ||
             (mainType === "shape" && strokeShapes.includes(type)),
     );
+    setActiveTool(
+        mainType === "select" ? (type === "draw" ? "move" : "crop") : type,
+    );
 }
 
 function showSideBarItem(index: number) {
@@ -2661,14 +2693,25 @@ function showSideBarItem(index: number) {
             const x = w;
             const y = height;
             el.style({ display: "", width: `${x * bSize}px` });
-            let left = bSize * 1;
-            if (drawBar.offsetLeft + bSize + bSize * x > window.innerWidth)
+            const bounds = drawBar.getBoundingClientRect();
+            const edge = drawBar.parentElement?.dataset.edge;
+            const trigger = drawBarMainElList[i].el.getBoundingClientRect();
+            const horizontal = edge === "top" || edge === "bottom";
+            let left = horizontal ? trigger.left - bounds.left : bSize;
+            let top = horizontal ? bounds.height : trigger.top - bounds.top;
+            if (!horizontal && bounds.right + bSize * x > window.innerWidth)
                 left = -bSize * x;
-            drawSideBar.style.left = `${left}px`;
-            const row = Array.from(drawMainBar.children).indexOf(
-                drawBarMainElList[i].el,
+            if (horizontal && edge === "bottom") top = -bSize * y;
+            left = Math.max(
+                -bounds.left,
+                Math.min(left, window.innerWidth - bounds.left - bSize * x),
             );
-            drawSideBar.style.top = `${bSize * Math.min(row, drawMainBar.children.length - y)}px`;
+            top = Math.max(
+                -bounds.top,
+                Math.min(top, window.innerHeight - bounds.top - bSize * y),
+            );
+            drawSideBar.style.left = `${left}px`;
+            drawSideBar.style.top = `${top}px`;
             drawSideBar.style.width = `${bSize * x}px`;
             drawSideBar.style.height = `${bSize * y}px`;
         } else {
@@ -2704,10 +2747,12 @@ function showBars(b: boolean) {
     setToolbarExpanded(b);
 }
 function pencilElClick() {
-    fabricCanvas.freeDrawingBrush = new PressureBrush(
-        fabricCanvas,
-        () => pressureOptions,
-    );
+    fabricCanvas.freeDrawingBrush = new PressureBrush(fabricCanvas, () => ({
+        pressureEnabled: captureOptions?.pressureEnabled ?? true,
+        pressureSensitivity: captureOptions?.pressureSensitivity ?? 50,
+        holdShapeEnabled:
+            !!captureOptions?.holdShapeEnabled && !formulaInk?.isActive(),
+    }));
     fabricCanvas.freeDrawingBrush.color = getShapePro("free").sc;
     fabricCanvas.freeDrawingBrush.width = getShapePro("free").sw;
 
@@ -2763,11 +2808,10 @@ function freeDrawCursor() {
 }
 
 function freeInit() {
-    const { sc, sw, shadow } = getShapePro(mode);
+    const { sc, sw } = getShapePro(mode);
     setDrawMode("stroke");
     colorStrokeEl.sv(sc);
     strokeWidthEl.sv(sw);
-    shadowBlurEl.sv(shadow);
 }
 
 function fabricDelete() {
@@ -3217,19 +3261,6 @@ function setFObjectV(
                 if (i.形状 === "arrow" && i.fill) i.set("fill", stroke);
             }
             if (sw) i.set("strokeWidth", sw);
-            if (i.形状) {
-                store.set(`图像编辑.形状属性.${i.形状}.fc`, fill || fillColor);
-                store.set(
-                    `图像编辑.形状属性.${i.形状}.sc`,
-                    stroke || strokeColor,
-                );
-                store.set(`图像编辑.形状属性.${i.形状}.sw`, sw || strokeWidth);
-                shapePro[i.形状] = {
-                    fc: fill || fillColor,
-                    sc: stroke || strokeColor,
-                    sw: sw || strokeWidth,
-                };
-            }
         }
         fabricCanvas.renderAll();
     } else if (fabricCanvas.isDrawingMode) {
@@ -3249,10 +3280,6 @@ function setFObjectV(
         }
         freeDrawCursor();
         freeShadow();
-        if (mode) {
-            store.set(`图像编辑.形状属性.${mode}.sc`, stroke || strokeColor);
-            store.set(`图像编辑.形状属性.${mode}.sw`, sw || strokeWidth);
-        }
     } else {
         console.log(2);
         /* 非画笔非选中 */
@@ -3260,7 +3287,7 @@ function setFObjectV(
         if (fill) pro.fc = fill;
         if (stroke) pro.sc = stroke;
         if (sw) pro.sw = sw;
-        store.set(`图像编辑.形状属性.${editType.shape}`, pro);
+        shapePro[editType.shape] = pro;
     }
 }
 
@@ -3299,7 +3326,8 @@ function newFilterSelect(o: point, no: point) {
 
 // biome-ignore lint/suspicious/noExplicitAny: 适配库
 function applyFilter(i: number, filter: filters.BaseFilter<string, any>) {
-    const obj = fabricCanvas.getActiveObject() as FabricImage;
+    const obj = fabricCanvas.getActiveObject();
+    if (!(obj instanceof FabricImage)) return;
     obj.filters[i] = filter;
     obj.applyFilters();
     fabricCanvas.renderAll();
@@ -3590,9 +3618,6 @@ const drawMainElsx = {
         ariaExpanded: "false",
     }),
     filters: iconEl("filters").attr({ id: "draw_filters", title: "滤镜" }),
-    color: view()
-        .attr({ id: "draw_color", title: "颜色和大小" })
-        .add(drawColorEl),
     position: iconEl("position").attr({
         id: "draw_position",
         title: "层叠高度",
@@ -3640,8 +3665,6 @@ const drawSideFree = {
     eraser: iconEl("eraser").attr({ title: "橡皮" }),
     spray: iconEl("spray").attr({ title: "喷刷" }),
 } as const;
-
-const drawShadowBlur = view().attr({ id: "shadow_blur" });
 
 const drawSideShapes = {
     rect: toolbarIcon("rect", shapeTitles.rect[0]),
@@ -3761,10 +3784,7 @@ const drawBarSideElChildren: { w: number; el: ElType<HTMLElement> }[] = [
     },
     {
         w: 1,
-        el: drawSideGen2("free").add([
-            ...drawSideGen(drawSideFree, "free"),
-            drawShadowBlur,
-        ]),
+        el: drawSideGen2("free").add(drawSideGen(drawSideFree, "free")),
     },
     {
         w: 2,
@@ -3781,7 +3801,6 @@ const drawBarSideElChildren: { w: number; el: ElType<HTMLElement> }[] = [
                 .add(Object.values(drawSideFiltersMore)),
         ]),
     },
-    { w: 1, el: drawColorSide },
     {
         w: 1,
         el: drawSideGen2("position").add(
@@ -4203,38 +4222,63 @@ const filtetMap: {
             step?: number;
             text?: string;
         };
-        // biome-ignore lint/suspicious/noExplicitAny: 适配库
-        fun: (v?: number) => filters.BaseFilter<string, any>;
+        fun: (
+            v?: number | [number, number, number],
+            // biome-ignore lint/suspicious/noExplicitAny: Fabric filters have different parameter types
+        ) => filters.BaseFilter<string, any>;
         el?: () => ElType<HTMLElement>;
     };
 } = {
     pixelate: {
-        value: { value: 16, max: 20, text: "px" },
-        fun: (v) => new Filters.Pixelate({ blocksize: v }),
+        value: {
+            ...annotationFilterControls.pixelate,
+            value: annotationFilterControls.pixelate.initial,
+            text: "px",
+        },
+        fun: (v) => new Filters.Pixelate({ blocksize: v as number }),
     },
     blur: {
-        value: { value: 1, max: 5, text: "%", step: 0.1 },
-        fun: (v) => new Filters.Blur({ blur: v }),
+        value: {
+            ...annotationFilterControls.blur,
+            value: annotationFilterControls.blur.initial,
+            text: "%",
+        },
+        fun: (v) => new Filters.Blur({ blur: v as number }),
     },
     brightness: {
-        value: { min: -1, value: 0, max: 1, step: 0.01 },
-        fun: (v) => new Filters.Brightness({ brightness: v }),
+        value: {
+            ...annotationFilterControls.brightness,
+            value: annotationFilterControls.brightness.initial,
+        },
+        fun: (v) => new Filters.Brightness({ brightness: v as number }),
     },
     contrast: {
-        value: { min: -1, value: 0, max: 1, step: 0.01 },
-        fun: (v) => new Filters.Contrast({ contrast: v }),
+        value: {
+            ...annotationFilterControls.contrast,
+            value: annotationFilterControls.contrast.initial,
+        },
+        fun: (v) => new Filters.Contrast({ contrast: v as number }),
     },
     saturation: {
-        value: { min: -1, value: 0, max: 1, step: 0.01 },
-        fun: (v) => new Filters.Saturation({ saturation: v }),
+        value: {
+            ...annotationFilterControls.saturation,
+            value: annotationFilterControls.saturation.initial,
+        },
+        fun: (v) => new Filters.Saturation({ saturation: v as number }),
     },
     hue: {
-        value: { min: -1, value: 0, max: 1, step: 0.01 },
-        fun: (v) => new Filters.HueRotation({ rotation: v }),
+        value: {
+            ...annotationFilterControls.hue,
+            value: annotationFilterControls.hue.initial,
+        },
+        fun: (v) => new Filters.HueRotation({ rotation: v as number }),
     },
     noise: {
-        value: { value: 0, max: 1000 },
-        fun: (v) => new Filters.Noise({ value: v }),
+        value: {
+            ...annotationFilterControls.noise,
+            value: annotationFilterControls.noise.initial,
+        },
+        fun: (v) => new Filters.Noise({ noise: v as number }),
     },
     invert: { fun: () => new Filters.Invert() },
     sepia: { fun: () => new Filters.Sepia() },
@@ -4265,7 +4309,7 @@ const filtetMap: {
     gamma: {
         fun: (v) =>
             new Filters.Gamma({
-                gamma: v as unknown as [number, number, number],
+                gamma: v as [number, number, number],
             }),
         // @ts-ignore
         value: { value: [1, 1, 1] },
@@ -4274,6 +4318,22 @@ const filtetMap: {
 };
 
 let willFilter: EditType["filter"] | "" = "";
+
+function applyCurrentFilter(key: EditType["filter"]) {
+    const values = captureOptions?.filterValues ?? {};
+    const amount =
+        key === "gamma"
+            ? ((["gammaR", "gammaG", "gammaB"] as const).map((channel) =>
+                  annotationFilterValue(values, channel),
+              ) as [number, number, number])
+            : key in annotationFilterControls
+              ? annotationFilterValue(
+                    values,
+                    key as keyof typeof annotationFilterControls,
+                )
+              : undefined;
+    applyFilter(typedKeys(filtetMap).indexOf(key), filtetMap[key].fun(amount));
+}
 
 // ------
 
@@ -4302,8 +4362,8 @@ async function initializeCapture(
     ]);
     formulaInk?.setFont(config.formulaFont);
     inkSelection?.setRule(config.lassoRule);
-    pressureOptions = config;
-    scribbleEnabled = config.scribbleEnabled;
+    captureOptions = config;
+    sessionChanges = {};
     freeColor = config.penColor;
     shapePro.free = {
         ...shapePro.free,
@@ -4311,6 +4371,7 @@ async function initializeCapture(
         sw: config.penWidth,
     };
     showAnnotationMagnifier = config.showMagnifier;
+    setActiveTool(selectedTool);
     allScreens = wx.screen;
     const i = getNowScreen(mainId);
     if (!i) throw new Error("无法获取屏幕图像");
@@ -4437,11 +4498,8 @@ document.onwheel = (e) => {
 
     if ((nowType === "draw" || nowType === "shape") && !e.ctrlKey) {
         e.preventDefault();
-        let v = strokeWidthEl.gv;
-        v -= Math.sign(e.deltaY) * (e.shiftKey ? 5 : 1);
-        v = Math.max(1, Math.min(50, v));
-        strokeWidthF.set(v);
-        document.querySelector("#ac-pen-width")!.textContent = `${v} px`;
+        const step = Math.sign(e.deltaY) * (e.shiftKey ? 5 : 1);
+        changeDrawingWidth(-step);
         return;
     }
 
@@ -4677,10 +4735,9 @@ document.body.onkeydown = (e) => {
     };
     if (nowType === "draw" || nowType === "shape") {
         if (!(e.key in o)) return;
-        let v = strokeWidthEl.gv;
-        v += e.key === "ArrowUp" || e.key === "ArrowRight" ? 1 : -1;
-        v = Math.max(1, v);
-        strokeWidthF.set(v);
+        changeDrawingWidth(
+            e.key === "ArrowUp" || e.key === "ArrowRight" ? 1 : -1,
+        );
         return;
     }
     let v = 1;
@@ -4960,7 +5017,7 @@ document.addEventListener(
         pointerOverToolbar =
             event.target instanceof Element &&
             !!event.target.closest(
-                "#tool_bar, #draw_bar, #ac-completion, #ac-toolbar-ball, #clip_wh, #ac-formula-editor",
+                "#tool_bar, #draw_bar, #ac-completion, #ac-tool-options, #ac-toolbar-ball, #clip_wh, #ac-formula-editor",
             );
         mouseBarEl.el.classList.toggle("mouse_bar_hide", pointerOverToolbar);
         if (pointerOverToolbar && g光标参考线)
@@ -5097,7 +5154,6 @@ const freeWidth = store.get("图像编辑.默认属性.画笔粗细");
 const shapePro: setting["图像编辑"]["形状属性"] = {};
 
 // 编辑栏
-const drawMainBar = drawBarMainEl.el;
 const drawSideBar = drawBarSideEl.el;
 showSideBar();
 
@@ -5146,10 +5202,6 @@ drawSideFree.pencil.on("click", () => setEditType("draw", "free"));
 drawSideFree.eraser.on("click", () => setEditType("draw", "eraser"));
 // 刷
 drawSideFree.spray.on("click", () => setEditType("draw", "spray"));
-
-// 阴影
-const shadowBlurEl = rangeBar(0, 20, 1, "px").on("input", freeShadow);
-drawShadowBlur.add(shadowBlurEl);
 
 // 几何
 for (const [k, el] of Object.entries(drawSideShapes)) {
@@ -5252,19 +5304,16 @@ fabricCanvas.on("mouse:up", (options) => {
 
     getFObjectV();
     getFilters();
+    if (selectedTool === "move") setActiveTool("move");
 
     if (newFilterSelecting && newFilterO) {
         newFilterSelect(newFilterO, fabricCanvas.getScenePoint(options.e));
         getFilters();
-        hisPush();
-
         if (willFilter) {
-            const i = filtetMap[willFilter] as (typeof filtetMap)["pixelate"];
-            const index = Object.keys(filtetMap).indexOf(willFilter);
-            const filter = i.fun(i.value?.value ?? 1);
-            applyFilter(index, filter);
+            applyCurrentFilter(willFilter);
             getFilters();
         }
+        hisPush();
     }
 });
 
@@ -5344,13 +5393,6 @@ const strokeWidthEl = rangeBar(1, 50, 1, "px").on("input", () => {
 
 drawStrokeWidth.add(strokeWidthEl);
 
-const strokeWidthF = {
-    set: (v: number) => {
-        strokeWidthEl.sv(v);
-        setFObjectV(null, null, Math.floor(v));
-    },
-};
-
 // 滤镜
 
 for (const [id] of typedEntries(filtetMap)) {
@@ -5396,7 +5438,7 @@ fabricCanvas.on("object:added", ({ target }) => {
 fabricCanvas.on("path:created", ({ path }) => {
     const brush = fabricCanvas.freeDrawingBrush;
     if (
-        scribbleEnabled &&
+        (captureOptions?.scribbleEnabled ?? true) &&
         !formulaInk?.isActive() &&
         brush instanceof PressureBrush &&
         brush.eraseScribble(path)
@@ -5450,21 +5492,108 @@ const completion = installCompletion(
     closeArchivedWindow,
     fabricCanvas.upperCanvasEl,
     () => fabricCanvas.hasStroke,
-    async () => {
-        const pen = getShapePro(mode === "spray" ? "spray" : "free");
-        const lassoRule = inkSelection?.getRule();
-        const { config } = await invoke("state");
-        await invoke("configure", {
-            ...config,
-            penColor: chroma(pen.sc).hex(),
-            penWidth: Math.max(1, Math.min(50, Math.round(pen.sw))),
-            lassoRule,
-        });
-    },
+    () => captureOptions,
+    setActiveTool,
 );
+const optionStatus = p()
+    .class("ac-status")
+    .attr({ role: "status", ariaLive: "polite" });
+const optionFields = view();
+const penWidthStatus = p().attr({ id: "ac-pen-width", ariaLive: "polite" });
+const saveToolDefaults = button(t("保存为默认"))
+    .class("ac-button")
+    .attr({ id: "ac-save-defaults" })
+    .on("click", async () => {
+        const invalid =
+            optionFields.el.querySelector<HTMLInputElement>("input:invalid");
+        if (invalid) return void invalid.reportValidity();
+        const tool = selectedTool;
+        const pending = sessionChanges[tool];
+        if (!pending) return;
+        saveToolDefaults.el.disabled = true;
+        try {
+            await invoke("configureTools", pending);
+            if (sessionChanges[tool] === pending) delete sessionChanges[tool];
+            optionStatus.el.textContent = t("默认设置已保存");
+        } catch (error) {
+            optionStatus.el.textContent = String(error);
+        } finally {
+            saveToolDefaults.el.disabled = !sessionChanges[selectedTool];
+        }
+    });
+const optionBar = view()
+    .class("ac-toolbar")
+    .attr({ id: "ac-tool-options", hidden: true })
+    .add([optionFields, penWidthStatus, saveToolDefaults, optionStatus])
+    .addInto();
+new ResizeObserver(() => {
+    document.body.style.setProperty(
+        "--ac-option-height",
+        `${optionBar.el.offsetHeight}px`,
+    );
+}).observe(optionBar.el);
+function changeDrawingWidth(delta: number) {
+    const style = nowType === "draw" ? editType.draw : editType.shape;
+    const width = Math.max(1, Math.min(50, getShapePro(style).sw + delta));
+    applyToolChanges(
+        style === "free"
+            ? { penWidth: width }
+            : { drawingStyles: { [style]: { width } } },
+    );
+}
+function setActiveTool(tool: string) {
+    selectedTool = tool;
+    if (!captureOptions) return;
+    optionEditor = toolFields(
+        tool,
+        captureOptions,
+        "capture",
+        applyToolChanges,
+    );
+    optionFields.el.replaceChildren(optionEditor.element);
+    const editingObject = tool === "move" && !!fabricCanvas.getActiveObject();
+    if (editingObject)
+        optionFields.el.append(drawColorSide.el, filterRangeEl.el);
+    optionBar.el.hidden = !optionEditor.hasOptions && !editingObject;
+    penWidthStatus.el.hidden = tool !== "free" && tool !== "formula";
+    penWidthStatus.el.textContent = `${captureOptions.penWidth} px`;
+    saveToolDefaults.el.hidden = !optionEditor.hasOptions;
+    saveToolDefaults.el.disabled = !sessionChanges[tool];
+    optionStatus.el.textContent = "";
+}
+function applyToolChanges(patch: ToolConfigInput) {
+    if (!captureOptions) return;
+    captureOptions = mergeToolOptions(captureOptions, patch);
+    sessionChanges[selectedTool] = mergeToolChanges(
+        sessionChanges[selectedTool] ?? {},
+        patch,
+    );
+    if (patch.formulaFont !== undefined) formulaInk?.setFont(patch.formulaFont);
+    if (patch.lassoRule !== undefined) inkSelection?.setRule(patch.lassoRule);
+    showAnnotationMagnifier = captureOptions.showMagnifier;
+    if (fabricCanvas.isDrawingMode && fabricCanvas.freeDrawingBrush) {
+        const properties = getShapePro(mode || "free");
+        fabricCanvas.freeDrawingBrush.color = properties.sc;
+        fabricCanvas.freeDrawingBrush.width = properties.sw;
+        freeShadow();
+        freeDrawCursor();
+        drawM(true);
+    }
+    if (patch.filterValues && willFilter) {
+        applyCurrentFilter(willFilter);
+        if (fabricCanvas.getActiveObject() instanceof FabricImage) hisPush();
+    }
+    if (patch.whiteboard && entryMode === "full")
+        void whiteboard?.initialize(captureOptions, true);
+    optionEditor?.refresh(captureOptions);
+    penWidthStatus.el.textContent = `${captureOptions.penWidth} px`;
+    saveToolDefaults.el.disabled = false;
+    optionStatus.el.textContent = "";
+}
 const setToolbarExpanded = installToolbarDock(
     completion.toolbar.el,
     [toolBar, drawBar, whEl.el],
+    optionBar.el,
     showBars,
 );
 showBars(isShowBars);
@@ -5478,6 +5607,7 @@ formulaInk = installFormulaInk(
         width: finalRect[2],
         height: finalRect[3],
     }),
+    () => setActiveTool("formula"),
 );
 whiteboard = installWhiteboard(
     fabricCanvas,
@@ -5502,14 +5632,17 @@ for (const [mode, tool] of typedEntries(whiteboardModes)) {
     tool.on("click", () => {
         showSideBar();
         whiteboard?.choose(mode);
+        setActiveTool("whiteboard");
     });
 }
 drawMainElsx.whiteboard.on("click", () => {
     showSideBar();
     whiteboard?.choose("auto");
+    setActiveTool("whiteboard");
 });
 function submitWebAnswer(input: Parameters<typeof completion.submitAnswer>[0]) {
     showSideBar();
+    setActiveTool("submit");
     void completion.submitAnswer(input);
 }
 drawMainElsx.submit.on("click", () => submitWebAnswer("latex"));
@@ -5524,11 +5657,11 @@ inkSelection = installInkSelection(
         drawSideSelect.lasso.el.setAttribute("aria-pressed", String(pressed));
         drawSideSelect.lasso.el.classList.toggle("select", pressed);
         if (!pressed) return;
+        setActiveTool("lasso");
         drawSideSelect.draw.el.classList.remove("select");
         drawMainElsx.select.el.innerHTML = drawSideSelect.free.el.innerHTML;
     },
 );
-completion.toolbar.el.prepend(inkSelection.rules.el);
 renderOn("annotation_finish", () => {
     void completion.finish(false);
 });

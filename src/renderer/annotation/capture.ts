@@ -7,6 +7,7 @@ import {
     outputFormatLabels,
     outputFormats,
     type PixelRect,
+    type PublicConfig,
     selectedRect,
     type WebAnswerImageBox,
     type WebAnswerMode,
@@ -36,6 +37,7 @@ type FormulaSelection = {
     outputFormat: OutputFormat;
     imageRect: PixelRect;
     guideIds?: string[];
+    exitAfterRecognition: boolean;
 };
 
 function inkPng(
@@ -118,7 +120,8 @@ export function installCompletion(
     rawClose: () => void,
     drawingElement: HTMLElement,
     hasStroke: () => boolean,
-    saveDefaults: () => Promise<void>,
+    toolConfig: () => PublicConfig | undefined,
+    selectTool: (tool: string) => void,
 ) {
     annotationStyles();
     const capturedAt = new Date().toISOString();
@@ -138,27 +141,6 @@ export function installCompletion(
         .add([
             status,
             p().attr({ id: "ac-selection-hint", role: "status" }),
-            view("x")
-                .class("ac-toolbar-group")
-                .add([
-                    p().attr({ id: "ac-pen-width", ariaLive: "polite" }),
-                    button(t("保存为默认"))
-                        .class("ac-button")
-                        .attr({
-                            id: "ac-save-defaults",
-                            title: t(
-                                "保存当前画笔和圈选设置，下次批注自动应用",
-                            ),
-                        })
-                        .on("click", async () => {
-                            try {
-                                await saveDefaults();
-                                status.el.textContent = t("默认设置已保存");
-                            } catch (error) {
-                                status.el.textContent = String(error);
-                            }
-                        }),
-                ]),
             button(t("归档并退出"))
                 .class("ac-button")
                 .attr({ id: "ac-finish", title: "归档并退出" })
@@ -173,6 +155,7 @@ export function installCompletion(
                         .class("ac-button", "ac-primary")
                         .attr({ id: "ac-formula", title: t("选区识别") })
                         .on("click", () => {
+                            selectTool("recognition");
                             void finish(true);
                         }),
                 ]),
@@ -298,8 +281,7 @@ export function installCompletion(
                     );
                 }
                 keepCapture =
-                    selection !== null &&
-                    !(await invoke("captureConfig")).exitAfterRecognition;
+                    selection !== null && !selection.exitAfterRecognition;
                 if (!keepCapture) await invoke("captureVisibility", false);
             }
             const record = await archived;
@@ -315,6 +297,7 @@ export function installCompletion(
                     rect,
                     imageRect: rect,
                     outputFormat: directFormat,
+                    exitAfterRecognition: true,
                 };
             }
             if (selection)
@@ -322,6 +305,7 @@ export function installCompletion(
                     archiveId: record.id,
                     ...selection,
                     preparedId,
+                    decimalPlaces: toolConfig()?.calculatorDecimalPlaces,
                 });
             if (keepCapture) {
                 status.el.textContent = "";
@@ -416,6 +400,10 @@ export function installCompletion(
                 screenId: frozen.screenId,
                 mode,
                 guideIds,
+                decimalPlaces:
+                    mode === "calculatorDecimal"
+                        ? toolConfig()?.calculatorDecimalPlaces
+                        : undefined,
             };
             const [recognized, archived] = await Promise.allSettled([
                 invoke("webAnswerRecognize", submission),
@@ -447,7 +435,9 @@ export function installCompletion(
         forSubmit = false,
         guides?: (rect: PixelRect) => WebAnswerImageBox[],
     ) {
-        const config = forSubmit ? null : await invoke("captureConfig");
+        const config = forSubmit
+            ? null
+            : (toolConfig() ?? (await invoke("captureConfig")));
         return new Promise<FormulaSelection | null>((resolve) => {
             const outputFormat = ele("select")
                 .class("ac-field")
@@ -670,6 +660,7 @@ export function installCompletion(
                     ...image,
                     rect,
                     outputFormat: outputFormat.el.value as OutputFormat,
+                    exitAfterRecognition: exitAfterRecognition.el.checked,
                 });
             }
             document.addEventListener("keydown", key, true);
@@ -677,5 +668,5 @@ export function installCompletion(
             (cancel ?? exitAfterRecognition).el.focus();
         });
     }
-    return { finish, submitAnswer, toolbar };
+    return { finish, submitAnswer, toolbar, status };
 }

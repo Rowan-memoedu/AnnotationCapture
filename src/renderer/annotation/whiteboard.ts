@@ -411,7 +411,11 @@ export function installWhiteboard(
                     );
             const png = await encodeCanvasPng(preview);
             controller.signal.throwIfAborted();
-            const result = await invoke("detectWhitespace", png);
+            const result = await invoke(
+                "detectWhitespace",
+                png,
+                config.whiteboard,
+            );
             await canvas.waitForStrokeEnd();
             if (generation !== current) return;
             const rects = await calculateLayout(

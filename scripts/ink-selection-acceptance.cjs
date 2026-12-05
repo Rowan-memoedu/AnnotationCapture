@@ -153,7 +153,7 @@ async function select(page) {
         await contain.click();
         assert.equal(await contain.getAttribute('aria-pressed'), 'true');
         assert.equal(await intersect.getAttribute('aria-pressed'), 'false');
-        await page.locator('#ac-completion').screenshot({ path: path.join(root, `${mode}-lasso-toolbar.png`) });
+        await page.locator('#ac-tool-options').screenshot({ path: path.join(root, `${mode}-lasso-toolbar.png`) });
         const before = await inkPixels(page);
         await stroke(page, loop);
         await page.keyboard.press('Delete');
@@ -334,7 +334,7 @@ async function select(page) {
         }
         await page.keyboard.press('d');
         assert.equal(await page.locator('#ac-lasso-options').isVisible(), true);
-        const fits = await page.locator('#ac-completion').evaluate(el => {
+        const fits = await page.locator('#ac-tool-options').evaluate(el => {
             const { left, right } = el.getBoundingClientRect();
             return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth;
         });

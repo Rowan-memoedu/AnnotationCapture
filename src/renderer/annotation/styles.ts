@@ -133,10 +133,60 @@ export function annotationStyles() {
             fontSize: "13px",
             lineHeight: "1.4",
         },
-        ".ac-toolbar [hidden]": { display: "none !important" },
+        ".ac-toolbar[hidden], .ac-toolbar [hidden]": {
+            display: "none !important",
+        },
+        "body > #ac-completion": {
+            bottom: "calc(20px + var(--ac-option-height, 0px))",
+        },
+        "#ac-tool-options": {
+            left: "50%",
+            right: "auto",
+            bottom: "8px",
+            translate: "-50% 0",
+            width: "max-content",
+            maxWidth: "calc(100vw - 16px)",
+            maxHeight: "30vh",
+            overflow: "auto",
+        },
+        ".ac-tool-fields": {
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "6px 14px",
+        },
+        ".ac-tool-field": {
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+        },
+        ".ac-tool-field input[type='number']": { width: "5em" },
+        ".ac-tool-field input[type='color']": { width: "40px", height: "32px" },
+        "#ac-pen-width:not([hidden])": {
+            position: "absolute",
+            width: "1px",
+            height: "1px",
+            overflow: "hidden",
+            clipPath: "inset(50%)",
+        },
+        ".ac-tool-field select": { width: "auto", maxWidth: "100%" },
+        ".ac-tool-defaults": { gap: "12px" },
+        ".ac-tool-default-group": {
+            margin: "0",
+            padding: "8px 0 8px 16px",
+            border: "0",
+            borderInlineStart: "1px solid var(--ac-toolbar-border)",
+        },
+        ".ac-tool-default-group legend": { fontWeight: "600" },
+        ".ac-tool-default-group .ac-tool-fields": {
+            display: "grid",
+            justifyItems: "start",
+        },
         ".ac-toolbar-collapsed": { visibility: "hidden" },
         "#ac-toolbar-ball:not([hidden])": {
             position: "fixed",
+            left: "0",
+            top: "0",
             zIndex: "10000",
             display: "grid",
             placeItems: "center",
@@ -160,6 +210,42 @@ export function annotationStyles() {
         },
         "#ac-toolbar-ball:active": { transform: "none" },
         "#ac-toolbar-ball[data-dragging]": { cursor: "grabbing" },
+        "#ac-docked-toolbar": {
+            position: "fixed",
+            display: "flex",
+            gap: "6px",
+            alignItems: "flex-start",
+            maxWidth: "calc(100vw - 16px)",
+            zIndex: "10000",
+            pointerEvents: "none",
+        },
+        "#ac-docked-toolbar[data-edge='right']": {
+            flexDirection: "row-reverse",
+        },
+        "#ac-docked-toolbar > :is(#tool_bar, #draw_bar, #ac-completion)": {
+            position: "relative",
+            inset: "auto !important",
+            height: "auto",
+            pointerEvents: "auto",
+        },
+        "#ac-docked-toolbar[data-edge='top'], #ac-docked-toolbar[data-edge='bottom']":
+            {
+                flexWrap: "wrap",
+            },
+        "#ac-docked-toolbar:is([data-edge='top'], [data-edge='bottom']) > :is(#tool_bar, #draw_bar), #ac-docked-toolbar:is([data-edge='top'], [data-edge='bottom']) #draw_main":
+            {
+                display: "flex",
+                flexDirection: "row",
+                flexWrap: "wrap",
+                width: "max-content",
+                maxWidth: "calc(100vw - 16px)",
+            },
+        "#ac-docked-toolbar:is([data-edge='left'], [data-edge='right']) #ac-completion":
+            {
+                flexDirection: "column",
+                alignItems: "stretch",
+                maxWidth: "min(260px, 45vw)",
+            },
         ".ac-toolbar-group": {
             gap: "6px",
             alignItems: "center",

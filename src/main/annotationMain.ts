@@ -32,6 +32,7 @@ import {
 import { handle } from "../../lib/annotationIpc";
 import { mainOn, mainSend } from "../../lib/ipc";
 import Store from "../../lib/store/store";
+import { whiteboardSettings } from "../../lib/whiteboard";
 import { ArchiveStore, decodePng } from "./annotationArchive";
 import { AnnotationAuth, serviceUrl } from "./annotationAuth";
 import { AnnotationConfig } from "./annotationConfig";
@@ -730,8 +731,11 @@ handle("webAnswerRetryAvailable", () => {
         showCaptureWindow();
     }
 });
-handle("detectWhitespace", async (png) => {
-    const settings = config.public().whiteboard;
+handle("detectWhitespace", async (png, tools) => {
+    const settings = whiteboardSettings({
+        ...config.public().whiteboard,
+        ...tools,
+    });
     if (!settings.enabled || !activeCapture || captureSaving)
         return { rects: [] };
     const image = nativeImage.createFromBuffer(decodePng(png));
@@ -870,6 +874,7 @@ handle("formula", async (input) => {
             input.png,
             input.rect,
             input.outputFormat,
+            input.decimalPlaces,
         );
         void jobs.run(result.id, input.png, reading);
         return result;
@@ -925,6 +930,16 @@ handle("state", () => ({
     captureNotice,
 }));
 handle("captureConfig", () => config.public());
+handle("configureTools", (input) => {
+    const result = config.saveTools(input);
+    if (input.exitAfterRecognition !== undefined)
+        captureWindow?.webContents.send(
+            "annotation:exitAfterRecognitionChanged",
+            result.exitAfterRecognition,
+        );
+    changed();
+    return result;
+});
 handle("setExitAfterRecognition", (enabled) => {
     const saved = config.setExitAfterRecognition(enabled);
     changed();
@@ -955,7 +970,15 @@ handle("openWebAnswerExtension", async () => {
 });
 handle(
     "webAnswerRecognize",
-    async ({ archiveId, png, rect, screenId, mode, guideIds }) => {
+    async ({
+        archiveId,
+        png,
+        rect,
+        screenId,
+        mode,
+        guideIds,
+        decimalPlaces,
+    }) => {
         const win = captureWindow;
         await webAnswerBinding;
         const target = webAnswerTarget;
@@ -963,6 +986,13 @@ handle(
             throw Error(webAnswerReason || "请重新进入题目批注");
         if (webAnswerRequest) throw Error("正在填写这道题");
         if (!webAnswerModes.includes(mode)) throw Error("无效的答案转换格式");
+        if (
+            decimalPlaces !== undefined &&
+            (!Number.isInteger(decimalPlaces) ||
+                decimalPlaces < 0 ||
+                decimalPlaces > 14)
+        )
+            throw Error("小数位数须为 0 到 14");
         const ink = decodePng(png);
         const image = nativeImage.createFromBuffer(ink);
         const size = image.getSize();
@@ -985,7 +1015,11 @@ handle(
             siteId: target.siteId,
             context: target.context,
             ...(mode === "calculatorDecimal"
-                ? { decimalPlaces: config.public().calculatorDecimalPlaces }
+                ? {
+                      decimalPlaces:
+                          decimalPlaces ??
+                          config.public().calculatorDecimalPlaces,
+                  }
                 : {}),
         };
         webAnswerAttempt = { target, log };
