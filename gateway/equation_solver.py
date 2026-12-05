@@ -22,7 +22,7 @@ def dependency_directory():
 
 
 sys.path.insert(0, str(dependency_directory()))
-from sympy import Abs, E, FiniteSet, Integer, Rational, S, Symbol, pi, simplify, solve_poly_system, solveset, together
+from sympy import Abs, E, FiniteSet, Integer, Rational, S, Symbol, exp, floor, pi, sign, simplify, solve_poly_system, solveset, together
 
 
 RELATION = re.compile(r"(<=|>=|!=|=|<|>)")
@@ -30,8 +30,8 @@ INEQUALITIES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": ope
 CONSTANTS = {"e": E, "pi": pi, "π": pi}
 
 
-def algebra_expression(source, symbols, guards):
-    source = source.replace("^", "**")
+def algebra_expression(source, symbols, guards, resolve_name=None):
+    source = source.strip().replace("^", "**")
     tree = ast.parse(source, mode="eval")
     if len(list(ast.walk(tree))) > 100:
         raise ValueError("Condition expression too large")
@@ -50,15 +50,21 @@ def algebra_expression(source, symbols, guards):
             if name in CONSTANTS:
                 return CONSTANTS[name]
             if name != "i" and re.fullmatch(r"[^\W\d]\w{0,11}", name):
+                if resolve_name is not None:
+                    return resolve_name(name)
                 return symbols.setdefault(name, Symbol(name, real=True))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
             value = visit(node.operand, power_depth)
             return -value if isinstance(node.op, ast.USub) else value
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
-                node.func.id in {"sqrt", "abs"} and len(node.args) == 1 and not node.keywords):
+                node.func.id in {"sqrt", "abs", "exp"} and len(node.args) == 1 and not node.keywords):
             value = visit(node.args[0], power_depth)
             if node.func.id == "abs":
                 return Abs(value)
+            if node.func.id == "exp":
+                if resolve_name is not None and Abs(value) <= 100:
+                    return exp(value)
+                raise ValueError("Unsupported exponential value")
             guards.append((value, ">="))
             return value ** Rational(1, 2)
         if isinstance(node, ast.BinOp):
@@ -72,6 +78,8 @@ def algebra_expression(source, symbols, guards):
             if isinstance(node.op, ast.Div):
                 guards.append((right, "!="))
                 return left / right
+            if isinstance(node.op, ast.Pow) and resolve_name is not None and left == E and Abs(right) <= 100:
+                return exp(right)
             if isinstance(node.op, ast.Pow) and isinstance(right, Rational) and abs(right.p) <= 8 and right.q <= 4:
                 if right.q != 1:
                     guards.append((left, ">="))
@@ -138,9 +146,53 @@ def solve_conditions(rows):
     return result
 
 
+def numeric_value(expression, bindings):
+    values, visiting, guards = {}, set(), []
+
+    def resolve(name):
+        if name in values:
+            return values[name]
+        if name in visiting or name not in bindings:
+            raise ValueError("Unresolved calculation variable")
+        visiting.add(name)
+        values[name] = algebra_expression(bindings[name], {}, guards, resolve)
+        visiting.remove(name)
+        return values[name]
+
+    value = algebra_expression(expression, {}, guards, resolve)
+    if value.is_real is not True or value.is_finite is not True:
+        raise ValueError("Choice calculation must be a finite real value")
+    if any(guard.is_zero is not False if relation == "!=" else guard.is_nonnegative is not True
+           for guard, relation in guards):
+        raise ValueError("Choice calculation is outside its domain")
+    return value
+
+
+def match_numeric_choice(expression, bindings, options, decimal_places):
+    value = numeric_value(expression, bindings)
+    if decimal_places is not None:
+        scale = Integer(10) ** decimal_places
+        rounded = floor(Abs(value) * scale + Rational(1, 2))
+        if rounded.is_Integer is not True:
+            raise ValueError("Could not establish the rounded result")
+        value = sign(value) * rounded / scale
+    matches = []
+    for key, option in options.items():
+        same = simplify(value - numeric_value(option, {})).is_zero
+        if same is None:
+            raise ValueError("Could not compare the choice exactly")
+        if same:
+            matches.append(key)
+    if len(matches) == 1:
+        return {"option": matches[0], "value": str(value)}
+    return None
+
+
 if __name__ == "__main__":
     try:
-        print(json.dumps(solve_conditions(json.loads(sys.stdin.read()))))
+        request = json.loads(sys.stdin.read())
+        result = solve_conditions(request) if isinstance(request, list) else match_numeric_choice(**request)
+        print(json.dumps(result))
     except Exception:
         # A rejected condition is a normal review outcome. Do not echo handwritten input.
         print("null")

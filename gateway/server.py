@@ -102,6 +102,13 @@ ANSWER_CONDITIONS_PROMPT = (
     'including any sign or range restrictions (for example, a>0). Do not put conditions in inBlanks or list them as '
     'independent answers. Do not use scratch work or equations from the printed question as conditions.'
 )
+CHOICE_CALCULATION_PROMPT = (
+    " This numeric choice field also accepts the writer's final expression and its written substitution conditions. "
+    "If the writer explicitly selects an option ID, use that as the preferred candidate. Otherwise, transcribe the "
+    "complete expression for the requested result as a candidate with all of its written conditions. Keep the main "
+    "expression separate from its conditions. Do not calculate, select an option, or supply any values from the question."
+)
+CHOICE_CALCULATION_CLARIFY = {"status": "clarify", "message": "计算结果未能唯一对应选项，请检查圈选的公式、代入条件和题目的取整要求。"}
 ANSWER_CONDITIONS_CLARIFY = {"status": "clarify", "message": "未能代入给定条件，请检查圈选的表达式和等式后重试。"}
 ANSWER_CLARIFY = {"status": "clarify", "message": "未能从笔迹确认所有答案，请圈选最终答案后重试。"}
 POSITION_CLARIFY = {"status": "clarify", "message": "已尝试识别公式，但无法确认各自对应的空位，请在对应空位附近分别书写后重试。"}
@@ -882,6 +889,7 @@ class Provider:
                             for key, field in empty.items()) else None)
         component = (vector_component(stem, next(iter(empty)))
                      if len(empty) == 1 and next(iter(empty.values()))["format"] == "latex" else None)
+        choice_spec = numeric_choice_spec(stem, empty) if calculation else None
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if field_rows:
             reading_input["targetRows"] = [len(row) for row in field_rows]
@@ -892,8 +900,10 @@ class Provider:
         if component:
             reading_input["vectorComponent"] = component
         reading_prompt = ANSWER_READING_PROMPT
-        if calculation and any(field["format"] != "choice" for field in empty.values()):
+        if calculation and (choice_spec or any(field["format"] != "choice" for field in empty.values())):
             reading_prompt += ANSWER_CONDITIONS_PROMPT
+        if choice_spec:
+            reading_prompt += CHOICE_CALCULATION_PROMPT
         deadline = time.monotonic() + 40
         reading_started = time.monotonic()
         try:
@@ -954,6 +964,18 @@ class Provider:
             if empty[key]["format"] != "choice" or value.strip() in empty[key]["options"]
         }
         remaining = empty.keys() - direct.keys()
+        if choice_spec and remaining and len(candidates) == 1:
+            key, options, decimal_places = choice_spec
+            candidate = candidates[0]
+            written = candidate["text"].casefold()
+            if written in options and not candidate.get("conditions"):
+                direct[key] = written
+            else:
+                result = calculate_numeric_choice(candidate, options, decimal_places, trace)
+                if not result:
+                    return CHOICE_CALCULATION_CLARIFY
+                direct[key] = result
+            remaining.remove(key)
         separate = candidates[0]["text"] if len(candidates) == 1 else ""
         if len(empty) == len(remaining) == 1:
             key = next(iter(remaining))
@@ -1550,16 +1572,20 @@ def calculator_bindings(rows):
         linear = linear_calculator_binding(rows[0])
         if linear:
             return [linear]
+    bindings = run_calculator_worker(conditions)
+    if not bindings:
+        raise ValueError("Conditions do not give a unique real assignment")
+    return bindings
+
+
+def run_calculator_worker(request):
     if not algebra_slot.acquire(timeout=3):
         raise ValueError("Algebra solver is busy")
     try:
         worker = Path(__file__).with_name("equation_solver.py")
-        execution = subprocess.run([sys.executable, "-I", str(worker)], input=json.dumps(conditions),
+        execution = subprocess.run([sys.executable, "-I", str(worker)], input=json.dumps(request),
                                    capture_output=True, text=True, timeout=7, check=True)
-        bindings = json.loads(execution.stdout)
-        if not bindings:
-            raise ValueError("Conditions do not give a unique real assignment")
-        return bindings
+        return json.loads(execution.stdout)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError("Algebra solver unavailable") from error
     finally:
@@ -1628,6 +1654,64 @@ def calculator_selection_notation(latex, conditions=()):
         main = rows[:1]
         given = given[1:]
     return calculator_selection_notation(r"\\".join(main), given)
+
+
+DECIMAL_PLACE_WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split()
+DECIMAL_PLACE_PATTERN = re.compile(r"\bto\s+(\d+|" + "|".join(DECIMAL_PLACE_WORDS) + r")\s+decimal places?\b", re.I)
+CHOICE_ROW = re.compile(r"^\s*<row>\s*<cell>([^<>]+)</cell>\s*<cell>([^<>]+)</cell>\s*</row>\s*$", re.M)
+
+
+def numeric_choice_spec(stem, empty):
+    if len(empty) != 1:
+        return None
+    key, field = next(iter(empty.items()))
+    if field["format"] != "choice":
+        return None
+    question, marker, table = stem.partition(f"[[{key}]]")
+    if not marker:
+        return None
+    options = {}
+    for label, value in CHOICE_ROW.findall(table):
+        if label not in field["options"] or label in options:
+            return None
+        value = value.strip()
+        if not (value.startswith("$") and value.endswith("$") or re.fullmatch(r"[\d.()+*/^\s−-]+", value)):
+            return None
+        try:
+            options[label] = calculator_notation(normalize_latex(value))
+        except ValueError:
+            return None
+    if options.keys() != set(field["options"]):
+        return None
+    places = {int(item) if item.isdigit() else DECIMAL_PLACE_WORDS.index(item)
+              for item in DECIMAL_PLACE_PATTERN.findall(question.lower())}
+    if len(places) > 1 or any(count > 14 for count in places):
+        return None
+    return key, options, next(iter(places), None)
+
+
+def calculate_numeric_choice(candidate, options, decimal_places, trace):
+    try:
+        text = candidate["text"]
+        labeled = ANSWER_EQUATION.fullmatch(text)
+        if labeled and candidate.get("conditions"):
+            text = labeled["rhs"]
+        formula, *assignments = calculator_selection_notation(text, candidate.get("conditions", ())).split(";")
+        labeled = CALCULATOR_ASSIGNMENT.fullmatch(formula)
+        if labeled:
+            formula = labeled[2]
+        bindings = dict(assignment.split("=", 1) for assignment in assignments)
+        if trace is not None:
+            trace["choiceCalculation"] = {"expression": formula, "bindings": bindings, "decimalPlaces": decimal_places}
+        match = run_calculator_worker({"expression": formula, "bindings": bindings, "options": options,
+                                       "decimal_places": decimal_places})
+        if match and match["option"] in options:
+            if trace is not None:
+                trace["choiceCalculation"].update(match)
+            return match["option"]
+    except ValueError:
+        pass
+    return None
 
 
 def standalone_written_expression(written, template, field):
