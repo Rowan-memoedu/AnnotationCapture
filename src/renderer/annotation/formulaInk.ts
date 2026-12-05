@@ -1,24 +1,21 @@
 import { button, image } from "dkh-ui";
-import { config, FabricObject, loadSVGFromString, util } from "fabric";
+import { config, FabricObject } from "fabric";
 import type { FormulaFont } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
 import { getImgUrl } from "../root/root";
-import { encodeCanvasPng } from "./canvasPng";
+import { installDerivationPreview } from "./derivationPreview";
+import type { InkBox } from "./derivationRows";
 import type { DrawingCanvas } from "./drawingCanvas";
-import { inkColor, isPressurePath, isPressureTap } from "./pressureInk";
+import {
+    formulaColor,
+    formulaInkPng,
+    type InkObject,
+    inkBox,
+    renderFormulaGroup,
+} from "./formulaGraphics";
+import { isPressurePath, isPressureTap } from "./pressureInk";
 
-type Formula = {
-    latex: string;
-    font: FormulaFont;
-    color: string;
-    source: object[];
-};
-type InkObject = FabricObject & {
-    acInk?: string;
-    acBatch?: string;
-    acFormula?: Formula;
-};
 FabricObject.customProperties = [
     ...FabricObject.customProperties,
     "acInk",
@@ -34,6 +31,7 @@ export function installFormulaInk(
     canvas: DrawingCanvas,
     history: () => void,
     pencil: () => void,
+    area: () => InkBox,
 ) {
     let active = false;
     let batch = crypto.randomUUID();
@@ -68,11 +66,21 @@ export function installFormulaInk(
     ) as HTMLElement;
     actions.prepend(convert);
     toolbar.prepend(status);
+    const derivation = installDerivationPreview(
+        canvas,
+        actions,
+        status,
+        () => font,
+        area,
+        flushTaps,
+        history,
+    );
     const setActive = (value: boolean) => {
         active = value;
         tool.setAttribute("aria-pressed", String(value));
         tool.classList.toggle("select", value);
         actions.hidden = !value;
+        if (!value) derivation.cancel();
         if (!value) status.textContent = "";
     };
     tool.onclick = () => {
@@ -83,7 +91,9 @@ export function installFormulaInk(
         )) {
             if (element !== tool) element.classList.remove("select");
         }
-        status.textContent = t("公式画笔：写完后双击空白处转换");
+        status.textContent = derivation.enabled()
+            ? derivation.hint
+            : t("公式画笔：写完后双击空白处转换");
     };
     convert.onclick = () => {
         void transform();
@@ -100,6 +110,7 @@ export function installFormulaInk(
         "pointerdown",
         (event) => {
             if (!active || event.button !== 0) return;
+            derivation.penDown(event);
             const target = canvas.findTarget(event).target;
             down = {
                 x: event.clientX,
@@ -161,6 +172,7 @@ export function installFormulaInk(
     );
     function pathCreated(path: FabricObject) {
         const ink = path as InkObject;
+        if (derivation.acceptTap(ink)) return;
         ink.acInk = crypto.randomUUID();
         ink.acBatch = batch;
         const bounds = path.getBoundingRect();
@@ -183,8 +195,10 @@ export function installFormulaInk(
             flushTaps();
             history();
         }
+        derivation.schedule(ink);
     }
     function cancel() {
+        derivation.cancel();
         if (pending.size) status.textContent = t("已取消转换，当前笔迹已保留");
         revision++;
         for (const id of pending.values()) void invoke("inkCancel", id);
@@ -213,13 +227,12 @@ export function installFormulaInk(
         color: string,
         bounds: { left: number; top: number; width: number; height: number },
     ) {
-        const svg = await invoke("typeset", latex, chosenFont, color);
-        await canvas.waitForStrokeEnd();
-        const result = await loadSVGFromString(svg);
-        const group = util.groupSVGElements(
-            result.objects.filter((o): o is FabricObject => !!o),
-            result.options,
-        ) as InkObject;
+        const { group } = await renderFormulaGroup(
+            canvas,
+            latex,
+            chosenFont,
+            color,
+        );
         const scale = Math.min(
             bounds.width / group.width,
             bounds.height / group.height,
@@ -236,6 +249,7 @@ export function installFormulaInk(
         return group;
     }
     async function transform() {
+        derivation.cancel();
         await canvas.waitForStrokeEnd();
         flushTaps();
         const all = canvas.getObjects() as InkObject[];
@@ -261,47 +275,22 @@ export function installFormulaInk(
         if (batch === sourceBatch) batch = crypto.randomUUID();
         const stamp = revision;
         const fingerprints = objects.map((o) => JSON.stringify(o.toObject()));
-        const boxes = objects.map((o) => o.getBoundingRect());
-        const left = Math.floor(Math.min(...boxes.map((b) => b.left))) - 8;
-        const top = Math.floor(Math.min(...boxes.map((b) => b.top))) - 8;
-        const width =
-            Math.ceil(Math.max(...boxes.map((b) => b.left + b.width)) - left) +
-            8;
-        const height =
-            Math.ceil(Math.max(...boxes.map((b) => b.top + b.height)) - top) +
-            8;
+        const bounds = inkBox(objects);
         const chosenFont = font;
-        const color = /^#[\da-f]{6}$/i.test(String(inkColor(first)))
-            ? String(inkColor(first))
-            : "#ff0000";
+        const color = formulaColor(first);
         try {
-            const selected = new Set<object>(objects);
-            const ink = canvas.toCanvasElement(1, {
-                left,
-                top,
-                width,
-                height,
-                filter: (o) => selected.has(o),
-            });
-            const white = document.createElement("canvas");
-            white.width = width;
-            white.height = height;
-            const ctx = white.getContext("2d") as CanvasRenderingContext2D;
-            ctx.fillStyle = "white";
-            ctx.fillRect(0, 0, width, height);
-            ctx.drawImage(ink, 0, 0);
             status.textContent = t("正在识别并排版，原笔迹暂时保留");
-            const png = await encodeCanvasPng(white);
+            const png = await formulaInkPng(canvas, objects, bounds);
             if (stamp !== revision) return;
             const result = await invoke("inkRecognize", id, png);
             await canvas.waitForStrokeEnd();
             if (!current(objects, fingerprints, stamp)) return;
-            const group = await groupFor(result.latex, chosenFont, color, {
-                left: left + 8,
-                top: top + 8,
-                width: width - 16,
-                height: height - 16,
-            });
+            const group = await groupFor(
+                result.latex,
+                chosenFont,
+                color,
+                bounds,
+            );
             await canvas.waitForStrokeEnd();
             if (!current(objects, fingerprints, stamp)) return;
             group.acFormula = {

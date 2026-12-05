@@ -43,6 +43,7 @@ import {
     captureMemoryConstrained,
     watchCaptureStartup,
 } from "./captureWatchdog";
+import { derivationSuffix } from "./derivationCompletion";
 import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
@@ -880,11 +881,12 @@ handle("formula", async (input) => {
 handle("typeset", (latex, font, color) =>
     typesetter.render(latex, font, color),
 );
+handle("derivationSuffix", derivationSuffix);
 handle("inkCancel", (id) => {
     inkRequests.get(id)?.abort();
     inkRequests.delete(id);
 });
-handle("inkRecognize", async (id, png) => {
+handle("inkRecognize", async (id, png, mode) => {
     if (
         !/^[a-f0-9-]{36}$/.test(id) ||
         inkRequests.has(id) ||
@@ -903,6 +905,7 @@ handle("inkRecognize", async (id, png) => {
             png,
             controller.signal,
             "latex",
+            mode,
         );
         if (controller.signal.aborted) throw new Error("公式识别已取消");
         return result;

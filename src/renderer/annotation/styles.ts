@@ -172,11 +172,12 @@ export function annotationStyles() {
             whiteSpace: "nowrap",
             color: "var(--font-color)",
         },
-        "#ac-lasso-options .ac-button[aria-pressed='true']": {
-            background: "var(--emphasis-color)",
-            borderColor: "var(--ac-focus-color)",
-            color: "var(--font-color-emphasis)",
-        },
+        "#ac-lasso-options .ac-button[aria-pressed='true'], #ac-derivation-toggle[aria-pressed='true']":
+            {
+                background: "var(--emphasis-color)",
+                borderColor: "var(--ac-focus-color)",
+                color: "var(--font-color-emphasis)",
+            },
         ".ac-toolbar p": { margin: "0" },
         ".ac-toolbar > [role='status']": {
             flexBasis: "100%",
@@ -199,6 +200,26 @@ export function annotationStyles() {
             order: "-1",
             paddingRight: "12px",
             borderRight: "1px solid var(--ac-toolbar-border)",
+        },
+        "#ac-derivation-preview": {
+            position: "absolute",
+            zIndex: "2",
+            pointerEvents: "none",
+            opacity: "0.62",
+            background: "transparent",
+            border: "0",
+            borderBottom: "2px dashed var(--ac-focus-color)",
+            padding: "0",
+            boxSizing: "content-box",
+            lineHeight: "0",
+        },
+        "#ac-derivation-preview canvas": {
+            width: "100%",
+            height: "100%",
+            pointerEvents: "none",
+        },
+        "#ac-derivation-preview:focus-visible": {
+            outline: "2px solid var(--ac-focus-color)",
         },
         "#ac-finish": {
             marginLeft: "auto",

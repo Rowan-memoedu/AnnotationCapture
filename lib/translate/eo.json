@@ -830,5 +830,11 @@
     "21efe7": "Uzi XDG Desktop Portal",
     "b9c720": "Uzi XDG Desktop Portal por ekrankapto sur Linux. Taŭga por Wayland-medioj, sed povas esti malklara kun frakcia skalado sur pluraj ekranoj.",
     "ef8a00": "Ĉiea detekta modela vojo",
-    "1194ea": "Detekta modela vojo kunhavata de ĉiuj senkonektaj OCR-modeloj. Lasu malplena por uzi la defaŭltan modelon."
+    "1194ea": "Detekta modela vojo kunhavata de ĉiuj senkonektaj OCR-modeloj. Lasu malplena por uzi la defaŭltan modelon.",
+    "deriv1": "Kompletigi la paŝon",
+    "deriv2": "Komencu la sekvan linion sub la ekvacio, poste tuŝu la antaŭrigardon por kompletigi ĝin",
+    "deriv3": "Legante ambaŭ liniojn…",
+    "deriv4": "Tuŝu por enmeti la proponon",
+    "deriv5": "Propono enmetita. Vi povas malfari ĝin.",
+    "deriv6": "La kompletigo estas momente neatingebla"
 }

@@ -362,7 +362,7 @@ export class AnnotationAuth {
         if (!this.config.session()) return null;
         const provider = this.config.public?.().ocrProvider;
         return {
-            recognize: async (png, signal, outputFormat = "latex") => {
+            recognize: async (png, signal, outputFormat = "latex", mode) => {
                 const session = this.config.session();
                 if (!session) throw new Error("请先使用邀请码登录");
                 const sharedFormula =
@@ -385,7 +385,8 @@ export class AnnotationAuth {
                                     ? undefined
                                     : outputFormat,
                             provider: sharedFormula ? undefined : provider,
-                            formulaMode: sharedFormula ? "shared" : undefined,
+                            formulaMode:
+                                mode ?? (sharedFormula ? "shared" : undefined),
                         }),
                         signal,
                         redirect: "error",
@@ -412,6 +413,7 @@ export class AnnotationAuth {
                 const value = (await response.json()) as {
                     provider?: OcrProvider;
                     latex: string;
+                    prefixLatex?: string;
                     model: string;
                     upstreamMs?: unknown;
                     calculatorSupported?: boolean;
@@ -424,7 +426,9 @@ export class AnnotationAuth {
                 if (
                     !value ||
                     typeof value.latex !== "string" ||
-                    typeof value.model !== "string"
+                    typeof value.model !== "string" ||
+                    (mode === "derivation" &&
+                        typeof value.prefixLatex !== "string")
                 )
                     throw new Error("识别服务返回无效数据");
                 this.state = {
@@ -435,12 +439,18 @@ export class AnnotationAuth {
                 };
                 this.changed();
                 return {
-                    latex: normalizeOutput(
-                        value.latex,
-                        outputFormat,
-                        value.detectedType,
-                    ),
+                    latex:
+                        mode === "derivation" && !value.latex
+                            ? ""
+                            : normalizeOutput(
+                                  value.latex,
+                                  outputFormat,
+                                  value.detectedType,
+                              ),
                     model: value.model,
+                    ...(mode === "derivation"
+                        ? { prefixLatex: value.prefixLatex }
+                        : {}),
                     ...(typeof value.upstreamMs === "number" &&
                     Number.isFinite(value.upstreamMs) &&
                     value.upstreamMs >= 0

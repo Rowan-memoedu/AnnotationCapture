@@ -647,6 +647,20 @@ class GatewayTests(unittest.TestCase):
                 status, result = self.request("/answer-fields", {"context": context, "png": png()}, token)
                 self.assertEqual((status, result["status"]), (200, expected))
 
+    def test_derivation_transcribes_both_rows_together_with_a_trailing_operator(self):
+        token = self.login()
+        data = {"png": png(), "formulaMode": "derivation"}
+        self.upstream.content = json.dumps({"previous": r"8\dot{v}+4w=10", "prefix": r"\dot{v}+"})
+        status, result = self.request("/recognize", data, token)
+        self.assertEqual((status, result["latex"], result["prefixLatex"]), (200, r"8\dot{v}+4w=10", r"\dot{v}+"))
+        self.assertEqual(len(self.upstream.requests), 1)
+        self.upstream.content = '{"previous":"","prefix":""}'
+        status, result = self.request("/recognize", data, token)
+        self.assertEqual((status, result["latex"], result["prefixLatex"]), (200, "", ""))
+        self.upstream.content = '{"previous":"x=1"}'
+        self.assertEqual(self.request("/recognize", data, token)[0], 400)
+        self.assertEqual(self.request("/recognize", {**data, "outputFormat": "text"}, token)[0], 400)
+
     def test_shared_formula_transcribes_with_one_prompt_and_preserves_case(self):
         token = self.login()
         self.upstream.content = r"\frac{X+x}{2}"
