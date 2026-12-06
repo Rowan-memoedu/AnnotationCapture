@@ -187,7 +187,9 @@ export class FormulaJobs {
                     : undefined;
             const recognized = await prepared.response;
             upstreamMs = recognized.upstreamMs;
-            result.latex = recognized.latex;
+            const separator = format === "markdown" ? "\n\n,\n\n" : ", ";
+            result.latex =
+                recognized.formulas?.join(separator) ?? recognized.latex;
             result.recognizedLatex = recognized.latex;
             recognizedThisAttempt = recognized.latex;
             modelThisAttempt = recognized.model;
@@ -211,7 +213,7 @@ export class FormulaJobs {
                                     ),
                             ),
                         )
-                    ).join("\n");
+                    ).join(separator);
                 } catch (error) {
                     result.status = "review";
                     result.message =
