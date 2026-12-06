@@ -15,4 +15,6 @@ if (process.platform === 'win32') {
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(path.resolve('native/math-academy-host.sh'), target);
     chmodSync(target, 0o755);
+    execFileSync('clang', ['-fobjc-arc', '-framework', 'AppKit', '-o',
+        path.resolve('out/native/clipboard-probe'), path.resolve('native/ClipboardProbe.m')], {stdio:'inherit'});
 }

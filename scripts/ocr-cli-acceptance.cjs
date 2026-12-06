@@ -160,6 +160,18 @@ async function main() {
         }
         assert.equal(job?.status, "copied", job?.message);
         assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), recognized);
+        const card = panel.locator(`[data-job-id="${job.id}"]`);
+        const status = card.getByRole("status");
+        await status.filter({ hasText: "识别结果已复制到剪贴板" }).waitFor();
+        const edited = "Edited OCR fixture";
+        await card.locator("textarea").fill(edited);
+        await app.evaluate(({ clipboard }) => clipboard.writeText("External replacement"));
+        await panel.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await status.filter({ hasText: "当前剪贴板中没有此结果" }).waitFor();
+        assert.equal(await card.locator("textarea").inputValue(), edited);
+        await card.getByRole("button", { name: "复制公式" }).click();
+        await status.filter({ hasText: "公式已复制到剪贴板" }).waitFor();
+        assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), edited);
         assert.equal(requests.length, 1);
         assert.equal(requests[0].outputFormat, "auto");
         const crop = await app.evaluate(({ nativeImage }, png) =>

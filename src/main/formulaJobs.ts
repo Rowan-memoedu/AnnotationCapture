@@ -1,32 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import {
     type FormulaResult,
     type OutputFormat,
     outputFormats,
     type PixelRect,
-    type ResultClipboardStatus,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
 import type { FormulaProvider, Recognition } from "./formulaProvider";
 import { mathAcademyOutput } from "./mathAcademy";
+import type { ClipboardReservation, ResultClipboard } from "./resultClipboard";
 import {
     calculateWhiteboardFormula,
     warmWhiteboardCalculator,
 } from "./whiteboardCalculator";
 
-export type ClipboardPort = {
-    revision: () => Promise<string>;
-    readText: () => Promise<string>;
-    writeText: (text: string) => Promise<void>;
-};
-
-type ClipboardReservation = {
-    sequence: number;
-    revision: Promise<string | null>;
-};
-
-export type PreparedFormula = ClipboardReservation & {
+export type PreparedFormula = {
+    clipboard: ClipboardReservation;
     startedAt: number;
     response: Promise<Recognition>;
     requestMs?: number;
@@ -43,12 +32,11 @@ function calculatorOutput(format: OutputFormat) {
 
 export class FormulaJobs {
     readonly jobs = new Map<string, FormulaResult>();
-    private sequence = 0;
     private running = new Set<string>();
     constructor(
         private archives: ArchiveStore,
         private provider: () => FormulaProvider | null,
-        private clipboard: ClipboardPort,
+        private clipboard: ResultClipboard,
         private changed: () => void,
         private decimalPlaces = () => 3,
     ) {}
@@ -115,7 +103,7 @@ export class FormulaJobs {
         provider: FormulaProvider,
         png: string,
         format: OutputFormat,
-        clipboard = this.reserveClipboard(),
+        clipboard = this.clipboard.reserve(),
     ): PreparedFormula {
         const startedAt = Date.now();
         const useCalculator = calculatorOutput(format);
@@ -148,7 +136,7 @@ export class FormulaJobs {
                 );
             });
         const prepared: PreparedFormula = {
-            ...clipboard,
+            clipboard,
             startedAt,
             response,
             cancel: () => controller.abort(),
@@ -156,67 +144,6 @@ export class FormulaJobs {
         // The request can finish before the capture archive is available.
         void response.catch(() => {});
         return prepared;
-    }
-
-    reserveClipboard(): ClipboardReservation {
-        return {
-            sequence: ++this.sequence,
-            revision: this.clipboard.revision().catch(() => null),
-        };
-    }
-
-    async copyResult(
-        text: string,
-        reservation: ClipboardReservation,
-        stillValid: () => boolean,
-    ) {
-        return this.copyVerified(
-            text,
-            await reservation.revision,
-            () => reservation.sequence === this.sequence && stillValid(),
-        );
-    }
-
-    private async clipboardMatches(text: string) {
-        try {
-            const contents = await this.clipboard.readText();
-            return contents.replaceAll("\r\n", "\n") === text;
-        } catch {
-            return false;
-        }
-    }
-
-    private async copyVerified(
-        text: string,
-        initialRevision: string | null,
-        isCurrent: () => boolean,
-        manual = false,
-    ): Promise<ResultClipboardStatus> {
-        const expected = text.replaceAll("\r\n", "\n");
-        let attempted = false;
-        for (const wait of [0, 24, 56]) {
-            if (wait) await delay(wait);
-            if (!isCurrent()) return "superseded";
-            if (attempted && (await this.clipboardMatches(expected)))
-                return "copied";
-            if (!manual || wait) {
-                if (initialRevision === null) return "unavailable";
-                const revision = await this.clipboard
-                    .revision()
-                    .catch(() => null);
-                if (!isCurrent()) return "superseded";
-                if (revision === null) continue;
-                if (revision !== initialRevision) return "changed";
-            }
-            attempted = true;
-            try {
-                await this.clipboard.writeText(text);
-            } catch {
-                // A clipboard owner can hold the native clipboard briefly.
-            }
-            if (await this.clipboardMatches(expected)) return "copied";
-        }
-        return "unavailable";
     }
 
     async run(id: string, png?: string, prepared?: PreparedFormula) {
@@ -240,7 +167,7 @@ export class FormulaJobs {
                     result.message = "请先使用邀请码登录；截图与公式图已保存";
                     return result;
                 }
-                const clipboard = this.reserveClipboard();
+                const clipboard = this.clipboard.reserve();
                 prepared = this.request(
                     provider,
                     png ?? (await this.archives.readFormula(result)),
@@ -305,10 +232,9 @@ export class FormulaJobs {
                     return result;
                 }
             }
-            const outcome = await this.copyResult(
+            const outcome = await this.clipboard.deliver(
                 result.latex,
-                prepared,
-                () => result.status === "recognizing",
+                prepared.clipboard,
             );
             if (outcome === "copied") {
                 result.status = "copied";
@@ -370,6 +296,14 @@ export class FormulaJobs {
         return result;
     }
 
+    clipboardStatus() {
+        return this.clipboard.matching(
+            [...this.jobs.values()].filter(
+                (result) => result.status === "copied",
+            ),
+        );
+    }
+
     async copy(id: string, text: string) {
         const result = this.get(id);
         if (!result.latex || !text.trim() || text.length > 10000)
@@ -378,11 +312,7 @@ export class FormulaJobs {
             result.outputFormat === "mathAcademy"
                 ? mathAcademyOutput(text)
                 : text;
-        const revision = await this.clipboard.revision().catch(() => null);
-        if (
-            (await this.copyVerified(output, revision, () => true, true)) !==
-            "copied"
-        )
+        if ((await this.clipboard.copy(output)) !== "copied")
             throw new Error("剪贴板写入未确认，请重试复制");
         result.latex = output;
         result.outputIssue = undefined;
