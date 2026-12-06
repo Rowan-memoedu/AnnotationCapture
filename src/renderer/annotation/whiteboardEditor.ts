@@ -45,6 +45,7 @@ type Tool = Stroke["kind"] | "lasso" | "erase";
 const board = document.querySelector<HTMLCanvasElement>("#board")!;
 const tools = document.querySelector<HTMLElement>("#tools")!;
 const context = board.getContext("2d")!;
+const sceneSize = { width: board.width, height: board.height };
 const currentPastePointer = trackPastePointer(board);
 const controls = new Map<Tool, HTMLButtonElement>();
 const undo: Item[][] = [];
@@ -75,7 +76,7 @@ const shapeHold = holdToShape(() => {
     if (!holdShapeEnabled || stroke?.kind !== "pen") return;
     const fitted = recognizeHeldShape(
         stroke.points,
-        board.width / board.getBoundingClientRect().width,
+        sceneSize.width / board.getBoundingClientRect().width,
     );
     if (!fitted) return;
     snapped = {
@@ -353,7 +354,7 @@ function draw(item: Item, highlighted = false, surface = context) {
             item.text,
             item.x,
             item.y,
-            board.width - Math.max(item.x, 20),
+            sceneSize.width - Math.max(item.x, 20),
         );
     } else {
         surface.lineWidth = item.width;
@@ -369,10 +370,20 @@ function draw(item: Item, highlighted = false, surface = context) {
 }
 
 function paint(guides = true) {
-    if (overlay && guides) context.clearRect(0, 0, board.width, board.height);
+    if (overlay)
+        context.setTransform(
+            board.width / sceneSize.width,
+            0,
+            0,
+            board.height / sceneSize.height,
+            0,
+            0,
+        );
+    if (overlay && guides)
+        context.clearRect(0, 0, sceneSize.width, sceneSize.height);
     else {
         context.fillStyle = "white";
-        context.fillRect(0, 0, board.width, board.height);
+        context.fillRect(0, 0, sceneSize.width, sceneSize.height);
     }
     items.forEach((item, index) => {
         const active = guides && selected.has(index);
@@ -417,8 +428,8 @@ function render() {
 function point(event: PointerEvent): PressurePoint {
     const bounds = board.getBoundingClientRect();
     return [
-        ((event.clientX - bounds.left) * board.width) / bounds.width,
-        ((event.clientY - bounds.top) * board.height) / bounds.height,
+        ((event.clientX - bounds.left) * sceneSize.width) / bounds.width,
+        ((event.clientY - bounds.top) * sceneSize.height) / bounds.height,
         event.pressure,
     ];
 }
@@ -446,7 +457,7 @@ function samples(item: Item): Position[] {
                     item.x +
                     Math.min(
                         item.text.length * (item.fontSize ?? 25) * 0.54,
-                        board.width - item.x,
+                        sceneSize.width - item.x,
                     ),
                 y: item.y + (item.fontSize ?? 25) / 5,
             },
@@ -570,7 +581,7 @@ function scaled(item: Item, { anchor, factor }: Resize): Item {
 }
 
 function selectionCorners() {
-    const pad = (8 * board.width) / board.getBoundingClientRect().width;
+    const pad = (8 * sceneSize.width) / board.getBoundingClientRect().width;
     let x1 = Infinity,
         y1 = Infinity,
         x2 = -Infinity,
@@ -587,9 +598,9 @@ function selectionCorners() {
         }
     }
     const top = Math.max(2, y1 - pad),
-        bottom = Math.min(board.height - 2, y2 + pad);
+        bottom = Math.min(sceneSize.height - 2, y2 + pad);
     const left = Math.max(2, x1 - pad),
-        right = Math.min(board.width - 2, x2 + pad);
+        right = Math.min(sceneSize.width - 2, x2 + pad);
     return [
         { x: left, y: top },
         { x: right, y: top },
@@ -600,7 +611,7 @@ function selectionCorners() {
 
 function paintSelection() {
     const corners = selectionCorners();
-    const unit = board.width / board.getBoundingClientRect().width;
+    const unit = sceneSize.width / board.getBoundingClientRect().width;
     context.strokeStyle = "#2e67cf";
     context.lineWidth = unit;
     context.strokeRect(
@@ -635,7 +646,7 @@ board.addEventListener("pointerdown", (event) => {
         const { x, y } = start;
         const corners = selectionCorners();
         const tolerance =
-            (12 * board.width) / board.getBoundingClientRect().width;
+            (12 * sceneSize.width) / board.getBoundingClientRect().width;
         const corner = corners.findIndex(
             (p) => Math.hypot(p.x - x, p.y - y) <= tolerance,
         );
@@ -720,7 +731,8 @@ function end(commit: boolean, duration?: number) {
     shapeHold.clear();
     pointer = undefined;
     if (commit && stroke) {
-        const unitsPerPixel = board.width / board.getBoundingClientRect().width;
+        const unitsPerPixel =
+            sceneSize.width / board.getBoundingClientRect().width;
         const scribble =
             !snapped &&
             duration !== undefined &&
@@ -829,8 +841,8 @@ document.addEventListener("keydown", (event) => {
             {
                 left: 0,
                 top: 0,
-                right: board.width,
-                bottom: board.height,
+                right: sceneSize.width,
+                bottom: sceneSize.height,
             },
         );
         const inserted = selectionClipboard.map((item) => moved(item, delta));
@@ -915,8 +927,8 @@ async function insertFormula(value: { text: string; formula: Formula }) {
     const { width, height } = value.formula;
     const scale = Math.min(
         1,
-        (board.width - 48) / width,
-        (board.height - 40) / height,
+        (sceneSize.width - 48) / width,
+        (sceneSize.height - 40) / height,
     );
     const label: Label = {
         kind: "text",
@@ -925,14 +937,14 @@ async function insertFormula(value: { text: string; formula: Formula }) {
         color: penColor,
         fontSize: 25 * scale,
         x: 24,
-        y: Math.min(inkBottom() + 14 + height * scale, board.height - 12),
+        y: Math.min(inkBottom() + 14 + height * scale, sceneSize.height - 12),
     };
     update([...items, label]);
 }
 
 function insert(value: string) {
     const lines = value.trim().split(/\r?\n/).filter(Boolean).slice(0, 30);
-    const y = Math.min(inkBottom() + 34, board.height - 28 * lines.length);
+    const y = Math.min(inkBottom() + 34, sceneSize.height - 28 * lines.length);
     const added = lines.map(
         (text, index): Label => ({
             kind: "text",
@@ -1038,8 +1050,8 @@ function snapshotSelection() {
     if (!selected.size || pointer !== undefined) return null;
     const id = selectionId;
     const layer = document.createElement("canvas");
-    layer.width = board.width;
-    layer.height = board.height;
+    layer.width = sceneSize.width;
+    layer.height = sceneSize.height;
     const surface = layer.getContext("2d", { willReadFrequently: true })!;
     for (const index of selected) draw(items[index], false, surface);
     const { data } = surface.getImageData(0, 0, layer.width, layer.height);
@@ -1121,7 +1133,19 @@ function replaceSelection(value: { id: number; text: string }) {
 }
 
 choose("pen");
-function enableOverlay(port: MessagePort) {
+function enableOverlay(port: MessagePort, referenceViewportWidth: unknown) {
+    // Preserve the whiteboard's ink units per displayed pixel independently
+    // of the backing resolution, which also needs to cover high-DPI screens.
+    const paperStyle = getComputedStyle(board.parentElement!);
+    const paperPadding =
+        Number.parseFloat(paperStyle.paddingInlineStart) +
+        Number.parseFloat(paperStyle.paddingInlineEnd);
+    const referenceWidth =
+        typeof referenceViewportWidth === "number" &&
+        Number.isFinite(referenceViewportWidth)
+            ? referenceViewportWidth - paperPadding
+            : 640;
+    const inkScale = sceneSize.width / Math.max(64, referenceWidth);
     overlay = true;
     document.documentElement.dataset.overlay = "";
     tools.setAttribute("aria-label", english ? "Annotation tools" : "批注工具");
@@ -1132,12 +1156,22 @@ function enableOverlay(port: MessagePort) {
     const size = () => {
         const { width, height } = board.getBoundingClientRect();
         if (width < 1 || height < 1) return;
-        board.width = Math.round(width);
-        board.height = Math.round(height);
+        sceneSize.width = Math.max(1, Math.round(width * inkScale));
+        sceneSize.height = Math.max(1, Math.round(height * inkScale));
+        const rasterScale = Math.min(
+            Math.max(inkScale, window.devicePixelRatio),
+            8192 / Math.max(width, height),
+            Math.sqrt(16_777_216 / (width * height)),
+        );
+        const rasterWidth = Math.max(1, Math.round(width * rasterScale));
+        const rasterHeight = Math.max(1, Math.round(height * rasterScale));
+        if (board.width !== rasterWidth) board.width = rasterWidth;
+        if (board.height !== rasterHeight) board.height = rasterHeight;
         render();
     };
     const observer = new ResizeObserver(size);
     observer.observe(board);
+    window.addEventListener("resize", size);
     size();
     document.addEventListener(
         "keydown",
@@ -1165,9 +1199,20 @@ function connect(event: MessageEvent) {
     window.removeEventListener("message", connect);
     const port = event.ports[0];
     selectionPort = port;
-    if (event.data.overlay === true) enableOverlay(port);
+    if (event.data.overlay === true)
+        enableOverlay(port, event.data.referenceViewportWidth);
     let reportGeometry = false;
+    let lastReferenceWidth = 0;
     const geometry = () => {
+        const referenceViewportWidth = document.documentElement.clientWidth;
+        if (
+            !overlay &&
+            referenceViewportWidth > 0 &&
+            referenceViewportWidth !== lastReferenceWidth
+        ) {
+            lastReferenceWidth = referenceViewportWidth;
+            port.postMessage({ referenceViewportWidth });
+        }
         if (!reportGeometry) return;
         const rect = board.getBoundingClientRect();
         const left = rect.left + board.clientLeft;
