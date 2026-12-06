@@ -42,6 +42,8 @@ Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和�
 
 桌面程序支持 `--check-updates`，可后台启动并检查，也可将检查请求交给正在运行的实例。检查走原有发布渠道和下载校验，自动安装继续遵守用户设置和应用空闲状态。用 `node scripts/check-updates-cli-acceptance.cjs` 在隔离目录和回环发布源验证首次启动及已有实例的调用。
 
+桌面程序支持 `--ocr`，打开现有的区域 OCR 画布。附带 `--input <PNG 绝对路径>` 时改为在该图上框选。首次启动和已有实例走同一识别入口。调用方须保留图片文件直到画布加载完成。框选确认后沿用现有识别服务及剪贴板交付。构建后可用 `scripts/ocr-cli-acceptance.cjs` 在隔离桌面验证，需指定 `ANNOTATION_EVIDENCE` 和已有 Playwright 模块。
+
 GitHub 构建使用仓库自带的工作流，只读取公开输入。生产网关的部署凭据继续留在已授权的 Windows 维护机。该机可将 `scripts/maintenance-post-merge` 安装为本仓库的 Git `post-merge` 钩子；已有钩子时保留原行为并衔接。用 `git config --local annotationcapture.macHost <已有的SSH别名>` 接入 Mac mini。日常合并并快进同步本机 `main` 时，钩子调用 `scripts/after-main-sync.ps1` 对齐私有部署。复用较早源提交构建的安装包时，Mac 安装沿用 `main` 的安装器。维护机离线时可在连接恢复后再运行该入口。站点源码和公开下载页无需逐版本修改链接。
 
 可用 `python scripts/product_release.py plan` 查看本次发布的产品版本和受影响目标。公开工作流受运行器、网络或仓库权限阻塞时，在同一提交上执行工作流中的构建、打包、匿名验证和晋升命令。首次启用渠道时，从已有的公开 Release 初始化，需通过与后续版本相同的匿名文件验证。
