@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { substituteCalculatorValues } from "../../src/main/whiteboardCalculator";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    calculateWhiteboardFormula,
+    substituteCalculatorValues,
+} from "../../src/main/whiteboardCalculator";
 
 const variable = (name: string) => /^[\p{L}][\p{L}\d_]*$/u.test(name);
 
@@ -25,4 +29,36 @@ describe("substitution before the local calculator", () => {
                 substituteCalculatorValues(source, variable),
             ).toThrow(),
     );
+});
+
+describe("center and margin in the shared calculator", () => {
+    beforeEach(() => {
+        vi.stubEnv(
+            "ANNOTATION_CALCULATOR_ROOT",
+            resolve("scripts/build-inputs/calculator"),
+        );
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("evaluates both parts in exact and rounded modes", async () => {
+        await expect(
+            calculateWhiteboardFormula("2+1±3/7", false),
+        ).resolves.toBe("3 ± 3/7");
+        await expect(
+            calculateWhiteboardFormula("q=2+1±sqrt(2)/3", true, 3),
+        ).resolves.toBe("q = 3 ± 0.471");
+    });
+
+    it("substitutes conditions in both parts and returns formula-field LaTeX", async () => {
+        await expect(
+            calculateWhiteboardFormula("x+1±x/3;x=2", true, 3, true),
+        ).resolves.toBe("3 \\pm 0.667");
+    });
+
+    it("groups a symbolic margin with more than one term", async () => {
+        const margin = await calculateWhiteboardFormula("x+y", true);
+        await expect(calculateWhiteboardFormula("3±x+y", true)).resolves.toBe(
+            `3 ± (${margin})`,
+        );
+    });
 });

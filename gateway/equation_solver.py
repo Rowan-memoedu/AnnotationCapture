@@ -168,23 +168,43 @@ def numeric_value(expression, bindings):
     return value
 
 
+def numeric_components(expression, bindings):
+    parts = expression.split("±")
+    values = tuple(numeric_value(part, bindings) for part in parts)
+    if len(values) > 2 or len(values) == 2 and values[1].is_nonnegative is not True:
+        raise ValueError("Choice interval requires a nonnegative margin")
+    return values
+
+
+def round_choice_value(value, decimal_places):
+    if decimal_places is None:
+        return value
+    scale = Integer(10) ** decimal_places
+    rounded = floor(Abs(value) * scale + Rational(1, 2))
+    if rounded.is_Integer is not True:
+        raise ValueError("Could not establish the rounded result")
+    return sign(value) * rounded / scale
+
+
 def match_numeric_choice(expression, bindings, options, decimal_places):
-    value = numeric_value(expression, bindings)
-    if decimal_places is not None:
-        scale = Integer(10) ** decimal_places
-        rounded = floor(Abs(value) * scale + Rational(1, 2))
-        if rounded.is_Integer is not True:
-            raise ValueError("Could not establish the rounded result")
-        value = sign(value) * rounded / scale
+    values = numeric_components(expression, bindings)
+    places = decimal_places if isinstance(decimal_places, list) else [decimal_places] * len(values)
+    if len(places) != len(values):
+        return None
+    values = tuple(round_choice_value(value, place) for value, place in zip(values, places))
     matches = []
     for key, option in options.items():
-        same = simplify(value - numeric_value(option, {})).is_zero
-        if same is None:
+        target = numeric_components(option, {})
+        if len(target) != len(values):
+            continue
+        same = [simplify(value - expected).is_zero for value, expected in zip(values, target)]
+        if False in same:
+            continue
+        if None in same:
             raise ValueError("Could not compare the choice exactly")
-        if same:
-            matches.append(key)
+        matches.append(key)
     if len(matches) == 1:
-        return {"option": matches[0], "value": str(value)}
+        return {"option": matches[0], "value": " ± ".join(map(str, values))}
     return None
 
 

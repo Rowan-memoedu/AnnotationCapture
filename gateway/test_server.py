@@ -364,6 +364,35 @@ class GatewayTests(unittest.TestCase):
                     self.assertEqual(result["status"], "clarify")
                     self.assertNotIn("answers", result)
 
+    def test_interval_choice_compares_center_and_margin_at_the_written_precision(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}]
+        question = ("Choose the confidence interval.\n[[s1]]\n"
+                    "<row><cell>a</cell><cell>$2 \\pm 0.666$</cell></row>\n"
+                    "<row><cell>b</cell><cell>$3 \\pm 0.667$</cell></row>\n"
+                    "<row><cell>c</cell><cell>$2 \\pm 0.667$</cell></row>")
+        payload = {"png": png(), "context": {"question": question, "fields": fields},
+                   "includeCalculation": True, "includeTrace": True}
+        formula = r"q=m\pm\frac{r}{3}"
+        self.upstream.content = json.dumps({"candidates": [{
+            "text": formula, "rows": [[formula]], "conditions": ["m=2", "r=2"],
+        }], "preferred": 0})
+        status, result = self.request("/answer-fields", payload, token, timeout=15)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "c"}])
+        self.assertEqual(result["trace"]["choiceCalculation"]["decimalPlaces"], [None, 3])
+
+        self.upstream.content = json.dumps(handwritten(r"2.1\pm\frac{2}{3}"))
+        status, result = self.request("/answer-fields", payload, token, timeout=15)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertNotIn("answers", result)
+
+        duplicate = dict(payload, context={"question": question.replace("0.666", "0.667"), "fields": fields})
+        self.upstream.content = json.dumps(handwritten(r"2\pm\frac{2}{3}"))
+        status, result = self.request("/answer-fields", duplicate, token, timeout=15)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertNotIn("answers", result)
+
     def test_choice_links_separate_condition_candidates_without_a_heading(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}
@@ -788,6 +817,9 @@ class GatewayTests(unittest.TestCase):
             (r"\begin{gathered}y=\frac{3}{8}+Be^{-t}\\\text{其中 }\frac{1}{8}=\frac{3}{8}+B\end{gathered}",
              "y=((3)/(8))+B*e^(-t);B=-1/4"),
             (r"a+t,\text{其中} a^3=8", "a+t;a=2"),
+            (r"q=\left(2\pm\frac{1}{3}\right)", "q=2±((1)/(3))"),
+            (r"\pm\sqrt{2}", "0±sqrt(2)"),
+            (r"\begin{gathered}3\pm\sqrt{a}\\a=2\end{gathered}", "3±sqrt(a);a=2"),
         )
         for written, expected in examples:
             with self.subTest(written=written):
