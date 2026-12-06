@@ -38,6 +38,42 @@ function fixture(
 }
 
 describe("invitation sessions", () => {
+    it("sends the selected rounding precision to the gateway, including zero", async () => {
+        const problem = {
+            question: "Approximate the result. [[s1]]",
+            fields: [
+                {
+                    id: "s1",
+                    format: "choice" as const,
+                    current: "",
+                    options: ["a", "b"],
+                },
+            ],
+        };
+        const request = vi.fn(async (_url, init) => {
+            expect(JSON.parse(String(init?.body))).toMatchObject({
+                includeCalculation: true,
+                decimalPlaces: 0,
+            });
+            return Response.json({
+                status: "ready",
+                answers: [{ id: "s1", value: "a", computedValue: "1" }],
+            });
+        });
+        const { auth } = fixture(session, request as typeof fetch);
+        await expect(
+            auth.recognizeFields(
+                "ink",
+                problem,
+                new AbortController().signal,
+                [],
+                true,
+                undefined,
+                0,
+            ),
+        ).resolves.toEqual([{ id: "s1", value: "a", computedValue: "1" }]);
+    });
+
     it("maps handwriting using the question's requested slots and rejects writes to occupied fields", async () => {
         const context = {
             question: "y = [[s1]], x = [[s2]]",

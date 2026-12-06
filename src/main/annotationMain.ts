@@ -1075,6 +1075,7 @@ handle(
                     (response) => {
                         log.gateway = response;
                     },
+                    log.decimalPlaces,
                 )
                 .finally(() => {
                     elapsedMs.recognition =
