@@ -403,7 +403,7 @@ class GatewayTests(unittest.TestCase):
         }], "preferred": 0})
         status, result = self.request("/answer-fields", payload, token, timeout=15)
         self.assertEqual(status, 200)
-        self.assertEqual(result["answers"], [{"id": "s1", "value": "b"}])
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "b", "computedValue": "1.632"}])
         self.assertEqual(result["trace"]["choiceCalculation"]["bindings"], {"A": "-1", "t": "1"})
         self.assertEqual(result["trace"]["choiceCalculation"]["decimalPlaces"], 3)
         self.assertEqual(len(self.upstream.requests), 1)
@@ -433,10 +433,40 @@ class GatewayTests(unittest.TestCase):
                 status, result = self.request("/answer-fields", payload, token, timeout=12)
                 self.assertEqual(status, 200)
                 if expected:
-                    self.assertEqual(result, {"status": "ready", "answers": [{"id": "s1", "value": expected}]})
+                    answer = {"id": "s1", "value": expected}
+                    if expected == "a":
+                        answer["computedValue"] = "1/3"
+                    self.assertEqual(result, {"status": "ready", "answers": [answer]})
                 else:
                     self.assertEqual(result["status"], "clarify")
                     self.assertNotIn("answers", result)
+
+    def test_binomial_tail_reviews_the_whole_expression_without_seeing_choices(self):
+        token = self.login()
+        question = ("Round this sum to $3$ decimal places.\n[[s1]]\n"
+                    "<row><cell>a</cell><cell>$0.558$</cell></row>\n"
+                    "<row><cell>b</cell><cell>$0.489$</cell></row>")
+        fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}]
+        payload = {"png": png(), "context": {"question": question, "fields": fields},
+                   "includeCalculation": True, "includeTrace": True}
+        partial = (r"\binom{12}{10}(0.8)^{10}(0.2)^2+"
+                   r"\dbinom{12}{11}(0.8)^{11}(0.2)+\tbinom{12}{12}")
+        complete = partial + r"(0.8)^{12}"
+        self.upstream.replies = map(json.dumps, (handwritten(partial), handwritten(complete)))
+        status, result = self.request("/answer-fields", payload, token, timeout=20)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "a", "computedValue": "0.558"}])
+        self.assertEqual(result["trace"]["choiceCalculation"]["display"], "1.490")
+        self.assertEqual(result["trace"]["choiceReviewCalculation"]["display"], "0.558")
+        self.assertNotIn("0.558", json.dumps(self.upstream.requests[1]["body"]["messages"]))
+        self.assertNotIn("0.489", json.dumps(self.upstream.requests[1]["body"]["messages"]))
+
+        self.upstream.content = json.dumps(handwritten(partial))
+        del self.upstream.replies
+        status, result = self.request("/answer-fields", payload, token, timeout=20)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertIn("1.490", result["message"])
+        self.assertNotIn("answers", result)
 
     def test_interval_choice_compares_center_and_margin_at_the_written_precision(self):
         token = self.login()
@@ -453,7 +483,7 @@ class GatewayTests(unittest.TestCase):
         }], "preferred": 0})
         status, result = self.request("/answer-fields", payload, token, timeout=15)
         self.assertEqual(status, 200)
-        self.assertEqual(result["answers"], [{"id": "s1", "value": "c"}])
+        self.assertEqual(result["answers"], [{"id": "s1", "value": "c", "computedValue": "2 ± 0.667"}])
         self.assertEqual(result["trace"]["choiceCalculation"]["decimalPlaces"], [None, 3])
 
         self.upstream.content = json.dumps(handwritten(r"2.1\pm\frac{2}{3}"))
@@ -479,7 +509,9 @@ class GatewayTests(unittest.TestCase):
                                                    **preferred})
                 status, result = self.request("/answer-fields", {"context": context, "png": png(),
                                                                "includeCalculation": True}, token, timeout=15)
-                self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": "s1", "value": "a"}]}))
+                self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+                    {"id": "s1", "value": "a", "computedValue": "4"},
+                ]}))
         self.upstream.content = json.dumps({"candidates": [{"text": row, "rows": [[row]]} for row in ("b", "b=4")], "preferred": 0})
         status, result = self.request("/answer-fields", {"context": context, "png": png(), "includeCalculation": True}, token)
         self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": "s1", "value": "b"}]}))

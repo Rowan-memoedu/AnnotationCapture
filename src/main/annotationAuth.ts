@@ -347,6 +347,7 @@ export class AnnotationAuth {
                 throw Error("识别结果与网页控件不匹配");
             remaining.delete(field.id);
             const calculation = entry.calculation;
+            const computedValue = entry.computedValue;
             return {
                 id: field.id,
                 value: value.trim(),
@@ -356,6 +357,14 @@ export class AnnotationAuth {
                 calculation.trim() &&
                 calculation.length <= 1024
                     ? { calculation }
+                    : {}),
+                ...(includeCalculation &&
+                field.format === "choice" &&
+                typeof computedValue === "string" &&
+                computedValue.length <= 80 &&
+                /^[0-9+./ ±-]+$/.test(computedValue) &&
+                /\d/.test(computedValue)
+                    ? { computedValue }
                     : {}),
             };
         });
