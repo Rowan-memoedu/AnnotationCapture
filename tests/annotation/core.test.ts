@@ -395,11 +395,39 @@ describe("formula task boundaries", () => {
             ]);
             expect(job.recognizedLatex).toBe(formulas.join("\n"));
             expect(job.status).toBe("copied");
-            expect(writes).toEqual(["3\n8"]);
+            expect(job.latex).toBe("3, 8");
+            expect(writes).toEqual(["3, 8"]);
         } finally {
             vi.unstubAllEnvs();
         }
     });
+    it.each([
+        [
+            "latex",
+            ["\\frac{x,y}{z}", "\\begin{matrix}a&b\\\\\nc&d\\end{matrix}"],
+            ", ",
+        ],
+        ["inlineMath", ["$x$", "$y$"], ", "],
+        ["markdown", ["$$\nx\n$$", "$$\ny\n$$"], "\n\n,\n\n"],
+    ] as const)(
+        "separates independent %s results without splitting a formula",
+        async (format, parts, separator) => {
+            const formulas = [...parts];
+            const raw = formulas.join("\n");
+            const { jobs, create, writes } = await setup({
+                recognize: async () => ({
+                    latex: raw,
+                    formulas,
+                    model: "fixture",
+                }),
+            });
+            const job = await create(format);
+            await jobs.run(job.id);
+            expect(job.recognizedLatex).toBe(raw);
+            expect(job.latex).toBe(formulas.join(separator));
+            expect(writes).toEqual([job.latex]);
+        },
+    );
     it("does not overwrite a clipboard changed while recognition is running", async () => {
         let resolve!: (value: { latex: string; model: string }) => void;
         const task = new Promise<{ latex: string; model: string }>((r) => {
