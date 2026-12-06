@@ -48,6 +48,7 @@ import { derivationSuffix } from "./derivationCompletion";
 import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { prepareFrameReader } from "./nativeFrames";
+import { clipboardDigest, ResultClipboard } from "./resultClipboard";
 import { screenshotSource } from "./screenshotSource";
 import {
     bindWindowsProfile,
@@ -131,7 +132,7 @@ let webAnswerReason = "";
 let webAnswerBinding: Promise<void> | undefined;
 let webAnswerRequest: AbortController | undefined;
 let webAnswerAttempt:
-    | { target: WebAnswerTarget; log: WebAnswerLog; copy?: Promise<void> }
+    | { target: WebAnswerTarget; log: WebAnswerLog }
     | undefined;
 let webAnswerRetry = false;
 let panel: BrowserWindow | null = null;
@@ -645,16 +646,45 @@ function registerShortcuts(next: {
     return () => setShortcuts(previous);
 }
 
-async function clipboardRevision(): Promise<string> {
-    if (process.platform !== "win32") return await clipboard.readText();
+const nativeClipboard =
+    !args.testMode &&
+    (process.platform === "win32" || process.platform === "darwin");
+
+async function probeClipboard(
+    option: "--clipboard-sequence" | "--clipboard-snapshot",
+) {
     const result = await promisify(execFile)(
-        frameHelper,
-        ["--clipboard-sequence"],
-        { windowsHide: true, timeout: 2000 },
+        process.platform === "win32"
+            ? frameHelper
+            : join(dirname(frameHelper), "clipboard-probe"),
+        [option],
+        { windowsHide: true, timeout: 900, maxBuffer: 4096 },
     );
-    const revision = result.stdout.trim();
-    if (!/^[1-9]\d*$/.test(revision)) throw new Error("无法读取剪贴板状态");
+    return result.stdout.trim();
+}
+
+async function clipboardRevision(): Promise<string> {
+    if (!nativeClipboard) return clipboardDigest(await clipboard.readText());
+    if (process.platform === "win32") {
+        // Reading first resolves delayed-rendered text before we record its sequence.
+        const snapshot = await clipboardSnapshot().catch(() => null);
+        if (snapshot) return snapshot.revision;
+    }
+    const revision = await probeClipboard("--clipboard-sequence");
+    if (!/^\d+$/.test(revision)) throw new Error("无法读取剪贴板状态");
     return revision;
+}
+
+async function clipboardSnapshot() {
+    if (!nativeClipboard) {
+        const revision = await clipboardRevision();
+        return { revision, digest: revision };
+    }
+    const snapshot = await probeClipboard("--clipboard-snapshot");
+    if (!/^\d+ (?:[\da-f]{64}|-)$/.test(snapshot))
+        throw new Error("无法核实剪贴板内容");
+    const [revision, digest] = snapshot.split(" ");
+    return { revision, digest };
 }
 
 ipcMain.on("store", (event, message) => {
@@ -946,6 +976,7 @@ handle("state", () => ({
     shortcutError,
     captureNotice,
 }));
+handle("clipboardStatus", () => jobs.clipboardStatus());
 handle("captureConfig", () => config.public());
 handle("configureTools", (input) => {
     const result = config.saveTools(input);
@@ -1041,8 +1072,6 @@ handle(
         };
         const attempt: NonNullable<typeof webAnswerAttempt> = { target, log };
         webAnswerAttempt = attempt;
-        const clipboardResult =
-            mode === "calculatorDecimal" ? jobs.reserveClipboard() : undefined;
         const request = new AbortController();
         webAnswerRequest = request;
         const timer = setTimeout(() => request.abort(), 45000);
@@ -1099,26 +1128,6 @@ handle(
             )
                 throw Error("批注已结束，请重新进入原题");
             log.converted = converted;
-            if (clipboardResult) {
-                const computed = new Map(
-                    answers.map(({ id, computedValue }) => [id, computedValue]),
-                );
-                const text = converted
-                    .map(({ id, value }) => computed.get(id) ?? value)
-                    .join(", ");
-                attempt.copy = jobs
-                    .copyResult(
-                        text,
-                        clipboardResult,
-                        () =>
-                            !request.signal.aborted &&
-                            target === webAnswerTarget &&
-                            activeCapture,
-                    )
-                    .then((status) => {
-                        log.clipboard = status;
-                    });
-            }
             return archiveId;
         } catch (error) {
             log.stage = "recognition-failed";
@@ -1184,7 +1193,6 @@ handle("webAnswerFill", async (id) => {
     } finally {
         if (log.elapsedMs)
             log.elapsedMs.filling = performance.now() - fillingStarted;
-        await attempt.copy;
         log.updatedAt = new Date().toISOString();
         await archive.saveWebAnswer(log);
     }
@@ -1376,14 +1384,15 @@ else {
         auth = new AnnotationAuth(config, changed, serviceUrl, (input, init) =>
             recognitionSession.fetch(input, init),
         );
+        const resultClipboard = new ResultClipboard({
+            revision: clipboardRevision,
+            snapshot: clipboardSnapshot,
+            writeText: (text) => clipboard.writeText(text),
+        });
         jobs = new FormulaJobs(
             archive,
             () => auth.provider(),
-            {
-                revision: clipboardRevision,
-                readText: () => clipboard.readText(),
-                writeText: (text) => clipboard.writeText(text),
-            },
+            resultClipboard,
             changed,
             () => config.public().calculatorDecimalPlaces,
         );

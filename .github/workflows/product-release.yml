@@ -64,6 +64,7 @@ jobs:
       - run: npm run release:${{ matrix.target }}
         env:
           ANNOTATION_ARTIFACTS: ${{ runner.temp }}/annotation
+      - run: node scripts/clipboard-native-acceptance.cjs
       - if: matrix.target == 'win'
         run: node scripts/release-audit.cjs
         env:

@@ -2,6 +2,8 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 internal static class ScreenFrame
 {
@@ -10,6 +12,57 @@ internal static class ScreenFrame
 
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
+    [DllImport("user32.dll")] private static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint format);
+    [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr memory);
+    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr memory);
+    [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr memory);
+
+    private static int ClipboardSnapshot()
+    {
+        const uint UnicodeText = 13;
+        if (!OpenClipboard(IntPtr.Zero)) return 1;
+        try
+        {
+            string text = "";
+            if (IsClipboardFormatAvailable(UnicodeText))
+            {
+                IntPtr data = GetClipboardData(UnicodeText);
+                if (data == IntPtr.Zero) return 1;
+                ulong size = GlobalSize(data).ToUInt64();
+                if (size < 2) return 1;
+                if (size > 2097152)
+                {
+                    uint largeTextSequence = GetClipboardSequenceNumber();
+                    if (largeTextSequence == 0) return 1;
+                    Console.WriteLine(largeTextSequence.ToString(System.Globalization.CultureInfo.InvariantCulture) + " -");
+                    return 0;
+                }
+                IntPtr address = GlobalLock(data);
+                if (address == IntPtr.Zero) return 1;
+                try
+                {
+                    text = Marshal.PtrToStringUni(address, (int)(size / 2));
+                    int terminator = text.IndexOf('\0');
+                    if (terminator < 0) return 1;
+                    text = text.Substring(0, terminator);
+                }
+                finally { GlobalUnlock(data); }
+            }
+            uint sequence = GetClipboardSequenceNumber();
+            if (sequence == 0) return 1;
+            using (var hash = SHA256.Create())
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n"));
+                var digest = BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                Console.WriteLine(sequence.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + digest);
+            }
+            return 0;
+        }
+        finally { CloseClipboard(); }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BitmapInfo
@@ -89,6 +142,8 @@ internal static class ScreenFrame
     {
         try
         {
+            if (options.Length == 1 && options[0] == "--clipboard-snapshot")
+                return ClipboardSnapshot();
             if (options.Length == 1 && options[0] == "--clipboard-sequence")
             {
                 uint sequence = GetClipboardSequenceNumber();

@@ -11,13 +11,18 @@ import {
     selectedRect,
 } from "../../lib/annotation";
 import { ArchiveStore } from "../../src/main/annotationArchive";
-import { type ClipboardPort, FormulaJobs } from "../../src/main/formulaJobs";
+import { FormulaJobs } from "../../src/main/formulaJobs";
 import {
     deepSeekProvider,
     type FormulaProvider,
     normalizeLatex,
     normalizeOutput,
 } from "../../src/main/formulaProvider";
+import {
+    type ClipboardPort,
+    clipboardDigest,
+    ResultClipboard,
+} from "../../src/main/resultClipboard";
 
 describe("OCR output formats", () => {
     it("formats automatic detection without changing the transcription", () => {
@@ -236,17 +241,21 @@ describe("formula task boundaries", () => {
         const writes: string[] = [];
         const clipboard: ClipboardPort = {
             revision: readRevision ?? (async () => revision),
-            readText: async () => contents,
+            snapshot: async () => ({
+                revision,
+                digest: clipboardDigest(contents),
+            }),
             writeText: async (text) => {
                 writes.push(text);
                 contents = text;
                 revision += "x";
             },
         };
+        const delivery = new ResultClipboard(clipboard);
         const jobs = new FormulaJobs(
             archive,
             () => provider,
-            clipboard,
+            delivery,
             () => {},
         );
         const create = (format: OutputFormat = "latex") =>
@@ -266,6 +275,8 @@ describe("formula task boundaries", () => {
             create,
             writes,
             clipboard,
+            delivery,
+            readText: () => contents,
             changeClipboard: () => {
                 revision = "changed";
                 contents = "another application";
@@ -473,7 +484,7 @@ describe("formula task boundaries", () => {
         expect(writes).toEqual([]);
     });
     it("retries a silent clipboard write failure and confirms the text", async () => {
-        const { jobs, create, writes, clipboard } = await setup({
+        const { jobs, create, writes, clipboard, readText } = await setup({
             recognize: async () => ({ latex: "x", model: "fixture" }),
         });
         const write = vi
@@ -483,38 +494,93 @@ describe("formula task boundaries", () => {
         await jobs.run(job.id);
         expect(write).toHaveBeenCalledTimes(2);
         expect(writes).toEqual(["x"]);
-        expect(await clipboard.readText()).toBe("x");
+        expect(readText()).toBe("x");
         expect(job.status).toBe("copied");
     });
 
-    it("uses the same clipboard order for webpage calculations and formula recognition", async () => {
-        const { jobs, clipboard, create, changeClipboard } = await setup({
-            recognize: async () => ({ latex: "x", model: "fixture" }),
+    it("gives manual copy priority over a pending ordinary recognition", async () => {
+        const { jobs, delivery, create, readText } = await setup({
+            recognize: async () => ({ latex: "recognized", model: "fixture" }),
         });
-        const earlier = jobs.reserveClipboard();
-        const latest = jobs.reserveClipboard();
-        await expect(
-            jobs.copyResult("0.558", earlier, () => true),
-        ).resolves.toBe("superseded");
-        await expect(
-            jobs.copyResult("0.558", latest, () => true),
-        ).resolves.toBe("copied");
-        expect(await clipboard.readText()).toBe("0.558");
-        const next = jobs.reserveClipboard();
-        changeClipboard();
-        await expect(jobs.copyResult("0.720", next, () => true)).resolves.toBe(
-            "changed",
-        );
+        const earlier = jobs.prepare(png(2, 2), "latex");
+        await expect(delivery.copy("manually chosen")).resolves.toBe("copied");
+        const pending = await create();
+        await jobs.run(pending.id, undefined, earlier);
+        expect(pending.status).toBe("review");
+        expect(readText()).toBe("manually chosen");
+    });
+
+    it("reports clipboard replacement even after confirming the original write", async () => {
+        const { jobs, create, changeClipboard } = await setup({
+            recognize: async () => ({ latex: "confirmed", model: "fixture" }),
+        });
         const job = await create();
         await jobs.run(job.id);
-        expect(job.status).toBe("copied");
-        expect(await clipboard.readText()).toBe("x");
+        await expect(jobs.clipboardStatus()).resolves.toEqual({
+            available: true,
+            confirmedIds: [job.id],
+        });
+        changeClipboard();
+        await expect(jobs.clipboardStatus()).resolves.toEqual({
+            available: true,
+            confirmedIds: [],
+        });
+        expect(job.latex).toBe("confirmed");
+    });
+
+    it("lets the latest result replace a copy already in progress", async () => {
+        const { delivery, clipboard, readText } = await setup(null);
+        const write = clipboard.writeText;
+        let entered!: () => void;
+        let release!: () => void;
+        const enteredWrite = new Promise<void>((resolve) => {
+            entered = resolve;
+        });
+        const holdWrite = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        vi.spyOn(clipboard, "writeText").mockImplementationOnce(
+            async (text) => {
+                entered();
+                await holdWrite;
+                await write(text);
+            },
+        );
+        const earlier = delivery.deliver("earlier output", delivery.reserve());
+        await enteredWrite;
+        const latest = delivery.deliver("latest output", delivery.reserve());
+        release();
+        await expect(earlier).resolves.toBe("superseded");
+        await expect(latest).resolves.toBe("copied");
+        expect(readText()).toBe("latest output");
+    });
+
+    it("does not claim success when another program replaces the text during verification", async () => {
+        const { create, jobs, clipboard, changeClipboard } = await setup({
+            recognize: async () => ({ latex: "x", model: "fixture" }),
+        });
+        const snapshot = clipboard.snapshot;
+        const read = vi.spyOn(clipboard, "snapshot");
+        read.mockImplementationOnce(snapshot)
+            .mockImplementationOnce(snapshot)
+            .mockImplementationOnce(() => {
+                changeClipboard();
+                return snapshot();
+            });
+        const job = await create();
+        await jobs.run(job.id);
+        expect(job.status).toBe("review");
+        await expect(jobs.clipboardStatus()).resolves.toEqual({
+            available: true,
+            confirmedIds: [],
+        });
     });
 
     it("does not retry over newer clipboard contents or report a failed manual copy as copied", async () => {
-        const { jobs, create, clipboard, changeClipboard } = await setup({
-            recognize: async () => ({ latex: "x", model: "fixture" }),
-        });
+        const { jobs, create, clipboard, changeClipboard, readText } =
+            await setup({
+                recognize: async () => ({ latex: "x", model: "fixture" }),
+            });
         const write = vi
             .spyOn(clipboard, "writeText")
             .mockImplementationOnce(async () => {
@@ -523,7 +589,7 @@ describe("formula task boundaries", () => {
         const job = await create();
         await jobs.run(job.id);
         expect(write).toHaveBeenCalledTimes(1);
-        expect(await clipboard.readText()).toBe("another application");
+        expect(readText()).toBe("another application");
         expect(job.status).toBe("review");
         write.mockResolvedValue(undefined);
         await expect(jobs.copy(job.id, "x")).rejects.toThrow(

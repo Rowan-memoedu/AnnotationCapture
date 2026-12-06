@@ -32,7 +32,10 @@ module.exports = {
         icon: "assets/logo/icon.icns", target: ["zip"],
         artifactName: "AnnotationCapture-${version}-macos-${arch}.${ext}",
         category: "public.app-category.education",
-        extraResources: [{ from: "out/native/math-academy-host", to: "math-academy-host" }],
+        extraResources: [
+            { from: "out/native/math-academy-host", to: "math-academy-host" },
+            { from: "out/native/clipboard-probe", to: "clipboard-probe" },
+        ],
         extendInfo: { NSScreenCaptureUsageDescription: "为你选中的屏幕生成批注画布。", ACLocalUpdateProtocol: 1, ACSourceCommit: sourceCommit },
         ...(publicMac ? { forceCodeSigning: true, notarize: true } : { identity: "-", hardenedRuntime: false, notarize: false }),
     },

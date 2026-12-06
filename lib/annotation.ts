@@ -465,6 +465,7 @@ export type AnnotationMessages = {
         decimalPlaces?: number;
     }) => FormulaResult;
     state: () => AppState;
+    clipboardStatus: () => { available: boolean; confirmedIds: string[] };
     configure: (config: ConfigInput) => PublicConfig;
     configureTools: (config: ToolConfigInput) => PublicConfig;
     copy: (id: string, text: string) => FormulaResult;

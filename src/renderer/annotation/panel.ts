@@ -366,6 +366,33 @@ root.add([
     ),
 ]);
 let previousResults = "";
+let copiedResults: FormulaResult[] = [];
+let checkingClipboard = false;
+
+async function refreshClipboardStatus() {
+    if (checkingClipboard || !copiedResults.length) return;
+    checkingClipboard = true;
+    try {
+        const receipt = await invoke("clipboardStatus").catch(() => undefined);
+        const confirmed = new Set(receipt?.confirmedIds);
+        for (const result of copiedResults) {
+            const label = document.getElementById(`result-status-${result.id}`);
+            if (!label) continue;
+            const current = confirmed.has(result.id);
+            const message = current
+                ? result.message
+                : !receipt?.available
+                  ? "暂时无法核对剪贴板，可点击复制公式"
+                  : "当前剪贴板中没有此结果，可点击复制公式";
+            if (label.textContent !== message) label.textContent = message;
+            label.classList.toggle("ac-success", current);
+            label.classList.toggle("ac-status", !current);
+        }
+    } finally {
+        checkingClipboard = false;
+    }
+}
+
 function resultCard(result: FormulaResult) {
     const output = textarea()
         .class("ac-field")
@@ -395,14 +422,12 @@ function resultCard(result: FormulaResult) {
         .add([
             preview,
             p(t(outputFormatLabels[result.outputFormat ?? "latex"])),
-            p(result.message)
+            p(result.status === "copied" ? "正在核对剪贴板…" : result.message)
                 .attr({ id: `result-status-${result.id}`, role: "status" })
                 .class(
                     result.status === "error" || result.outputIssue
                         ? "ac-error"
-                        : result.status === "copied"
-                          ? "ac-success"
-                          : "ac-status",
+                        : "ac-status",
                 ),
             result.latex ? output : p(t("识别结果将在这里显示")),
             result.outputFormat === "mathAcademy"
@@ -489,6 +514,9 @@ async function refresh(settings = false) {
     const signature = JSON.stringify(state.jobs);
     if (signature !== previousResults) {
         previousResults = signature;
+        copiedResults = state.jobs.filter(
+            (result) => result.status === "copied",
+        );
         resultList
             .clear()
             .add(
@@ -496,9 +524,15 @@ async function refresh(settings = false) {
                     ? state.jobs.map(resultCard)
                     : p(t("完成批注后选择公式，识别结果会在这里显示。")),
             );
+        void refreshClipboardStatus();
     }
 }
 ipcRenderer.on("annotation:changed", () => {
     void refresh();
 });
+window.addEventListener("focus", () => void refreshClipboardStatus());
+setInterval(() => {
+    if (document.visibilityState === "visible" && document.hasFocus())
+        void refreshClipboardStatus();
+}, 750);
 void refresh(true);
