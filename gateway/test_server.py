@@ -441,6 +441,29 @@ class GatewayTests(unittest.TestCase):
                     self.assertEqual(result["status"], "clarify")
                     self.assertNotIn("answers", result)
 
+    def test_numeric_choices_use_question_or_selected_decimal_precision(self):
+        token = self.login()
+        fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}]
+        self.upstream.content = json.dumps(handwritten(r"1-\left(\frac{1}{e}\right)^3"))
+        for statement, labels, requested, expected in (
+            ("Find the approximate probability.", ("0.950", "0.951"), {}, "0.950"),
+            ("Find the approximate probability.", ("0.950", "0.951"), {"decimalPlaces": 2}, "0.950"),
+            ("Calculate the result.", ("0.95", "0.951"), {"decimalPlaces": 2}, "0.95"),
+            ("Round the result to $4$ decimal places.", ("0.9502", "0.9503"), {"decimalPlaces": 2}, "0.9502"),
+        ):
+            with self.subTest(statement=statement, labels=labels, requested=requested):
+                question = statement + "\n[[s1]]\n" + "\n".join(
+                    "<row><cell>%s</cell><cell>$%s$</cell></row>" % (key, value) for key, value in zip("ab", labels)
+                )
+                payload = {"png": png(), "context": {"question": question, "fields": fields},
+                           "includeCalculation": True, **requested}
+                status, result = self.request("/answer-fields", payload, token, timeout=20)
+                self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+                    {"id": "s1", "value": "a", "computedValue": expected},
+                ]}))
+        status, _ = self.request("/answer-fields", {**payload, "decimalPlaces": True}, token)
+        self.assertEqual(status, 400)
+
     def test_binomial_tail_reviews_the_whole_expression_without_seeing_choices(self):
         token = self.login()
         question = ("Round this sum to $3$ decimal places.\n[[s1]]\n"

@@ -277,6 +277,7 @@ export class AnnotationAuth {
         fieldBoxes: WebAnswerImageBox[] = [],
         includeCalculation = false,
         observe?: (record: { httpStatus: number; response: unknown }) => void,
+        decimalPlaces?: number,
     ): Promise<RecognizedWebAnswer[]> {
         const session = this.config.session();
         if (!session) throw Error("请先使用邀请码登录");
@@ -294,6 +295,7 @@ export class AnnotationAuth {
                     context,
                     ...(fieldBoxes.length ? { fieldBoxes } : {}),
                     ...(includeCalculation ? { includeCalculation } : {}),
+                    ...(decimalPlaces !== undefined ? { decimalPlaces } : {}),
                     ...(observe ? { includeTrace: true } : {}),
                 }),
             });

@@ -954,7 +954,7 @@ class Provider:
             "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
         }, timeout=timeout)
 
-    def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None):
+    def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None, decimal_places=None):
         boxes = boxes or []
         empty = target_fields(context)
         dropdowns = {key: field for key, field in empty.items() if field["format"] == "dropdown"}
@@ -966,7 +966,7 @@ class Provider:
                             for key, field in empty.items()) else None)
         component = (vector_component(stem, next(iter(empty)))
                      if len(empty) == 1 and next(iter(empty.values()))["format"] == "latex" else None)
-        choice_spec = numeric_choice_spec(stem, empty) if calculation else None
+        choice_spec = numeric_choice_spec(stem, empty, decimal_places) if calculation else None
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if "targetIds" in context:
             reading_input["targetIds"] = list(empty)
@@ -1054,7 +1054,7 @@ class Provider:
             (empty[key]["format"] != "choice" or value.strip() in empty[key]["options"])
         }
         if dropdowns:
-            selected = match_dropdowns(dropdowns, candidates, in_blanks, calculation)
+            selected = match_dropdowns(dropdowns, candidates, in_blanks, calculation, decimal_places)
             if selected is None:
                 return {"status": "clarify", "message": "未能确认每个下拉框对应的手写答案，请在对应框位写下选项值或完整公式。"}
             direct.update(selected)
@@ -2028,10 +2028,23 @@ def calculator_selection_notation(latex, conditions=()):
 
 DECIMAL_PLACE_WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split()
 DECIMAL_PLACE_PATTERN = re.compile(r"\bto\s+(\d+|" + "|".join(DECIMAL_PLACE_WORDS) + r")\s+decimal places?\b", re.I)
+APPROXIMATE_QUESTION = re.compile(r"\b(?:approximate(?:ly)?|estimate(?:d)?|roughly)\b|近似|大约|约为|估算", re.I)
 CHOICE_ROW = re.compile(r"^\s*<row>\s*<cell>([^<>]+)</cell>\s*<cell>([^<>]+)</cell>\s*</row>\s*$", re.M)
 
 
-def numeric_choice_spec(stem, empty):
+def uniform_decimal_places(values):
+    matches = [re.fullmatch(r"[+-]?(?:[0-9]+)?\.([0-9]{1,14})", value) for value in values]
+    digits = {len(match[1]) for match in matches if match}
+    return next(iter(digits)) if all(matches) and len(digits) == 1 else None
+
+
+def decimal_choice_fallback(values, requested):
+    if requested is not None and all(re.fullmatch(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)", value) for value in values):
+        return requested
+    return None
+
+
+def numeric_choice_spec(stem, empty, requested_decimal_places=None):
     if len(empty) != 1:
         return None
     key, field = next(iter(empty.items()))
@@ -2058,18 +2071,22 @@ def numeric_choice_spec(stem, empty):
               for item in DECIMAL_PLACE_PATTERN.findall(precision_text.lower())}
     if len(places) > 1 or any(count > 14 for count in places):
         return None
-    return key, options, next(iter(places), None) if places else interval_option_precision(options.values())
+    if places:
+        precision = next(iter(places))
+    else:
+        precision = interval_option_precision(options.values())
+        if precision is None and APPROXIMATE_QUESTION.search(precision_text):
+            precision = uniform_decimal_places(options.values())
+        if precision is None:
+            precision = decimal_choice_fallback(options.values(), requested_decimal_places)
+    return key, options, precision
 
 
 def interval_option_precision(options):
     parts = [value.split("±") for value in options]
     if not parts or any(len(value) != 2 for value in parts):
         return None
-    result = []
-    for column in zip(*parts):
-        decimals = [re.fullmatch(r"[+-]?(?:[0-9]+)?\.([0-9]{1,14})", value) for value in column]
-        precision = {len(match[1]) for match in decimals if match}
-        result.append(next(iter(precision)) if all(decimals) and len(precision) == 1 else None)
+    result = [uniform_decimal_places(column) for column in zip(*parts)]
     return result if any(result) else None
 
 
@@ -2105,16 +2122,17 @@ def same_dropdown_label(left, right):
     return bool(re.fullmatch(decimal, left) and re.fullmatch(decimal, right) and Fraction(left) == Fraction(right))
 
 
-def numeric_dropdown_options(labels):
+def numeric_dropdown_options(labels, requested_decimal_places=None):
     try:
         options = {key: calculator_notation(text) for key, text in labels.items()}
     except ValueError:
         return None
     if not all(re.fullmatch(r"[\d.()+*/^\s+-]+", value) for value in options.values()):
         return None
-    decimals = [re.fullmatch(r"[+-]?\d+\.(\d{1,14})", value) for value in options.values()]
-    places = {len(match[1]) for match in decimals if match}
-    return {"options": options, "decimal_places": next(iter(places)) if all(decimals) and len(places) == 1 else None}
+    precision = uniform_decimal_places(options.values())
+    if precision is None:
+        precision = decimal_choice_fallback(options.values(), requested_decimal_places)
+    return {"options": options, "decimal_places": precision}
 
 
 def unique_dropdown_values(edges):
@@ -2145,7 +2163,7 @@ def unique_dropdown_values(edges):
     return selected
 
 
-def match_dropdowns(fields, candidates, guides, calculation):
+def match_dropdowns(fields, candidates, guides, calculation, decimal_places=None):
     labels = {key: dict(zip(field["options"], map(dropdown_label, field["optionLabels"])))
               for key, field in fields.items()}
     entries = [(None, candidate) for candidate in candidates if sum(map(len, candidate["rows"])) <= 1]
@@ -2161,7 +2179,7 @@ def match_dropdowns(fields, candidates, guides, calculation):
     edges = {key: {} for key in fields}
     jobs, indices = [], []
     numeric = {key: spec for key, labels_by_id in labels.items()
-               if (spec := numeric_dropdown_options(labels_by_id))} if calculation else {}
+               if (spec := numeric_dropdown_options(labels_by_id, decimal_places))} if calculation else {}
     for i, (guide, entry) in enumerate(entries):
         if numeric:
             try:
@@ -2498,9 +2516,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             context = fill_context(value.get("context")) if self.path == "/answer-fields" else None
             boxes = fill_boxes(value.get("fieldBoxes", []), context) if context else None
             calculation = value.get("includeCalculation", False)
+            decimal_places = value.get("decimalPlaces")
             if context and type(calculation) is not bool:
                 raise ValueError("Invalid calculation flag")
             if context:
+                if "decimalPlaces" in value and (not calculation or type(decimal_places) is not int or not 0 <= decimal_places <= 14):
+                    raise ValueError("Invalid decimal places")
                 include_trace = value.get("includeTrace", False)
                 if type(include_trace) is not bool:
                     raise ValueError("Invalid trace flag")
@@ -2525,7 +2546,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if options is not None:
                     operation, args = "whitespace", (png, options)
                 elif context is not None:
-                    operation, args = "recognize_fields", (png, context, boxes, calculation, trace)
+                    operation, args = "recognize_fields", (png, context, boxes, calculation, trace, decimal_places)
                 elif mode == "completion":
                     operation, args = "recognize_completion", (png,)
                 elif mode == "derivation":
