@@ -63,7 +63,9 @@ import {
 import { warmWhiteboardCalculator } from "./whiteboardCalculator";
 
 app.setName("AnnotationCapture");
-const args = minimist(process.argv.slice(1));
+const captureArguments = { boolean: ["ocr"], string: ["input"] };
+const args = minimist(process.argv.slice(1), captureArguments);
+const instanceRequest = { ocr: args.ocr === true, input: args.input };
 const runPath = resolve(__dirname, "../..");
 const portableRoot =
     process.env.PORTABLE_EXECUTABLE_DIR || dirname(app.getPath("exe"));
@@ -147,7 +149,7 @@ let captureOpening:
       }
     | undefined;
 let captureNotice = "";
-let queuedCapture: { imagePath?: string; mode: CaptureMode } | undefined;
+let queuedCapture: { input?: string | Buffer; mode: CaptureMode } | undefined;
 const frameReaders = new Map<number, ReturnType<typeof prepareFrameReader>>();
 const frameHelper = app.isPackaged
     ? join(process.resourcesPath, "ScreenFrame.exe")
@@ -454,7 +456,7 @@ function failCapture(
     setCaptureNotice(message, true);
 }
 async function capture(
-    imagePath?: string,
+    input?: string | Buffer,
     mode: CaptureMode = "region",
     recovery?: {
         point: Electron.Point;
@@ -463,8 +465,11 @@ async function capture(
     },
 ) {
     if (updater?.installing || quitting) return;
-    if (captureSaving) {
-        queuedCapture = { imagePath, mode };
+    if (
+        captureSaving ||
+        (mode === "ocr" && input && (activeCapture || captureStarting))
+    ) {
+        queuedCapture = { input, mode };
         return;
     }
     if (activeCapture || captureStarting) {
@@ -475,7 +480,7 @@ async function capture(
     if (!recovery) setCaptureNotice("");
     const point = recovery?.point ?? screen.getCursorScreenPoint();
     const binding =
-        recovery?.binding ?? bindCaptureQuestion(point, imagePath, mode);
+        recovery?.binding ?? bindCaptureQuestion(point, !!input, mode);
     const restorePanel = recovery
         ? recovery.restorePanel
         : panel?.isVisible()
@@ -497,7 +502,7 @@ async function capture(
             retry: recovery
                 ? undefined
                 : () =>
-                      void capture(imagePath, mode, {
+                      void capture(input, mode, {
                           point,
                           binding,
                           restorePanel,
@@ -525,7 +530,7 @@ async function capture(
         const display = screen.getDisplayNearestPoint(point);
         await ready;
         if (win !== captureWindow) return;
-        captureOpening?.watchdog.advance(imagePath ? "paint" : "frame");
+        captureOpening?.watchdog.advance(input ? "paint" : "frame");
         const bounds = win.getBounds();
         if (
             bounds.x !== display.bounds.x ||
@@ -536,7 +541,7 @@ async function capture(
             win.setBounds(display.bounds);
         mainSend(win.webContents, "clip_init", [
             screen.getAllDisplays(),
-            imagePath ? readFileSync(imagePath) : undefined,
+            typeof input === "string" ? readFileSync(input) : input,
             display.id,
             undefined,
             mode,
@@ -551,12 +556,20 @@ async function capture(
     }
 }
 
+function openOcrCapture(imagePath?: string) {
+    try {
+        void capture(imagePath ? readFileSync(imagePath) : undefined, "ocr");
+    } catch {
+        setCaptureNotice("无法读取待识别的图片，请重新打开识别。", true);
+    }
+}
+
 function bindCaptureQuestion(
     point: Electron.Point,
-    imagePath: string | undefined,
+    hasInput: boolean,
     mode: CaptureMode,
 ) {
-    return imagePath || mode === "ocr"
+    return hasInput || mode === "ocr"
         ? Promise.resolve({
               message: "请在受支持网站的题目页开始本次批注",
           })
@@ -572,7 +585,7 @@ function finishCapture() {
     activeCapture = false;
     captureWindow?.destroy();
     if (quitting) app.quit();
-    else if (next) void capture(next.imagePath, next.mode);
+    else if (next) void capture(next.input, next.mode);
     else setImmediate(prewarmCapture);
 }
 
@@ -1216,12 +1229,12 @@ handle("openArchive", async () => {
 });
 
 if (
-    !app.requestSingleInstanceLock() ||
+    !app.requestSingleInstanceLock(instanceRequest) ||
     (process.platform === "darwin" && args.quitForLocalUpdate)
 )
     app.quit();
 else {
-    app.on("second-instance", (_event, argv) => {
+    app.on("second-instance", (_event, argv, _workingDirectory, request) => {
         const incoming = minimist(argv.slice(1));
         if (incoming["check-updates"] === true) {
             requestUpdateCheck();
@@ -1243,7 +1256,18 @@ else {
             if (!busy) quitImmediately();
             return;
         }
-        if (!incoming.background) showPanel();
+        if (
+            request &&
+            typeof request === "object" &&
+            "ocr" in request &&
+            request.ocr === true
+        )
+            openOcrCapture(
+                "input" in request && typeof request.input === "string"
+                    ? request.input
+                    : undefined,
+            );
+        else if (!incoming.background) showPanel();
     });
     app.on("window-all-closed", () => {});
     app.on("before-quit", (event) => {
@@ -1414,7 +1438,8 @@ else {
             frameReaders.get(display.id)?.stop();
             frameReaders.delete(display.id);
         });
-        if (args.input) void capture(args.input, args.ocr ? "ocr" : "region");
+        if (args.ocr) openOcrCapture(args.input);
+        else if (args.input) void capture(args.input, "region");
         else if (args.full) void capture(undefined, "full");
         else if (args.capture) void capture();
         else if (
