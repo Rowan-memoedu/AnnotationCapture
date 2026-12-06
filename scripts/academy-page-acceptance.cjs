@@ -15,7 +15,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     try {
         const page = await browser.newPage();
         await page.setContent(
-            '<div id="step-old"><input value="old"></div><div id="step-current">Vertical [[label]]: <input> Horizontal: <input value="0"> Units: <input><span hidden>hidden feedback</span><button disabled>Submit</button></div>',
+            '<div id="step-old"><input value="old"></div><div id="step-current">Vertical [[label]]: <input> Horizontal: <input type="number" value="0"> Units: <input><span hidden>hidden feedback</span><button disabled>Submit</button></div>',
         );
         await page.addScriptTag({
             content: `window.academyQuestion = ${academyQuestion.toString()}`,
@@ -118,6 +118,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             delete window.reportOverride;
         });
         assert.equal((await fill(update, beforeOverwrite.snapshot, true, permitted)).filled, 2);
+        assert.deepEqual(await read(), ["old", "", "8", "ft"]);
+        const beforeInvalid = await bind();
+        assert.match((await fill([{ id: "s2", value: "invalid" }], beforeInvalid.snapshot, true, permitted)).error, /未确认/);
         assert.deepEqual(await read(), ["old", "", "8", "ft"]);
         assert.equal(await page.evaluate(() => window.clicks), 0);
         await page.evaluate(() => { delete window.compactAnswers; });

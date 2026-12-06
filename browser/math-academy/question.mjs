@@ -365,8 +365,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 if (c.read() !== previous)
                     throw Error("填写期间网页答案发生了变化");
                 if (value === previous) continue;
-                written.push([c, value]);
-                c.write(value);
+                const change = { control: c, value, observed: value };
+                written.push(change);
+                try {
+                    c.write(value);
+                } finally {
+                    change.observed = c.read();
+                }
             }
             const writeEnded = performance.now();
             let readback;
@@ -443,10 +448,12 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             };
         } catch (error) {
             if (stillCurrent()) {
-                for (const [c, value] of written.reverse()) {
-                    if (!stillCurrent() || !root.contains(c.el) || c.read() !== value) continue;
+                for (const { control: c, value, observed } of written.reverse()) {
+                    if (!stillCurrent() || !root.contains(c.el)) continue;
+                    const actual = c.read();
+                    if (actual !== value && actual !== observed) continue;
                     const previous = original.get(c);
-                    if (c.format !== "choice" || previous) c.write(previous);
+                    if (actual !== previous && (c.format !== "choice" || previous)) c.write(previous);
                 }
             }
             throw error;
