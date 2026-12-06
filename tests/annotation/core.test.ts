@@ -487,6 +487,30 @@ describe("formula task boundaries", () => {
         expect(job.status).toBe("copied");
     });
 
+    it("uses the same clipboard order for webpage calculations and formula recognition", async () => {
+        const { jobs, clipboard, create, changeClipboard } = await setup({
+            recognize: async () => ({ latex: "x", model: "fixture" }),
+        });
+        const earlier = jobs.reserveClipboard();
+        const latest = jobs.reserveClipboard();
+        await expect(
+            jobs.copyResult("0.558", earlier, () => true),
+        ).resolves.toBe("superseded");
+        await expect(
+            jobs.copyResult("0.558", latest, () => true),
+        ).resolves.toBe("copied");
+        expect(await clipboard.readText()).toBe("0.558");
+        const next = jobs.reserveClipboard();
+        changeClipboard();
+        await expect(jobs.copyResult("0.720", next, () => true)).resolves.toBe(
+            "changed",
+        );
+        const job = await create();
+        await jobs.run(job.id);
+        expect(job.status).toBe("copied");
+        expect(await clipboard.readText()).toBe("x");
+    });
+
     it("does not retry over newer clipboard contents or report a failed manual copy as copied", async () => {
         const { jobs, create, clipboard, changeClipboard } = await setup({
             recognize: async () => ({ latex: "x", model: "fixture" }),

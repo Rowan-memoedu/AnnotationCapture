@@ -5,6 +5,7 @@ import {
     type OutputFormat,
     outputFormats,
     type PixelRect,
+    type ResultClipboardStatus,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
 import type { FormulaProvider, Recognition } from "./formulaProvider";
@@ -20,12 +21,13 @@ export type ClipboardPort = {
     writeText: (text: string) => Promise<void>;
 };
 
-type ClipboardOutcome = "copied" | "changed" | "superseded" | "unavailable";
-
-export type PreparedFormula = {
+type ClipboardReservation = {
     sequence: number;
-    startedAt: number;
     revision: Promise<string | null>;
+};
+
+export type PreparedFormula = ClipboardReservation & {
+    startedAt: number;
     response: Promise<Recognition>;
     requestMs?: number;
     cancel: () => void;
@@ -113,8 +115,7 @@ export class FormulaJobs {
         provider: FormulaProvider,
         png: string,
         format: OutputFormat,
-        revision = this.clipboard.revision().catch(() => null),
-        sequence = ++this.sequence,
+        clipboard = this.reserveClipboard(),
     ): PreparedFormula {
         const startedAt = Date.now();
         const useCalculator = calculatorOutput(format);
@@ -147,15 +148,33 @@ export class FormulaJobs {
                 );
             });
         const prepared: PreparedFormula = {
-            sequence,
+            ...clipboard,
             startedAt,
-            revision,
             response,
             cancel: () => controller.abort(),
         };
         // The request can finish before the capture archive is available.
         void response.catch(() => {});
         return prepared;
+    }
+
+    reserveClipboard(): ClipboardReservation {
+        return {
+            sequence: ++this.sequence,
+            revision: this.clipboard.revision().catch(() => null),
+        };
+    }
+
+    async copyResult(
+        text: string,
+        reservation: ClipboardReservation,
+        stillValid: () => boolean,
+    ) {
+        return this.copyVerified(
+            text,
+            await reservation.revision,
+            () => reservation.sequence === this.sequence && stillValid(),
+        );
     }
 
     private async clipboardMatches(text: string) {
@@ -172,7 +191,7 @@ export class FormulaJobs {
         initialRevision: string | null,
         isCurrent: () => boolean,
         manual = false,
-    ): Promise<ClipboardOutcome> {
+    ): Promise<ResultClipboardStatus> {
         const expected = text.replaceAll("\r\n", "\n");
         let attempted = false;
         for (const wait of [0, 24, 56]) {
@@ -221,14 +240,12 @@ export class FormulaJobs {
                     result.message = "请先使用邀请码登录；截图与公式图已保存";
                     return result;
                 }
-                const sequence = ++this.sequence;
-                const revision = this.clipboard.revision().catch(() => null);
+                const clipboard = this.reserveClipboard();
                 prepared = this.request(
                     provider,
                     png ?? (await this.archives.readFormula(result)),
                     format,
-                    revision,
-                    sequence,
+                    clipboard,
                 );
             }
             const decimalPlaces =
@@ -288,13 +305,10 @@ export class FormulaJobs {
                     return result;
                 }
             }
-            const { revision, sequence } = prepared;
-            const outcome = await this.copyVerified(
+            const outcome = await this.copyResult(
                 result.latex,
-                await revision,
-                () =>
-                    sequence === this.sequence &&
-                    result.status === "recognizing",
+                prepared,
+                () => result.status === "recognizing",
             );
             if (outcome === "copied") {
                 result.status = "copied";

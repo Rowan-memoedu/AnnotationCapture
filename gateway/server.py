@@ -114,9 +114,12 @@ CHOICE_CALCULATION_PROMPT = (
     " This numeric choice field also accepts the writer's final expression and its written substitution conditions. "
     "If the writer explicitly selects an option ID, use that as the preferred candidate. Otherwise, transcribe the "
     "complete expression for the requested result as a candidate with all of its written conditions. Keep the main "
-    "expression separate from its conditions. Do not calculate, select an option, or supply any values from the question."
+    "expression separate from its conditions. Read every visible factor and exponent, including the last term "
+    "of a sum and terms continued on another line. Write stacked entries enclosed in parentheses without a "
+    "fraction bar as LaTeX binomial coefficients when that notation is clear. Keep genuine fractions as fractions. "
+    "Do not calculate, select an option, or supply any values from the question."
 )
-CHOICE_CALCULATION_CLARIFY = {"status": "clarify", "message": "计算结果未能唯一对应选项，请检查圈选的公式、代入条件和题目的取整要求。"}
+CHOICE_CALCULATION_CLARIFY = {"status": "clarify", "message": "未能计算笔迹中的最终式，请检查公式是否完整、代入条件是否明确。"}
 ANSWER_CONDITIONS_CLARIFY = {"status": "clarify", "message": "未能代入给定条件，请检查圈选的表达式和等式后重试。"}
 ANSWER_CLARIFY = {"status": "clarify", "message": "未能从笔迹确认所有答案，请圈选最终答案后重试。"}
 POSITION_CLARIFY = {"status": "clarify", "message": "已尝试识别公式，但无法确认各自对应的空位，请在对应空位附近分别书写后重试。"}
@@ -1051,17 +1054,36 @@ class Provider:
                 return {"status": "clarify", "message": "未能确认每个下拉框对应的手写答案，请在对应框位写下选项值或完整公式。"}
             direct.update(selected)
         remaining = empty.keys() - direct.keys()
-        if choice_spec and remaining and len(candidates) == 1:
+        computed_choice = None
+        if choice_spec and remaining:
             key, options, decimal_places = choice_spec
-            candidate = candidates[0]
-            written = candidate["text"].casefold()
-            if written in options and not candidate.get("conditions"):
+            candidate = candidates[0] if len(candidates) == 1 else None
+            written = candidate["text"].casefold() if candidate else ""
+            if candidate and written in options and not candidate.get("conditions"):
                 direct[key] = written
             else:
-                result = calculate_numeric_choice(candidate, options, decimal_places, trace)
-                if not result:
+                result = calculate_numeric_choice(candidate, options, decimal_places) if candidate else {}
+                if trace is not None and result:
+                    trace["choiceCalculation"] = result
+                if not result.get("option"):
+                    reviewed = self.review_numeric_choice(png, stem.partition(f"[[{key}]]")[0], deadline, trace)
+                    if (reviewed and reviewed["text"].casefold() not in options and
+                            (not candidate or (reviewed["text"], reviewed.get("conditions", [])) !=
+                             (candidate["text"], candidate.get("conditions", [])))):
+                        checked = calculate_numeric_choice(reviewed, options, decimal_places)
+                        if trace is not None and checked:
+                            trace["choiceReviewCalculation"] = checked
+                        if checked.get("option") or not result.get("display"):
+                            result = checked
+                if not result.get("option"):
+                    display = result.get("display", "")
+                    if 0 < len(display) <= 80:
+                        return {"status": "clarify", "message": (
+                            f"笔迹算出的结果为 {display}，未能唯一对应选项。请检查公式是否漏项、指数和代入值是否正确。"
+                        )}
                     return CHOICE_CALCULATION_CLARIFY
-                direct[key] = result
+                direct[key] = result["option"]
+                computed_choice = (key, result.get("display"))
             remaining.remove(key)
         separate = candidates[0]["text"] if len(candidates) == 1 else ""
         if len(empty) == len(remaining) == 1:
@@ -1148,6 +1170,8 @@ class Provider:
         if calculation:
             for answer in result["answers"]:
                 value, fmt = answer["value"], empty[answer["id"]]["format"]
+                if computed_choice and answer["id"] == computed_choice[0] and computed_choice[1]:
+                    answer["computedValue"] = computed_choice[1]
                 if fmt not in ("choice", "dropdown"):
                     try:
                         conditions = conditions_for_answer(value, candidates, stem, answer["id"], boxes)
@@ -1160,6 +1184,29 @@ class Provider:
                             if conditions:
                                 return ANSWER_CONDITIONS_CLARIFY
         return result
+
+    def review_numeric_choice(self, png, question, deadline, trace):
+        timeout = min(10, deadline - time.monotonic())
+        if timeout <= 0:
+            return None
+        started = time.monotonic()
+        try:
+            reviewed = self._formula_completion(
+                png, ANSWER_READING_PROMPT + ANSWER_CONDITIONS_PROMPT + CHOICE_CALCULATION_PROMPT +
+                " Read the ink independently. Check every superscript and factor against visible strokes. "
+                "If a term ends at a binomial coefficient, keep it exactly as written. Never complete an omitted factor.",
+                json.dumps({"question": question, "fieldBoxes": []}, ensure_ascii=False),
+                json_output=True, max_tokens=1164, timeout=timeout,
+            )
+            if trace is not None:
+                trace["choiceReview"] = reviewed
+            _, items = answer_reading(reviewed, set(), 1, calculation=True)
+            return items[0] if len(items) == 1 else None
+        except (ValueError, OSError):
+            return None
+        finally:
+            if trace is not None:
+                trace["choiceReviewMs"] = round((time.monotonic() - started) * 1000)
 
     def recognize_derivation(self, png: str) -> dict:
         pair = answer_object(self._formula_completion(
@@ -1461,7 +1508,7 @@ CALCULATOR_OPERATORS = {
     r"\gt": ">", r"\bmod": " mod ", r"\pm": "±", "±": "±", "×": "*", "·": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=",
 }
 CALCULATOR_FUNCTIONS = frozenset(
-    "sin cos tan sec csc cot sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt".split()
+    "sin cos tan sec csc cot sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt binom".split()
 )
 CALCULATOR_TOKEN = re.compile(
     r"\\[A-Za-z]+|\\.|(?<![A-Za-z_])(?:" + "|".join(sorted(CALCULATOR_FUNCTIONS)) +
@@ -1590,6 +1637,11 @@ def calculator_notation(latex: str) -> str:
                 numerator = argument(depth)
                 denominator = argument(depth)
                 append(f"(({numerator})/({denominator}))", "open")
+                previous = "close"
+            elif token in (r"\binom", r"\dbinom", r"\tbinom"):
+                upper = argument(depth)
+                lower = argument(depth)
+                append(f"binom({upper},{lower})", "open")
                 previous = "close"
             elif token == r"\sqrt":
                 if index < len(tokens) and tokens[index] == "[":
@@ -1946,8 +1998,9 @@ def numeric_choice_spec(stem, empty):
             return None
     if options.keys() != set(field["options"]):
         return None
+    precision_text = re.sub(r"\$+|\\[()\[\]]", "", question)
     places = {int(item) if item.isdigit() else DECIMAL_PLACE_WORDS.index(item)
-              for item in DECIMAL_PLACE_PATTERN.findall(question.lower())}
+              for item in DECIMAL_PLACE_PATTERN.findall(precision_text.lower())}
     if len(places) > 1 or any(count > 14 for count in places):
         return None
     return key, options, next(iter(places), None) if places else interval_option_precision(options.values())
@@ -1976,20 +2029,14 @@ def choice_expression(candidate):
             "bindings": dict(assignment.split("=", 1) for assignment in assignments)}
 
 
-def calculate_numeric_choice(candidate, options, decimal_places, trace):
+def calculate_numeric_choice(candidate, options, decimal_places):
     try:
         expression = choice_expression(candidate)
-        if trace is not None:
-            trace["choiceCalculation"] = {**expression, "decimalPlaces": decimal_places}
-        match = run_calculator_worker({**expression, "options": options,
-                                       "decimal_places": decimal_places})
-        if match and match["option"] in options:
-            if trace is not None:
-                trace["choiceCalculation"].update(match)
-            return match["option"]
+        result = {**expression, "decimalPlaces": decimal_places}
+        match = run_calculator_worker({**expression, "options": options, "decimal_places": decimal_places})
+        return {**result, **(match or {})}
     except ValueError:
-        pass
-    return None
+        return {}
 
 
 def dropdown_label(text):

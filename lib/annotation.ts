@@ -25,7 +25,15 @@ export function webAnswerFieldTargets(context: WebQuestionContext) {
     );
 }
 export type WebAnswer = { id: string; value: string };
-export type RecognizedWebAnswer = WebAnswer & { calculation?: string };
+export type RecognizedWebAnswer = WebAnswer & {
+    calculation?: string;
+    computedValue?: string;
+};
+export type ResultClipboardStatus =
+    | "copied"
+    | "changed"
+    | "superseded"
+    | "unavailable";
 export type WebAnswerPageReceipt = {
     filled: number;
     readback?: WebAnswer[];
@@ -125,6 +133,7 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
     gateway?: { httpStatus: number; response: unknown };
     recognized?: RecognizedWebAnswer[];
     converted?: WebAnswer[];
+    clipboard?: ResultClipboardStatus;
     receipt?: WebAnswerPageReceipt;
     error?: string;
 };

@@ -131,7 +131,7 @@ let webAnswerReason = "";
 let webAnswerBinding: Promise<void> | undefined;
 let webAnswerRequest: AbortController | undefined;
 let webAnswerAttempt:
-    | { target: WebAnswerTarget; log: WebAnswerLog }
+    | { target: WebAnswerTarget; log: WebAnswerLog; copy?: Promise<void> }
     | undefined;
 let webAnswerRetry = false;
 let panel: BrowserWindow | null = null;
@@ -1039,7 +1039,10 @@ handle(
                   }
                 : {}),
         };
-        webAnswerAttempt = { target, log };
+        const attempt: NonNullable<typeof webAnswerAttempt> = { target, log };
+        webAnswerAttempt = attempt;
+        const clipboardResult =
+            mode === "calculatorDecimal" ? jobs.reserveClipboard() : undefined;
         const request = new AbortController();
         webAnswerRequest = request;
         const timer = setTimeout(() => request.abort(), 45000);
@@ -1095,6 +1098,26 @@ handle(
             )
                 throw Error("批注已结束，请重新进入原题");
             log.converted = converted;
+            if (clipboardResult) {
+                const computed = new Map(
+                    answers.map(({ id, computedValue }) => [id, computedValue]),
+                );
+                const text = converted
+                    .map(({ id, value }) => computed.get(id) ?? value)
+                    .join(", ");
+                attempt.copy = jobs
+                    .copyResult(
+                        text,
+                        clipboardResult,
+                        () =>
+                            !request.signal.aborted &&
+                            target === webAnswerTarget &&
+                            activeCapture,
+                    )
+                    .then((status) => {
+                        log.clipboard = status;
+                    });
+            }
             return archiveId;
         } catch (error) {
             log.stage = "recognition-failed";
@@ -1160,6 +1183,7 @@ handle("webAnswerFill", async (id) => {
     } finally {
         if (log.elapsedMs)
             log.elapsedMs.filling = performance.now() - fillingStarted;
+        await attempt.copy;
         log.updatedAt = new Date().toISOString();
         await archive.saveWebAnswer(log);
     }

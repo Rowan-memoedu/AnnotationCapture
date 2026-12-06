@@ -1,6 +1,7 @@
 import ast
 import hashlib
 import json
+from math import comb
 import operator
 import os
 from pathlib import Path
@@ -56,6 +57,12 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
             value = visit(node.operand, power_depth)
             return -value if isinstance(node.op, ast.USub) else value
+        if (resolve_name is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
+                node.func.id == "binom" and len(node.args) == 2 and not node.keywords):
+            n, k = (visit(arg, power_depth) for arg in node.args)
+            if n.is_Integer and k.is_Integer and 0 <= k <= n <= 10000:
+                return Integer(comb(int(n), int(k)))
+            raise ValueError("Unsupported binomial arguments")
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
                 node.func.id in {"sqrt", "abs", "exp"} and len(node.args) == 1 and not node.keywords):
             value = visit(node.args[0], power_depth)
@@ -80,6 +87,12 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
                 return left / right
             if isinstance(node.op, ast.Pow) and resolve_name is not None and left == E and Abs(right) <= 100:
                 return exp(right)
+            if (isinstance(node.op, ast.Pow) and resolve_name is not None and
+                    isinstance(left, Rational) and right.is_Integer and abs(right) <= 10000 and
+                    max(abs(int(left.p)).bit_length(), int(left.q).bit_length()) * abs(right) <= 8192):
+                if left == 0 and right < 0:
+                    raise ValueError("Zero base with a negative power")
+                return left ** right
             if isinstance(node.op, ast.Pow) and isinstance(right, Rational) and abs(right.p) <= 8 and right.q <= 4:
                 if right.q != 1:
                     guards.append((left, ">="))
@@ -186,6 +199,14 @@ def round_choice_value(value, decimal_places):
     return sign(value) * rounded / scale
 
 
+def display_choice_value(value, places):
+    if not places:
+        return str(value)
+    scaled = int(value * 10 ** places)
+    digits = str(abs(scaled)).zfill(places + 1)
+    return ("-" if scaled < 0 else "") + digits[:-places] + "." + digits[-places:]
+
+
 def match_numeric_choice(expression, bindings, options, decimal_places):
     values = numeric_components(expression, bindings)
     return match_choice_values(values, options, decimal_places)
@@ -207,9 +228,11 @@ def match_choice_values(values, options, decimal_places):
         if None in same:
             raise ValueError("Could not compare the choice exactly")
         matches.append(key)
-    if len(matches) == 1:
-        return {"option": matches[0], "value": " ± ".join(map(str, values))}
-    return None
+    return {
+        "option": matches[0] if len(matches) == 1 else None,
+        "value": " ± ".join(map(str, values)),
+        "display": " ± ".join(display_choice_value(value, place) for value, place in zip(values, places)),
+    }
 
 
 def match_dropdown_values(entries, fields):
@@ -226,7 +249,7 @@ def match_dropdown_values(entries, fields):
                 match = match_choice_values(values, spec["options"], spec["decimal_places"])
             except (ValueError, SyntaxError, ZeroDivisionError):
                 continue
-            if match:
+            if match and match["option"] is not None:
                 matches[field] = match["option"]
         results.append(matches)
     return results
