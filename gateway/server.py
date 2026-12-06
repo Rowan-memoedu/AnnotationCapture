@@ -966,7 +966,7 @@ class Provider:
                             for key, field in empty.items()) else None)
         component = (vector_component(stem, next(iter(empty)))
                      if len(empty) == 1 and next(iter(empty.values()))["format"] == "latex" else None)
-        choice_spec = numeric_choice_spec(stem, empty, decimal_places) if calculation else None
+        choice_spec = numeric_choice_spec(stem, empty, decimal_places)
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if "targetIds" in context:
             reading_input["targetIds"] = list(empty)
@@ -979,7 +979,9 @@ class Provider:
         if component:
             reading_input["vectorComponent"] = component
         reading_prompt = ANSWER_READING_PROMPT
-        read_conditions = calculation and (choice_spec is not None or any(field["format"] != "choice" for field in empty.values()))
+        read_conditions = choice_spec is not None or (
+            calculation and any(field["format"] != "choice" for field in empty.values())
+        )
         if read_conditions:
             reading_prompt += ANSWER_CONDITIONS_PROMPT
         if choice_spec:
@@ -1066,7 +1068,7 @@ class Provider:
             written = candidate["text"].casefold() if candidate else ""
             if candidate and written in options and not candidate.get("conditions"):
                 direct[key] = written
-            else:
+            elif calculation or not any(item["text"].casefold() in options for item in candidates):
                 result = calculate_numeric_choice(candidate, options, decimal_places) if candidate else {}
                 if trace is not None and result:
                     trace["choiceCalculation"] = result
@@ -1089,7 +1091,7 @@ class Provider:
                     return CHOICE_CALCULATION_CLARIFY
                 direct[key] = result["option"]
                 computed_choice = (key, result.get("display"))
-            remaining.remove(key)
+            remaining.difference_update(direct)
         separate = candidates[0]["text"] if len(candidates) == 1 else ""
         if len(empty) == len(remaining) == 1:
             key = next(iter(remaining))

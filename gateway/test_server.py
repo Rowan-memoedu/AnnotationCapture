@@ -409,10 +409,9 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(len(self.upstream.requests), 1)
         self.assertIn('"conditions"', self.upstream.requests[0]["body"]["messages"][0]["content"])
 
-        self.upstream.replies = map(json.dumps, (handwritten(formula), {"status": "clarify", "message": "请圈选最终答案"}))
         status, result = self.request("/answer-fields", {**payload, "includeCalculation": False}, token)
-        self.assertEqual((status, result["status"]), (200, "clarify"))
-        self.assertNotIn("choiceCalculation", result["trace"])
+        self.assertEqual((status, result["answers"]), (200, [{"id": "s1", "value": "b"}]))
+        self.assertEqual(result["trace"]["choiceCalculation"]["display"], "1.632")
 
     def test_numeric_choices_require_unique_exact_match_and_keep_an_explicit_option(self):
         token = self.login()
@@ -548,6 +547,21 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["answers"], [{"id": "s1", "value": "c", "computedValue": "2 ± 0.667"}])
         self.assertEqual(result["trace"]["choiceCalculation"]["decimalPlaces"], [None, 3])
 
+        original_mode = {**payload, "includeCalculation": False}
+        self.upstream.content = json.dumps(handwritten(r"2\pm\frac{2}{3}"))
+        status, result = self.request("/answer-fields", original_mode, token, timeout=15)
+        self.assertEqual((status, result["answers"]), (200, [{"id": "s1", "value": "c"}]))
+        self.assertEqual(result["trace"]["choiceCalculation"]["display"], "2 ± 0.667")
+        self.assertNotIn("mapping", result["trace"])
+
+        self.upstream.replies = map(json.dumps, (
+            handwritten(candidates=[{"text": "B", "rows": []}, {"text": "6/5", "rows": []}]),
+            mapped({"s1": "b"}),
+        ))
+        status, result = self.request("/answer-fields", original_mode, token, timeout=15)
+        self.assertEqual((status, result["answers"]), (200, [{"id": "s1", "value": "b"}]))
+        del self.upstream.replies
+
         self.upstream.content = json.dumps(handwritten(r"2.1\pm\frac{2}{3}"))
         status, result = self.request("/answer-fields", payload, token, timeout=15)
         self.assertEqual((status, result["status"]), (200, "clarify"))
@@ -555,7 +569,7 @@ class GatewayTests(unittest.TestCase):
 
         duplicate = dict(payload, context={"question": question.replace("0.666", "0.667"), "fields": fields})
         self.upstream.content = json.dumps(handwritten(r"2\pm\frac{2}{3}"))
-        status, result = self.request("/answer-fields", duplicate, token, timeout=15)
+        status, result = self.request("/answer-fields", {**duplicate, "includeCalculation": False}, token, timeout=15)
         self.assertEqual((status, result["status"]), (200, "clarify"))
         self.assertNotIn("answers", result)
 
