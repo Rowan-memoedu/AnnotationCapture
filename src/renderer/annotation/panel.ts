@@ -132,6 +132,9 @@ const automaticUpdates = input("checkbox").attr({
     id: "ac-auto-update",
     ariaLabel: t("每天自动检查并安装更新"),
 });
+const overwriteWebAnswers = input("checkbox").attr({
+    id: "ac-overwrite-web-answers",
+});
 automaticUpdates.on("change", async () => {
     try {
         await invoke("setAutoUpdate", automaticUpdates.el.checked);
@@ -294,6 +297,9 @@ root.add([
             action("打开网页填答扩展目录", "ac-web-answer-extension", () =>
                 invoke("openWebAnswerExtension"),
             ),
+            ele("label")
+                .style({ display: "flex", alignItems: "center", gap: "8px" })
+                .add([overwriteWebAnswers, t("默认覆盖网页已有答案")]),
             p(
                 t(
                     "首次使用时，在 Chrome 或 Edge 的扩展管理页加载此目录。在题目页开始批注后，点击「提交」识别全屏笔迹。悬停可改用区域选择或保留小数。",
@@ -324,6 +330,7 @@ root.add([
                             shortcut: shortcut.el.value,
                             fullShortcut: fullShortcut.el.value,
                             ocrShortcut: ocrShortcut.el.value,
+                            overwriteWebAnswers: overwriteWebAnswers.el.checked,
                             ocrProvider: ocrProvider.el.disabled
                                 ? undefined
                                 : (ocrProvider.el.value as OcrProvider),
@@ -454,6 +461,7 @@ async function refresh(settings = false) {
         shortcut.el.value = state.config.shortcut;
         fullShortcut.el.value = state.config.fullShortcut;
         ocrShortcut.el.value = state.config.ocrShortcut;
+        overwriteWebAnswers.el.checked = state.config.overwriteWebAnswers;
         summary.el.textContent = `${state.config.fullShortcut || t("点击按钮开始")} ${t("全屏批注")} · ${state.config.shortcut || t("点击按钮开始")} ${t("区域截图")} · ${t("Esc / Ctrl+Enter 归档退出；Ctrl+Shift+Enter 选择公式")}`;
         if (state.shortcutError) notice.el.textContent = state.shortcutError;
     }

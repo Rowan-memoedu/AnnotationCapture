@@ -9,6 +9,7 @@ export type ScreenFrame = {
 export type CaptureMode = "region" | "full" | "ocr";
 export type WebQuestionContext = {
     question: string;
+    targetIds?: string[];
     fields: {
         id: string;
         format: "latex" | "text" | "choice";
@@ -16,6 +17,12 @@ export type WebQuestionContext = {
         options?: string[];
     }[];
 };
+export function webAnswerFieldTargets(context: WebQuestionContext) {
+    const ids = context.targetIds && new Set(context.targetIds);
+    return context.fields.filter((field) =>
+        ids ? ids.has(field.id) : !field.current,
+    );
+}
 export type WebAnswer = { id: string; value: string };
 export type RecognizedWebAnswer = WebAnswer & { calculation?: string };
 export type WebAnswerPageReceipt = {
@@ -101,6 +108,7 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
         | "pending"
         | "recognition-failed"
         | "filling"
+        | "overwrite-canceled"
         | "fill-failed"
         | "filled";
     imageSha256: string;
@@ -108,6 +116,8 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
     updatedAt: string;
     siteId?: string;
     context?: WebQuestionContext;
+    targetIds?: string[];
+    overwriteConflicts?: string[];
     fieldBoxes?: WebAnswerImageBox[];
     decimalPlaces?: number;
     elapsedMs?: { recognition: number; conversion?: number; filling?: number };
@@ -223,6 +233,7 @@ export type PublicConfig = {
     filterValues: import("./annotationToolFilters").AnnotationFilterValues;
     showMagnifier: boolean;
     exitAfterRecognition: boolean;
+    overwriteWebAnswers: boolean;
     outputFormat: OutputFormat;
     calculatorDecimalPlaces: number;
     ocrProvider?: OcrProvider;
@@ -256,6 +267,7 @@ export type ConfigInput = {
     filterValues?: import("./annotationToolFilters").AnnotationFilterValues;
     showMagnifier?: boolean;
     exitAfterRecognition?: boolean;
+    overwriteWebAnswers?: boolean;
     outputFormat?: OutputFormat;
     calculatorDecimalPlaces?: number;
     ocrProvider?: OcrProvider;
@@ -395,7 +407,7 @@ export function guideCoversEntry(
 export type AnnotationMessages = {
     webAnswerTarget: () => WebAnswerLayout;
     webAnswerRecognize: (input: WebAnswerRecognition) => string;
-    webAnswerFill: (recognitionId: string) => WebAnswerPageReceipt;
+    webAnswerFill: (recognitionId: string) => WebAnswerPageReceipt | null;
     webAnswerRetryAvailable: () => void;
     openWebAnswerExtension: () => void;
     setAutoStart: (enabled: boolean) => StartupState;

@@ -18,6 +18,7 @@ async function execute(message) {
     if (!tab || !site) throw Error("当前浏览器标签页没有受支持的题目");
     if (message.action === "bind") {
         binding = undefined;
+        const partial = message.partial === true;
         const win = await chrome.windows.get(tab.windowId);
         const p = message.point;
         if (
@@ -33,7 +34,7 @@ async function execute(message) {
             target: { tabId: tab.id },
             world: "MAIN",
             func: site.question,
-            args: [],
+            args: [null, [], false, { partial }],
         }), chrome.tabs.getZoom(tab.id)]);
         const [frame] = frames;
         if (!frame?.result?.snapshot)
@@ -45,12 +46,14 @@ async function execute(message) {
             documentId: frame.documentId,
             siteId: site.id,
             snapshot: frame.result.snapshot,
+            partial,
         };
         const {viewport, fieldBoxes} = frame.result;
         const inset = viewport ? Math.max(0, (win.width - viewport.width * zoom) / 2) : 0;
         return {
             token: binding.token,
             siteId: binding.siteId,
+            partial,
             context: frame.result.fillContext ?? binding.snapshot.context,
             fieldBoxSpace: viewport ? "screen" : undefined,
             fieldBoxes: viewport && fieldBoxes?.map(box => ({
@@ -76,8 +79,14 @@ async function execute(message) {
         target,
         world: "MAIN",
         func: site.question,
-        args: [binding.snapshot, message.answers, message.detailed === true],
+        args: [
+            binding.snapshot,
+            message.answers,
+            message.detailed === true,
+            { partial: binding.partial, overwriteIds: message.overwriteIds },
+        ],
     });
+    if (frame?.result?.conflicts?.length) return frame.result;
     if (!frame?.result?.filled)
         throw Error(frame?.result?.error || "未能回读网页中的答案");
     return frame.result;

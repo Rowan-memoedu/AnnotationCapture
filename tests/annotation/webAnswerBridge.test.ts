@@ -1,8 +1,54 @@
 import type { Socket } from "node:net";
 import { expect, it, vi } from "vitest";
-import { guideCoversEntry, webAnswerImageBoxes } from "../../lib/annotation";
+import {
+    guideCoversEntry,
+    type WebAnswerImageBox,
+    type WebQuestionContext,
+    webAnswerFieldTargets,
+    webAnswerImageBoxes,
+} from "../../lib/annotation";
 import { WebAnswerBridge } from "../../src/main/webAnswerBridge";
-import { formatWebAnswers } from "../../src/main/webAnswerFormats";
+import {
+    formatWebAnswers,
+    selectWebAnswerFields,
+} from "../../src/main/webAnswerFormats";
+
+it("selects guided entries among existing answers and otherwise uses the remaining blanks", () => {
+    const context: WebQuestionContext = {
+        question: "Values: [[s1]], [[s2]], [[s3]]",
+        fields: [
+            { id: "s1", format: "text", current: "" },
+            { id: "s2", format: "text", current: "0" },
+            { id: "s3", format: "text", current: "" },
+        ],
+    };
+    const target = { context, partial: true };
+    const guide = (id: string): WebAnswerImageBox => [id, 10, 10, 30, 30];
+    const ids = (value: WebQuestionContext) =>
+        webAnswerFieldTargets(value).map((field) => field.id);
+    const blanks = selectWebAnswerFields(target, []);
+    expect(ids(blanks.context)).toEqual(["s1", "s3"]);
+    expect(blanks.context.targetIds).toBeUndefined();
+    const mixed = selectWebAnswerFields(target, [guide("s2"), guide("s3")]);
+    expect(ids(mixed.context)).toEqual(["s2", "s3"]);
+    expect(mixed.context.fields).toEqual(context.fields);
+    expect(ids(selectWebAnswerFields(target, [guide("s1")]).context)).toEqual([
+        "s1",
+    ]);
+    const filled = {
+        ...context,
+        fields: context.fields.map((field) => ({
+            ...field,
+            current: field.current || "2",
+        })),
+    };
+    expect(
+        ids(selectWebAnswerFields({ ...target, context: filled }, []).context),
+    ).toEqual(["s1", "s2", "s3"]);
+    expect(
+        ids(selectWebAnswerFields({ context }, [guide("s2")]).context),
+    ).toEqual(["s1", "s3"]);
+});
 
 it("only paints guides with local ink and leaves a crossing expression intact", () => {
     const width = 160;

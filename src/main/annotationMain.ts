@@ -55,7 +55,11 @@ import {
     windowsProfileFile,
 } from "./updateProfile";
 import { WebAnswerBridge, type WebAnswerTarget } from "./webAnswerBridge";
-import { calculateWebAnswers, formatWebAnswers } from "./webAnswerFormats";
+import {
+    calculateWebAnswers,
+    formatWebAnswers,
+    selectWebAnswerFields,
+} from "./webAnswerFormats";
 import { warmWhiteboardCalculator } from "./whiteboardCalculator";
 
 app.setName("AnnotationCapture");
@@ -1030,11 +1034,14 @@ handle(
             const display = screen
                 .getAllDisplays()
                 .find((entry) => entry.id === screenId);
-            log.fieldBoxes = display
+            const guides = display
                 ? webAnswerImageBoxes(target.fieldBoxes, display, rect).filter(
                       ([id]) => guideIds === undefined || guideIds.includes(id),
                   )
                 : [];
+            const selection = selectWebAnswerFields(target, guides);
+            log.fieldBoxes = selection.guides;
+            log.targetIds = selection.context.targetIds;
             const recognitionStarted = performance.now();
             const elapsedMs: NonNullable<WebAnswerLog["elapsedMs"]> = {
                 recognition: 0,
@@ -1045,7 +1052,7 @@ handle(
             const answers = await auth
                 .recognizeFields(
                     png,
-                    target.context,
+                    selection.context,
                     request.signal,
                     log.fieldBoxes,
                     mode !== "latex",
@@ -1103,7 +1110,35 @@ handle("webAnswerFill", async (id) => {
     try {
         if (!activeCapture || target !== webAnswerTarget || !log.converted)
             throw Error("批注已结束，请重新进入原题");
-        log.receipt = await webAnswers.fill(target, log.converted);
+        let result = await webAnswers.fill(target, log.converted);
+        if ("conflicts" in result) {
+            log.overwriteConflicts = result.conflicts;
+            if (!config.public().overwriteWebAnswers) {
+                const { response } = await dialog.showMessageBox({
+                    type: "question",
+                    title: "覆盖已有答案？",
+                    message: `本次填写会替换 ${result.conflicts.length} 个答题框里的已有答案。`,
+                    buttons: ["取消", "确认覆盖"],
+                    defaultId: 0,
+                    cancelId: 0,
+                    noLink: true,
+                });
+                if (response !== 1) {
+                    log.stage = "overwrite-canceled";
+                    return null;
+                }
+            }
+            if (!activeCapture || target !== webAnswerTarget)
+                throw Error("批注已结束，请重新进入原题");
+            result = await webAnswers.fill(
+                target,
+                log.converted,
+                result.conflicts,
+            );
+            if ("conflicts" in result)
+                throw Error("网页已有答案发生了变化，请重新进入批注");
+        }
+        log.receipt = result;
         log.stage = "filled";
     } catch (error) {
         log.stage = "fill-failed";

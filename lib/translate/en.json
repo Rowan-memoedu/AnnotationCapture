@@ -887,6 +887,7 @@
     "mafill4": "Select your final answer and release to fill the question",
     "mafill5": "Return to annotation",
     "mafill6": "Open web answer extension folder",
+    "mafill15": "Overwrite existing web answers by default",
     "mafill7": "Load this folder in Chrome or Edge Extensions once. Start annotating on the question and click Fill to read all ink. Hover to select a region or use decimal output.",
     "mafill8": "Select region",
     "mafill9": "Use decimals",

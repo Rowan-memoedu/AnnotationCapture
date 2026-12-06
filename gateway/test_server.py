@@ -151,6 +151,30 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
         self.assertEqual(self.request("/answer-fields", payload, token)[0], 400)
 
+    def test_explicit_fields_can_replace_an_answer_and_leave_other_blanks_untouched(self):
+        token = self.login()
+        context = {"question": "x = [[s1]], y = [[s2]], z = [[s3]]",
+                   "fields": [{"id": "s1", "format": "text", "current": ""},
+                              {"id": "s2", "format": "text", "current": "4"},
+                              {"id": "s3", "format": "text", "current": ""}],
+                   "targetIds": ["s2", "s3"]}
+        boxes = [["s2", 50, 125, 100, 250]]
+        payload = {"context": context, "png": png(), "fieldBoxes": boxes}
+        reading = handwritten("z=metres", in_blanks={"s2": "6"})
+        self.upstream.replies = map(json.dumps, (reading, mapped({"s3": "metres"})))
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+            {"id": "s2", "value": "6"}, {"id": "s3", "value": "metres"}]}))
+        read, mapping = [request["body"]["messages"][1]["content"][0]["text"]
+                         for request in self.upstream.requests]
+        self.assertEqual(json.loads(read)["targetIds"], ["s2", "s3"])
+        self.assertEqual(json.loads(mapping)["targetIds"], ["s3"])
+        for ids in ([], ["s2", "s2"], ["s4"], [["s2"]]):
+            bad = {**payload, "context": {**context, "targetIds": ids}}
+            self.assertEqual(self.request("/answer-fields", bad, token)[0], 400)
+        self.upstream.replies = map(json.dumps, (reading, mapped({"s1": "metres"})))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
     def test_false_field_guides_do_not_discard_a_valid_transcription_or_supply_a_value(self):
         token = self.login()
         context = {"question": "Enter an expression.\n[[s1]]",
