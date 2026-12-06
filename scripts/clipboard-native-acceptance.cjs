@@ -19,7 +19,7 @@ if (!process.versions.electron) {
     const variants = ['CAS clipboard ± √3\n第2行', 'New clipboard value 0.731'];
 
     app.whenReady().then(async () => {
-        let revision = probe('--clipboard-sequence');
+        let revision = probe('--clipboard-snapshot').split(' ')[0];
         for (const text of variants) {
             await clipboard.writeText(text);
             const [current, fingerprint] = probe('--clipboard-snapshot').split(' ');

@@ -36,7 +36,6 @@ internal static class ScreenFrame
                 if (size > 2097152)
                 {
                     uint largeTextSequence = GetClipboardSequenceNumber();
-                    if (largeTextSequence == 0) return 1;
                     Console.WriteLine(largeTextSequence.ToString(System.Globalization.CultureInfo.InvariantCulture) + " -");
                     return 0;
                 }
@@ -52,7 +51,6 @@ internal static class ScreenFrame
                 finally { GlobalUnlock(data); }
             }
             uint sequence = GetClipboardSequenceNumber();
-            if (sequence == 0) return 1;
             using (var hash = SHA256.Create())
             {
                 byte[] bytes = Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n"));
