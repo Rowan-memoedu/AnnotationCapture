@@ -1,4 +1,4 @@
-import { button, ele, input, p, view } from "dkh-ui";
+import { button, type ElType, ele, input, p, view } from "dkh-ui";
 import {
     type ArchiveRecord,
     guideCoversEntry,
@@ -447,9 +447,7 @@ export function installCompletion(
         forSubmit = false,
         guides?: (rect: PixelRect) => WebAnswerImageBox[],
     ) {
-        const config = forSubmit
-            ? null
-            : (toolConfig() ?? (await invoke("captureConfig")));
+        const config = forSubmit ? null : await invoke("captureConfig");
         return new Promise<FormulaSelection | null>((resolve) => {
             const outputFormat = ele("select")
                 .class("ac-field")
@@ -472,6 +470,9 @@ export function installCompletion(
                     ),
                 );
             outputFormat.el.value = config?.outputFormat ?? "latex";
+            const formatControls = config
+                ? recognitionFormatControls(outputFormat, config.outputFormat)
+                : outputFormat;
             const display = ele("canvas")
                 .attr({
                     id: "ac-selection",
@@ -507,8 +508,10 @@ export function installCompletion(
                 "aria-describedby",
                 "ac-selection-status",
             );
-            let savedExitAfterRecognition =
-                config?.exitAfterRecognition ?? false;
+            let savedExitAfterRecognition = config
+                ? (toolConfig()?.exitAfterRecognition ??
+                  config.exitAfterRecognition)
+                : false;
             let saving: Promise<boolean> | undefined;
             function syncExitAfterRecognition(
                 _event: unknown,
@@ -574,7 +577,7 @@ export function installCompletion(
                     ariaLabel: t("选择公式"),
                     id: "ac-formula-dialog",
                 })
-                .add([info, outputFormat, display, footer])
+                .add([info, formatControls, display, footer])
                 .addInto();
             function draw() {
                 ctx.clearRect(0, 0, display.el.width, display.el.height);
@@ -684,4 +687,60 @@ export function installCompletion(
         });
     }
     return { finish, submitAnswer, toolbar, status };
+}
+
+function recognitionFormatControls(
+    outputFormat: ElType<HTMLSelectElement>,
+    savedFormat: OutputFormat,
+) {
+    const status = p()
+        .class("ac-status")
+        .attr({
+            id: "ac-output-format-status",
+            role: "status",
+            ariaLive: "polite",
+        })
+        .style({ margin: "0" });
+    const saveDefault = button(t("保存为默认"))
+        .class("ac-button")
+        .attr({ id: "ac-save-output-format", disabled: true })
+        .style({ flexShrink: "0", minHeight: "44px", whiteSpace: "nowrap" })
+        .on("click", async () => {
+            if (saveDefault.el.disabled) return;
+            const format = outputFormat.el.value as OutputFormat;
+            saveDefault.el.disabled = true;
+            saveDefault.el.setAttribute("aria-busy", "true");
+            status.el.textContent = "";
+            status.el.classList.remove("ac-error");
+            try {
+                const saved = await invoke("configureTools", {
+                    outputFormat: format,
+                });
+                savedFormat = saved.outputFormat;
+                status.el.textContent = t("默认设置已保存");
+            } catch (error) {
+                status.el.textContent = String(error);
+                status.el.classList.add("ac-error");
+            } finally {
+                saveDefault.el.removeAttribute("aria-busy");
+                saveDefault.el.disabled = outputFormat.el.value === savedFormat;
+            }
+        });
+    outputFormat.on("change", () => {
+        saveDefault.el.disabled =
+            saveDefault.el.hasAttribute("aria-busy") ||
+            outputFormat.el.value === savedFormat;
+        status.el.textContent = "";
+        status.el.classList.remove("ac-error");
+    });
+    outputFormat.style({ minWidth: "0" });
+    return view()
+        .style({ maxWidth: "100%", alignItems: "center" })
+        .add([
+            view("x")
+                .class("ac-toolbar-group")
+                .style({ flexWrap: "nowrap" })
+                .add([outputFormat, saveDefault]),
+            status,
+        ]);
 }

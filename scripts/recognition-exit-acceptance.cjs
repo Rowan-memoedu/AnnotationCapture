@@ -104,7 +104,22 @@ async function savePanelSetting(panel, checked) {
     await drawSample(capture);
     let checkbox = await openSelection(capture);
     assert.equal(await checkbox.isChecked(), false);
-    assert.equal(await capture.locator('#ac-output-format').isVisible(), true);
+    let format = capture.locator('#ac-output-format');
+    const saveFormat = capture.getByRole('button', { name: '保存为默认' });
+    await saveFormat.waitFor();
+    const formatBounds = await format.boundingBox();
+    const buttonBounds = await saveFormat.boundingBox();
+    assert.ok(buttonBounds.x >= formatBounds.x + formatBounds.width);
+    assert.ok(buttonBounds.y < formatBounds.y + formatBounds.height);
+    assert.equal(await format.inputValue(), 'latex');
+    assert.equal(await saveFormat.isDisabled(), true);
+    await format.selectOption('text');
+    assert.equal(await saveFormat.isEnabled(), true);
+    assert.equal(await panel.locator('#ac-default-output-format').inputValue(), 'latex');
+    await saveFormat.click();
+    await capture.waitForFunction(() => document.querySelector('#ac-output-format-status').textContent === '默认设置已保存');
+    assert.equal(await saveFormat.isDisabled(), true);
+    await panel.waitForFunction(() => document.querySelector('#ac-default-output-format').value === 'text');
     await panel.locator('#ac-pressure-sensitivity').fill('70');
     await checkbox.press('Space');
     await expectPanelSetting(panel, true);
@@ -121,11 +136,15 @@ async function savePanelSetting(panel, checked) {
     await drawSample(capture);
     checkbox = await openSelection(capture);
     assert.equal(await checkbox.isChecked(), true);
+    format = capture.locator('#ac-output-format');
+    assert.equal(await format.inputValue(), 'text');
+    await format.selectOption('latex');
     await checkbox.uncheck();
     await expectPanelSetting(panel, false);
     await recognize(capture, false);
     checkbox = await openSelection(capture);
     assert.equal(await checkbox.isChecked(), false);
+    assert.equal(await format.inputValue(), 'text');
     await savePanelSetting(panel, true);
     await capture.waitForFunction(() => document.querySelector('#ac-selection-exit-after-recognition').checked);
     await savePanelSetting(panel, false);
@@ -138,6 +157,8 @@ async function savePanelSetting(panel, checked) {
     await expectPanelSetting(panel, false);
     capture = await openCapture(panel);
     assert.equal(await (await openSelection(capture)).isChecked(), false);
+    assert.equal(await capture.locator('#ac-output-format').inputValue(), 'text');
+    console.log('RECOGNITION_OUTPUT_DEFAULT: settings synchronized; default survived reopen and restart');
     console.log('RECOGNITION_EXIT_UNCHECKED: canvas retained; settings updates and restart synchronized');
 })().catch(error => {
     console.error(error);
