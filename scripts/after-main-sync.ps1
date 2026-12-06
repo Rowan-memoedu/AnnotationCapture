@@ -32,11 +32,11 @@ if (!$plan.desktop) {
     $version = $channel.desktop.tag_name.Substring(1)
 }
 if ($source -cnotmatch '^[a-f0-9]{40}$' -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Mac candidate.' }
-# The destination is the established, clean maintenance checkout. Restore main after a service-only release.
+# Prepare the package at its source commit, then install it with the maintenance code from main.
 $mode = if ($plan.publicMac) { 'public' } else { 'local' }
-$remote = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; test -z "$(git status --porcelain)"; git fetch origin main; git merge --ff-only origin/main; git merge-base --is-ancestor {0} HEAD; if test "$(git rev-parse HEAD)" != {0}; then git switch --detach {0}; trap ''git switch main'' EXIT; fi; ANNOTATION_MAC_DISTRIBUTION={2} sh scripts/sync-mac-candidate.sh {0} {1}' -f $source,$version,$mode
+$prepare = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; test -z "$(git status --porcelain)"; git fetch origin main; git merge --ff-only origin/main; git merge-base --is-ancestor {0} HEAD; if test "$(git rev-parse HEAD)" != {0}; then git switch --detach {0}; trap ''git switch main'' EXIT; fi; ANNOTATION_MAC_DISTRIBUTION={2} sh scripts/sync-mac-candidate.sh {0} {1} prepare-only' -f $source,$version,$mode
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost $prepare
 if ($plan.desktop -and $plan.publicMac) {
-    ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost "$remote prepare-only"
     $staged = Join-Path 'D:/Artifacts/AnnotationCapture/mac-public' $source
     $null = New-Item -ItemType Directory -Path $staged -Force
     foreach ($file in @("AnnotationCapture-$version-macos-arm64.zip", 'mac-local-receipt.json')) {
@@ -45,4 +45,5 @@ if ($plan.desktop -and $plan.publicMac) {
     python scripts/publish_candidate.py $version $source $staged --stage-signed-mac
     gh workflow run product-release.yml -R Rowan-memoedu/AnnotationCapture --ref main -f "source=$source"
 }
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost $remote
+$install = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; release="$HOME/Agent/Artifacts/AnnotationCapture/release"; python3 scripts/install-mac-local.py "$release/AnnotationCapture-{0}-macos-arm64.zip" "$release/mac-local-receipt.json" {1}' -f $version,$source
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost $install

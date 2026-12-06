@@ -26,7 +26,7 @@ npm exec --yes --package=pnpm@10.17.0 -- pnpm install --frozen-lockfile
 npm run release:mac
 ```
 
-`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。安装器只请求空闲的旧版本退出，保留上一个程序包以及用户数据。新程序在后台启动并返回当前版本与运行进程的健康回执后，安装器才登记成功。应用正在使用时先完成当前批注并退出，再运行同一命令。
+`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。安装器通过 macOS 请求当前实例正常退出，打开的批注走现有归档流程。进程退出后自动安装并重新启动，保留上一个程序包以及用户数据。新程序返回当前版本与运行进程的健康回执后，安装器登记成功。
 
 在 Mac 桌面解锁时，从当前安装的 AnnotationCapture 发起截屏。苹果屏幕共享可以用来远程操作系统设置，批注工具有独立的录屏权限。更换临时签名的本机验收包后，即使旧开关仍显示开启，新安装包也可能提示需要授权。在「系统设置 → 隐私与安全性 → 录屏与系统录音」中移除旧条目，点「＋」，从用户的「应用程序」目录选中当前的 `~/Applications/AnnotationCapture.app`。如安装器已将旧包移入隔离目录，文件选择器的最近使用记录可能仍指向旧包。重新打开应用后，确认批注画布能显示当前桌面。
 
@@ -42,6 +42,6 @@ Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和�
 
 桌面程序支持 `--check-updates`，可后台启动并检查，也可将检查请求交给正在运行的实例。检查走原有发布渠道和下载校验，自动安装继续遵守用户设置和应用空闲状态。用 `node scripts/check-updates-cli-acceptance.cjs` 在隔离目录和回环发布源验证首次启动及已有实例的调用。
 
-GitHub 构建使用仓库自带的工作流，只读取公开输入。生产网关的部署凭据继续留在已授权的 Windows 维护机。该机可将 `scripts/maintenance-post-merge` 安装为本仓库的 Git `post-merge` 钩子；已有钩子时保留原行为并衔接。用 `git config --local annotationcapture.macHost <已有的SSH别名>` 接入 Mac mini。日常合并并快进同步本机 `main` 时，钩子调用 `scripts/after-main-sync.ps1` 对齐私有部署。维护机离线或正在使用应用时，可在恢复后重新运行这个入口。站点源码和公开下载页无需逐版本修改链接。
+GitHub 构建使用仓库自带的工作流，只读取公开输入。生产网关的部署凭据继续留在已授权的 Windows 维护机。该机可将 `scripts/maintenance-post-merge` 安装为本仓库的 Git `post-merge` 钩子；已有钩子时保留原行为并衔接。用 `git config --local annotationcapture.macHost <已有的SSH别名>` 接入 Mac mini。日常合并并快进同步本机 `main` 时，钩子调用 `scripts/after-main-sync.ps1` 对齐私有部署。复用较早源提交构建的安装包时，Mac 安装沿用 `main` 的安装器。维护机离线时可在连接恢复后再运行该入口。站点源码和公开下载页无需逐版本修改链接。
 
 可用 `python scripts/product_release.py plan` 查看本次发布的产品版本和受影响目标。公开工作流受运行器、网络或仓库权限阻塞时，在同一提交上执行工作流中的构建、打包、匿名验证和晋升命令。首次启用渠道时，从已有的公开 Release 初始化，需通过与后续版本相同的匿名文件验证。

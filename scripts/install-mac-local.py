@@ -38,6 +38,8 @@ def snapshot(root, archive):
 archive, receipt = map(Path, sys.argv[1:3])
 meta = json.loads(receipt.read_text(encoding="utf-8"))
 check(sys.platform == "darwin" and meta["name"] == archive.name, "Incorrect archive or platform")
+if len(sys.argv) > 3:
+    check(meta["source"] == sys.argv[3], "The verified package source does not match the requested release")
 check(file_sha256(archive) == meta["sha256"], "The verified package has changed")
 apps = Path.home() / "Applications"
 apps.mkdir(exist_ok=True)
@@ -61,11 +63,22 @@ def running():
     return bool(running_pids())
 
 
-def quit_idle():
-    subprocess.run([str(binary), "--background", "--quitForLocalUpdate"], timeout=15, check=True)
-    for attempt in range(12):
-        if not running():
-            break
+def request_quit():
+    script = """
+        ObjC.import('AppKit');
+        function run(args) {
+            const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(args[0]));
+            if (ObjC.unwrap(app.executableURL.path) !== args[1]) return false;
+            return app.terminate;
+        }
+    """
+    for pid in running_pids():
+        result = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", script, str(pid), str(binary)],
+                                timeout=15, capture_output=True, text=True)
+        check((result.returncode == 0 and result.stdout.strip() == "true") or pid not in running_pids(),
+              "macOS could not deliver a normal quit request to AnnotationCapture")
+    deadline = time.monotonic() + 60
+    while running() and time.monotonic() < deadline:
         time.sleep(0.25)
 
 
@@ -78,10 +91,10 @@ if target.exists():
         if " --userData " in command:
             check(re.search(rf' --userData (?:{cache_argument}|"{cache_argument}")(?= --|$)', command),
                   "The running Mac application uses a different data directory")
-    if running() and old.get("ACLocalUpdateProtocol") == 1:
-        quit_idle()
+    if running():
+        request_quit()
     check(not running(),
-          "Finish the current Mac session and quit AnnotationCapture before installing the staged ZIP")
+          "AnnotationCapture did not finish saving and quit within the update window")
 settings_file = cache / "annotation-settings.json"
 settings = json.loads(settings_file.read_bytes()) if settings_file.is_file() else {}
 archive_root = Path(settings.get("archiveRoot") or cache / "Archive")
@@ -129,7 +142,7 @@ with tempfile.TemporaryDirectory(prefix=".annotation-install-", dir=apps) as sta
             profileVerified=True, loginPreserved=bool(settings.get("encryptedSession")))), encoding="utf-8")
     except BaseException:
         if running():
-            quit_idle()
+            request_quit()
         if running():
             raise RuntimeError("New application is running without a confirmed health receipt; retained the previous app at " + str(backup))
         if target.exists():

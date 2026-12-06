@@ -42,6 +42,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(original["implementationSha256"], changed["implementationSha256"])
         self.assertNotEqual(original["deploymentSha256"], changed["deploymentSha256"])
 
+    def test_mac_installation_policy_reuses_the_published_package(self):
+        source = "a" * 40
+        prior = dict(source="b" * 40, version="900.2.1")
+        def git(*args):
+            return {"rev-parse": source, "merge-base": "",
+                    "diff": "scripts/install-mac-local.py\nscripts/after-main-sync.ps1"}[args[0]]
+        with patch.object(release, "previous", return_value=("c" * 40, prior)), patch.object(release, "git", side_effect=git):
+            result = release.plan()
+        self.assertFalse(result["desktop"])
+        self.assertFalse(result["gateway"])
+        self.assertFalse(result["changed"])
+
     def test_retries_preserve_existing_draft_assets(self):
         source = "d" * 40
         with tempfile.TemporaryDirectory() as directory:

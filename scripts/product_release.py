@@ -22,8 +22,9 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_FILES = ("gateway/algebra-requirements.txt", "gateway/annotationcapture.service", "gateway/equation_solver.py",
                  "gateway/install.py", "gateway/nginx-location.conf", "gateway/server.py")
-RELEASE_TOOLS = {"scripts/after-main-sync.ps1", "scripts/gateway-deploy.cjs", "scripts/product_release.py",
-                 "scripts/test_product_release.py", "scripts/package_release.py", "scripts/stage-calculator.cjs"}
+RELEASE_TOOLS = {"scripts/after-main-sync.ps1", "scripts/gateway-deploy.cjs", "scripts/install-mac-local.py",
+                 "scripts/product_release.py", "scripts/test_product_release.py", "scripts/package_release.py",
+                 "scripts/stage-calculator.cjs"}
 
 
 def run(*args, data=None, env=None):
