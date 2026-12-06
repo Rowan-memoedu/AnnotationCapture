@@ -62,6 +62,13 @@ async function main() {
         assert.equal(await page.locator("button").isDisabled(), true);
         assert.ok(receipt.timings.confirmMs < 150, JSON.stringify(receipt.timings));
         assert.equal(await page.evaluate(() => window.grades), 0);
+        const filled = await bridge.bind(point);
+        assert.equal(filled.partial, true);
+        const replacement = [{ id: "s2", value: "8" }];
+        assert.deepEqual(await bridge.fill(filled, replacement), { conflicts: ["s2"] });
+        assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","0","5"]);
+        assert.equal((await bridge.fill(filled, replacement, ["s2"])).filled, 1);
+        assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","8","5"]);
         await page.goto("https://www.mathacademy.com/tasks/another-fixture");
         await assert.rejects(bridge.fill(binding, [{id:"s1",value:"7"}]));
         console.log("Mac native messaging verified: extension, multi-field readback, occupied field, stale document and manual grading");

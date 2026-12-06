@@ -71,6 +71,7 @@ export type WebAnswerTarget = {
     token: string;
     siteId: string;
     context: WebQuestionContext;
+    partial?: boolean;
     fieldBoxes?: WebAnswerFieldBox[];
     fieldBoxSpace?: "screen";
 };
@@ -240,7 +241,7 @@ export class WebAnswerBridge {
             [...this.peers].map(async (peer) => {
                 const r = await this.send<Omit<WebAnswerTarget, "peer">>(
                     peer,
-                    { action: "bind", point },
+                    { action: "bind", point, partial: true },
                     1400,
                 );
                 if (
@@ -257,6 +258,7 @@ export class WebAnswerBridge {
                     token: r.token,
                     siteId: r.siteId ?? "math-academy",
                     context: r.context,
+                    partial: r.partial === true,
                     fieldBoxes:
                         r.fieldBoxSpace === "screen" ? r.fieldBoxes : undefined,
                 };
@@ -270,12 +272,44 @@ export class WebAnswerBridge {
         if (ready.length !== 1) throw Error("无法确定唯一的活动题目");
         return ready[0];
     }
-    async fill(target: WebAnswerTarget, answers: WebAnswer[]) {
-        const result = await this.send<WebAnswerPageReceipt>(
+    async fill(
+        target: WebAnswerTarget,
+        answers: WebAnswer[],
+        overwriteIds: string[] = [],
+    ): Promise<WebAnswerPageReceipt | { conflicts: string[] }> {
+        const result = await this.send<
+            WebAnswerPageReceipt | { conflicts: string[] }
+        >(
             target.peer,
-            { action: "fill", token: target.token, answers, detailed: true },
+            {
+                action: "fill",
+                token: target.token,
+                answers,
+                detailed: true,
+                overwriteIds,
+            },
             6500,
         );
+        if (result && "conflicts" in result) {
+            const pending = new Set(
+                target.context.fields
+                    .filter(
+                        (field) =>
+                            field.current &&
+                            !overwriteIds.includes(field.id) &&
+                            answers.some((answer) => answer.id === field.id),
+                    )
+                    .map((field) => field.id),
+            );
+            if (
+                !target.partial ||
+                !Array.isArray(result.conflicts) ||
+                !result.conflicts.length ||
+                !result.conflicts.every((id) => pending.delete(id))
+            )
+                throw Error("网页返回了无效的覆盖冲突");
+            return { conflicts: result.conflicts };
+        }
         if (!result || result.filled !== answers.length)
             throw Error("网页回读的答题框数量不一致");
         // Older extensions return only the confirmed count.

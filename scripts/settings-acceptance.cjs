@@ -34,6 +34,7 @@ async function trayClick() {
     assert.equal(await panel.locator('#ac-lasso-rule').inputValue(), 'intersect');
     assert.equal(await panel.locator('#ac-retention-days').inputValue(), '7');
     assert.equal(await panel.locator('#ac-pressure-enabled').isChecked(), true);
+    assert.equal(await panel.getByLabel('默认覆盖网页已有答案').isChecked(), false);
     assert.equal(await panel.locator('#ac-pressure-sensitivity').inputValue(), '50');
     await panel.locator('#ac-pressure-enabled').uncheck();
     assert.equal(await panel.locator('#ac-pressure-sensitivity').isDisabled(), true);
@@ -52,6 +53,7 @@ async function trayClick() {
     checks.push('actual tray click listener opens settings, creates no capture');
     await panel.locator('#ac-lasso-rule').selectOption('contain');
     await panel.locator('#ac-retention-days').fill('14');
+    await panel.getByLabel('默认覆盖网页已有答案').check();
     await panel.locator('#ac-save-settings').click();
     await panel.waitForFunction(() => document.querySelector('#ac-panel-status').textContent.includes('设置已保存'));
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'annotation-settings.json'), 'utf8'));
@@ -59,8 +61,15 @@ async function trayClick() {
     assert.equal(saved.archiveRetentionDays, 14);
     assert.equal(saved.pressureSensitivity, 80);
     assert.equal(saved.pressureEnabled, true);
+    assert.equal(saved.overwriteWebAnswers, true);
     await app.evaluate(({ app }) => app.exit()); app = undefined;
     panel = await launch(); assert.equal(await panel.locator('#ac-lasso-rule').inputValue(), 'contain');
+    const overwrite = panel.getByLabel('默认覆盖网页已有答案');
+    assert.equal(await overwrite.isChecked(), true);
+    await overwrite.uncheck();
+    await panel.locator('#ac-save-settings').click();
+    await panel.waitForFunction(async () => !(await require('electron').ipcRenderer.invoke('annotation:state')).config.overwriteWebAnswers);
+    checks.push('overwrite switch defaults off, persists after restart, and can be turned back off');
     assert.equal(await panel.locator('#ac-retention-days').inputValue(), '14');
     assert.equal(await panel.locator('#ac-pressure-sensitivity').inputValue(), '80');
     for (const pressureSensitivity of [0, 101, 2.5, null, '50']) await assert.rejects(panel.evaluate(async pressureSensitivity => { const ipc = require('electron').ipcRenderer; const s = await ipc.invoke('annotation:state'); return ipc.invoke('annotation:configure', { ...s.config, pressureSensitivity }); }, pressureSensitivity));

@@ -7,6 +7,7 @@ import {
     type RecognizedWebAnswer,
     type WebAnswerImageBox,
     type WebQuestionContext,
+    webAnswerFieldTargets,
 } from "../../lib/annotation";
 import {
     type WhiteboardDetection,
@@ -323,7 +324,7 @@ export class AnnotationAuth {
         if (result?.status === "clarify" && typeof result.message === "string")
             throw Error(result.message.slice(0, 400));
         const remaining = new Map(
-            context.fields.filter((f) => !f.current).map((f) => [f.id, f]),
+            webAnswerFieldTargets(context).map((f) => [f.id, f]),
         );
         if (
             result?.status !== "ready" ||
@@ -331,7 +332,7 @@ export class AnnotationAuth {
             !remaining.size ||
             result.answers.length !== remaining.size
         )
-            throw Error("识别结果没有覆盖全部空位");
+            throw Error("识别结果未包含所有待填写的答案");
         return result.answers.map((entry: RecognizedWebAnswer) => {
             const field = remaining.get(entry?.id);
             const value = entry?.value;

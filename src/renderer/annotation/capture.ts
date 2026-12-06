@@ -419,8 +419,13 @@ export function installCompletion(
                 ),
             ]);
             if (archived.status === "rejected") throw archived.reason;
-            await invoke("webAnswerFill", submission.archiveId);
+            const receipt = await invoke("webAnswerFill", submission.archiveId);
             if (recognized.status === "rejected") throw recognized.reason;
+            if (receipt === null) {
+                status.el.textContent = "";
+                await invoke("captureVisibility", true);
+                return;
+            }
             rawClose();
         } catch (error) {
             status.class("ac-error");

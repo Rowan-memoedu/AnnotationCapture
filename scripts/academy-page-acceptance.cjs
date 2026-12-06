@@ -15,7 +15,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     try {
         const page = await browser.newPage();
         await page.setContent(
-            '<div id="step-old"><input value="old"></div><div id="step-current">Vertical [[label]]: <input> Horizontal: <input value="0"> Units: <input><span hidden>hidden feedback</span><button disabled>Submit</button></div>',
+            '<div id="step-old"><input value="old"></div><div id="step-current">Vertical [[label]]: <input> Horizontal: <input type="number" value="0"> Units: <input><span hidden>hidden feedback</span><button disabled>Submit</button></div>',
         );
         await page.addScriptTag({
             content: `window.academyQuestion = ${academyQuestion.toString()}`,
@@ -40,7 +40,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
                             while (values.at(-1) === "") values.pop();
                             return {
                                 freeResponseAnswers:
-                                    window.reportOverride ?? values,
+                                    window.reportOverride ?? (window.compactAnswers ? values.filter(Boolean) : values),
                             };
                         },
                     },
@@ -56,10 +56,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             page
                 .locator("input")
                 .evaluateAll((els) => els.map((el) => el.value));
-        const fill = (answers, snapshot = initial.snapshot, detailed = false) =>
+        const fill = (answers, snapshot = initial.snapshot, detailed = false, options = {}) =>
             page.evaluate(
-                ([s, a, receipt]) => window.academyQuestion(s, a, receipt),
-                [snapshot, answers, detailed],
+                ([s, a, receipt, flags]) => window.academyQuestion(s, a, receipt, flags),
+                [snapshot, answers, detailed, options],
             );
         for (const ids of [["s1"], ["s1", "s1"], ["s2", "s3"], ["s1", "s4"]]) {
             assert.ok(
@@ -85,6 +85,45 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.equal(await page.locator("button").isDisabled(), true);
         assert.deepEqual(await read(), ["old", "7", "0", "cm"]);
         assert.ok((await fill(answers)).error);
+
+        const partial = { partial: true };
+        const bind = () => page.evaluate(() => window.academyQuestion(null, [], false, { partial: true }));
+        const occupied = await bind();
+        assert.ok(occupied.snapshot, occupied.error);
+        assert.deepEqual(occupied.fieldBoxes.map(box => box.id), ["s1", "s2", "s3"]);
+        await page.locator("#step-current input").last().fill("");
+        await page.evaluate(() => {
+            document.querySelector("#step-current input").value = "";
+            window.compactAnswers = true;
+        });
+        const compact = await bind();
+        assert.ok(compact.snapshot, compact.error);
+        const update = [{ id: "s2", value: "8" }, { id: "s3", value: "ft" }];
+        assert.deepEqual(await fill(update, compact.snapshot, true, partial), { conflicts: ["s2"] });
+        assert.deepEqual(await read(), ["old", "", "0", ""]);
+        const ordinary = [{ id: "s2", value: "0" }, { id: "s3", value: "cm" }];
+        assert.equal((await fill(ordinary, compact.snapshot, true, partial)).filled, 2);
+        assert.deepEqual(await read(), ["old", "", "0", "cm"]);
+        assert.match((await fill(update, compact.snapshot, true, { ...partial, overwriteIds: ["s2"] })).error, /发生了变化/);
+        await page.locator("#step-current input").last().fill("");
+        const beforeOverwrite = await bind();
+        await page.evaluate(() => {
+            document.querySelectorAll("#step-current input")[1].oninput = () => { window.reportOverride = ["0"]; };
+        });
+        const permitted = { ...partial, overwriteIds: ["s2"] };
+        assert.match((await fill(update, beforeOverwrite.snapshot, true, permitted)).error, /未确认/);
+        assert.deepEqual(await read(), ["old", "", "0", ""]);
+        await page.evaluate(() => {
+            document.querySelectorAll("#step-current input")[1].oninput = null;
+            delete window.reportOverride;
+        });
+        assert.equal((await fill(update, beforeOverwrite.snapshot, true, permitted)).filled, 2);
+        assert.deepEqual(await read(), ["old", "", "8", "ft"]);
+        const beforeInvalid = await bind();
+        assert.match((await fill([{ id: "s2", value: "invalid" }], beforeInvalid.snapshot, true, permitted)).error, /未确认/);
+        assert.deepEqual(await read(), ["old", "", "8", "ft"]);
+        assert.equal(await page.evaluate(() => window.clicks), 0);
+        await page.evaluate(() => { delete window.compactAnswers; });
         await page.evaluate(() => {
             window.reportOverride = [];
         });
@@ -212,6 +251,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             selected: window.studentReview.step.questionWidget.getStudentAnswer().selectedChoice,
             graded: window.reviewGraded,
         })), { selected: 27, graded: 0 });
+        const chosen = await bind();
+        const choiceReplacement = [{ id: "s1", value: "a" }];
+        assert.deepEqual(await fill(choiceReplacement, chosen.snapshot, true, partial), { conflicts: ["s1"] });
+        assert.equal((await fill(choiceReplacement, chosen.snapshot, true, { ...partial, overwriteIds: ["s1"] })).filled, 1);
+        assert.equal(await page.evaluate(() => window.reviewGraded), 0);
         await page.route("https://mathacademy.com/tasks/test/multisteps/1", route => route.fulfill({
             contentType: "text/html",
             body: '<style>.mq-editable-field { min-width:24px; min-height:20px }</style><div id="step-1">Shared exercise information</div><div id="step-3" style="display:grid;grid-template-columns:80px 80px"><span class="mq-editable-field" style="grid-area:2/2"></span><span class="mq-editable-field" style="grid-area:1/1"></span><span class="mq-editable-field" style="grid-area:2/1"></span><div class="submitButton disabledButton">Submit</div></div>',

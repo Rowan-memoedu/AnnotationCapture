@@ -1,5 +1,5 @@
 // chrome.scripting runs this function in the bound Math Academy document.
-export async function academyQuestion(expected = null, answers = [], detailed = false) {
+export async function academyQuestion(expected = null, answers = [], detailed = false, options = {}) {
     try {
         const started = performance.now();
         const lessonPage =
@@ -61,6 +61,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         if (!visible(root)) throw Error("当前题目未显示");
         const answer = () => widget.getStudentAnswer();
         const pending = answer();
+        const matchesFreeResponse = (reported, visibleValues) => {
+            if (!Array.isArray(reported) || reported.length > visibleValues.length) return false;
+            if (visibleValues.every((value, i) => value === String(reported[i] ?? ""))) return true;
+            const packed = visibleValues.filter(Boolean);
+            return reported.length === packed.length &&
+                packed.every((value, i) => value === String(reported[i] ?? ""));
+        };
         const MQ = window.MathQuill?.getInterface(2);
         const controls = [];
         const marks = new Map();
@@ -115,13 +122,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     );
                 }
             }
-            if (quiz ? controls.length !== editors?.length : (
-                pending.freeResponseAnswers.length > controls.length ||
-                controls.some(
-                    (c, i) =>
-                        (part ? part.freeResponseEditors[i].getLatex(true) : c.read()) !==
-                        String(pending.freeResponseAnswers[i] ?? ""),
-                )
+            if (quiz ? controls.length !== editors?.length : !matchesFreeResponse(
+                pending.freeResponseAnswers,
+                controls.map((control, i) => part ? editors[i].getLatex(true) : control.read()),
             ))
                 throw Error("网页当前答案与可见控件不一致，请稍后重试");
         } else if (choice && "selectedChoice" in pending) {
@@ -244,11 +247,14 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             context: { question, fields },
         };
         if (!expected) {
-            if (fields.every((f) => f.current))
+            if (!options.partial && fields.every((f) => f.current))
                 throw Error("这道题的答题框已经填好");
-            const empty = controls.filter(c => c.format !== "choice" && !c.read());
+            const empty = controls.filter(c => c.format !== "choice" && (options.partial || !c.read()));
             if (empty.length > 0) {
                 const boxes = empty.map(c => c.el.getBoundingClientRect());
+                const fieldBoxes = boxes.map((b,i) => ({id: empty[i].id, x: b.left, y: b.top, width: b.width, height: b.height}));
+                const viewport = {width: window.innerWidth, height: window.innerHeight};
+                if (options.partial) return { snapshot, fieldBoxes, viewport };
                 const left = Math.min(...boxes.map(b => b.left));
                 const top = Math.min(...boxes.map(b => b.top));
                 const span = Math.max(...boxes.map(b => b.right - left), ...boxes.map(b => b.bottom - top));
@@ -260,11 +266,10 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     ]);
                     const layout = "\nVisible empty control centers [id,x,y], measured right and down at a common scale: " + JSON.stringify(positions) +
                         ". Separate handwritten entries may be written directly at these positions. Match their relative positions to the controls. A complete handwritten expression can also be mapped using the template.";
-                    const fieldBoxes = boxes.map((b,i) => ({id: empty[i].id, x: b.left, y: b.top, width: b.width, height: b.height}));
                     return {
                         snapshot,
                         fieldBoxes,
-                        viewport: {width: window.innerWidth, height: window.innerHeight},
+                        viewport,
                         fillContext: {question: question.length + layout.length <= 16000 ? question + layout : question, fields},
                     };
                 }
@@ -287,16 +292,18 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             })
         )
             throw Error("题目、控件或已有答案发生了变化，请重新进入批注");
-        const blank = new Map(
-            controls.filter((_, i) => !fields[i].current).map(c => [c.id, c]),
+        const eligible = new Map(
+            controls.filter((_, i) => options.partial || !fields[i].current).map(c => [c.id, c]),
         );
         if (
             !Array.isArray(answers) ||
-            !blank.size ||
-            blank.size !== answers.length
+            !answers.length ||
+            answers.length > eligible.size ||
+            (!options.partial && eligible.size !== answers.length)
         )
             throw Error("待填答案不完整");
         const planned = new Map();
+        const original = new Map(controls.map((c, i) => [c, fields[i].current]));
         const canonical = (v) =>
             v
                 .replace(/\\(?:left|right)\s*(?=[()[\]|.\\])/g, "")
@@ -306,7 +313,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         let probe;
         try {
             for (const entry of answers) {
-                const c = blank.get(entry?.id);
+                const c = eligible.get(entry?.id);
                 const v = entry?.value;
                 if (
                     !c ||
@@ -331,11 +338,18 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     }
                     value = parsedLatex.get(v);
                 }
-                planned.set(c, value);
+                const previous = original.get(c);
+                planned.set(c, c.format === "latex" && canonical(previous) === canonical(value) ? previous : value);
             }
         } finally {
             probe?.revert();
         }
+        const allowed = new Set(options.overwriteIds ?? []);
+        const conflicts = [...planned].flatMap(([c, value]) => {
+            const previous = original.get(c);
+            return previous && previous !== value && !allowed.has(c.id) ? [c.id] : [];
+        });
+        if (conflicts.length) return { conflicts };
         const written = [];
         const writeStarted = performance.now();
         const stillCurrent = () =>
@@ -347,10 +361,17 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             for (const [c, value] of planned) {
                 if (!stillCurrent() || !root.contains(c.el))
                     throw Error("填写期间网页已换题");
-                if (c.read() !== "")
+                const previous = original.get(c);
+                if (c.read() !== previous)
                     throw Error("填写期间网页答案发生了变化");
-                written.push([c, value]);
-                c.write(value);
+                if (value === previous) continue;
+                const change = { control: c, value, observed: value };
+                written.push(change);
+                try {
+                    c.write(value);
+                } finally {
+                    change.observed = c.read();
+                }
             }
             const writeEnded = performance.now();
             let readback;
@@ -367,19 +388,18 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     const entered = quizParser.getEnteredAnswers();
                     if (values.length !== entered.length ||
                         entered.some((value, i) => value !== values[i])) return false;
-                } else if (freeResponse && values.length > controls.length)
-                    return false;
+                }
                 const confirmed = [];
                 for (const [i, c] of controls.entries()) {
                     const value = planned.get(c) ?? fields[i].current;
                     const actual = c.read();
                     if (actual !== value) return false;
-                    if (!quiz && Array.isArray(values)) {
-                        const expectedValue = part ? part.freeResponseEditors[i].cleanLatex(value) : value;
-                        if (String(values[i] ?? "") !== expectedValue) return false;
-                    }
                     if (detailed && planned.has(c)) confirmed.push({ id: c.id, value: actual });
                 }
+                if (!quiz && freeResponse && !matchesFreeResponse(
+                    values,
+                    controls.map((c, i) => part ? editors[i].getLatex(true) : c.read()),
+                )) return false;
                 readback = confirmed;
                 return true;
             };
@@ -415,7 +435,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     check();
                 });
             }
-            const filled = written.length;
+            const filled = planned.size;
             if (!detailed) return { filled };
             return {
                 filled,
@@ -428,9 +448,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             };
         } catch (error) {
             if (stillCurrent()) {
-                for (const [c, value] of written.reverse())
-                    if (c.format !== "choice" && root.contains(c.el) && c.read() === value)
-                        c.write("");
+                for (const { control: c, value, observed } of written.reverse()) {
+                    if (!stillCurrent() || !root.contains(c.el)) continue;
+                    const actual = c.read();
+                    if (actual !== value && actual !== observed) continue;
+                    const previous = original.get(c);
+                    if (actual !== previous && (c.format !== "choice" || previous)) c.write(previous);
+                }
             }
             throw error;
         }

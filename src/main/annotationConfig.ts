@@ -48,6 +48,7 @@ type StoredConfig = {
     filterValues: AnnotationFilterValues;
     showMagnifier: boolean;
     exitAfterRecognition: boolean;
+    overwriteWebAnswers: boolean;
     outputFormat: OutputFormat;
     calculatorDecimalPlaces: number;
     ocrProvider?: OcrProvider;
@@ -79,6 +80,7 @@ export class AnnotationConfig {
             filterValues: {},
             showMagnifier: false,
             exitAfterRecognition: false,
+            overwriteWebAnswers: false,
             outputFormat: "latex",
             calculatorDecimalPlaces: 3,
             formulaFont: "stix2",
@@ -108,6 +110,8 @@ export class AnnotationConfig {
         this.config.holdShapeEnabled = this.config.holdShapeEnabled !== false;
         this.config.exitAfterRecognition =
             this.config.exitAfterRecognition === true;
+        this.config.overwriteWebAnswers =
+            this.config.overwriteWebAnswers === true;
         if (!validDecimalPlaces(this.config.calculatorDecimalPlaces))
             this.config.calculatorDecimalPlaces = 3;
         if (
@@ -152,6 +156,7 @@ export class AnnotationConfig {
             filterValues: { ...this.config.filterValues },
             showMagnifier: this.config.showMagnifier,
             exitAfterRecognition: this.config.exitAfterRecognition,
+            overwriteWebAnswers: this.config.overwriteWebAnswers,
             outputFormat: this.config.outputFormat,
             calculatorDecimalPlaces: this.config.calculatorDecimalPlaces,
             ocrProvider: this.config.ocrProvider,
@@ -288,6 +293,11 @@ export class AnnotationConfig {
         )
             throw new Error("识别后退出设置无效");
         if (
+            input.overwriteWebAnswers !== undefined &&
+            typeof input.overwriteWebAnswers !== "boolean"
+        )
+            throw new Error("网页答题覆盖设置无效");
+        if (
             input.outputFormat !== undefined &&
             !outputFormats.includes(input.outputFormat)
         )
@@ -331,6 +341,8 @@ export class AnnotationConfig {
             showMagnifier: input.showMagnifier ?? this.config.showMagnifier,
             exitAfterRecognition:
                 input.exitAfterRecognition ?? this.config.exitAfterRecognition,
+            overwriteWebAnswers:
+                input.overwriteWebAnswers ?? this.config.overwriteWebAnswers,
             outputFormat: input.outputFormat ?? this.config.outputFormat,
             calculatorDecimalPlaces:
                 input.calculatorDecimalPlaces ??
