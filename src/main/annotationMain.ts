@@ -1332,6 +1332,7 @@ else {
             () => auth.provider(),
             {
                 revision: clipboardRevision,
+                readText: () => clipboard.readText(),
                 writeText: (text) => clipboard.writeText(text),
             },
             changed,

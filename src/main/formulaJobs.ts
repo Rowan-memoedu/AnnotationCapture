@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
     type FormulaResult,
     type OutputFormat,
@@ -15,10 +16,14 @@ import {
 
 export type ClipboardPort = {
     revision: () => Promise<string>;
+    readText: () => Promise<string>;
     writeText: (text: string) => Promise<void>;
 };
 
+type ClipboardOutcome = "copied" | "changed" | "superseded" | "unavailable";
+
 export type PreparedFormula = {
+    sequence: number;
     startedAt: number;
     revision: Promise<string | null>;
     response: Promise<Recognition>;
@@ -36,7 +41,7 @@ function calculatorOutput(format: OutputFormat) {
 
 export class FormulaJobs {
     readonly jobs = new Map<string, FormulaResult>();
-    private latest = "";
+    private sequence = 0;
     private running = new Set<string>();
     constructor(
         private archives: ArchiveStore,
@@ -109,6 +114,7 @@ export class FormulaJobs {
         png: string,
         format: OutputFormat,
         revision = this.clipboard.revision().catch(() => null),
+        sequence = ++this.sequence,
     ): PreparedFormula {
         const startedAt = Date.now();
         const useCalculator = calculatorOutput(format);
@@ -141,6 +147,7 @@ export class FormulaJobs {
                 );
             });
         const prepared: PreparedFormula = {
+            sequence,
             startedAt,
             revision,
             response,
@@ -151,11 +158,52 @@ export class FormulaJobs {
         return prepared;
     }
 
+    private async clipboardMatches(text: string) {
+        try {
+            const contents = await this.clipboard.readText();
+            return contents.replaceAll("\r\n", "\n") === text;
+        } catch {
+            return false;
+        }
+    }
+
+    private async copyVerified(
+        text: string,
+        initialRevision: string | null,
+        isCurrent: () => boolean,
+        manual = false,
+    ): Promise<ClipboardOutcome> {
+        const expected = text.replaceAll("\r\n", "\n");
+        let attempted = false;
+        for (const wait of [0, 24, 56]) {
+            if (wait) await delay(wait);
+            if (!isCurrent()) return "superseded";
+            if (attempted && (await this.clipboardMatches(expected)))
+                return "copied";
+            if (!manual || wait) {
+                if (initialRevision === null) return "unavailable";
+                const revision = await this.clipboard
+                    .revision()
+                    .catch(() => null);
+                if (!isCurrent()) return "superseded";
+                if (revision === null) continue;
+                if (revision !== initialRevision) return "changed";
+            }
+            attempted = true;
+            try {
+                await this.clipboard.writeText(text);
+            } catch {
+                // A clipboard owner can hold the native clipboard briefly.
+            }
+            if (await this.clipboardMatches(expected)) return "copied";
+        }
+        return "unavailable";
+    }
+
     async run(id: string, png?: string, prepared?: PreparedFormula) {
         const result = this.get(id);
         if (this.running.has(id)) return result;
         this.running.add(id);
-        this.latest = id;
         result.status = "recognizing";
         result.outputIssue = undefined;
         result.message = "正在识别选定批注…";
@@ -173,12 +221,14 @@ export class FormulaJobs {
                     result.message = "请先使用邀请码登录；截图与公式图已保存";
                     return result;
                 }
+                const sequence = ++this.sequence;
                 const revision = this.clipboard.revision().catch(() => null);
                 prepared = this.request(
                     provider,
                     png ?? (await this.archives.readFormula(result)),
                     format,
                     revision,
+                    sequence,
                 );
             }
             const decimalPlaces =
@@ -202,18 +252,23 @@ export class FormulaJobs {
                     return result;
                 }
                 try {
-                    result.latex = (
-                        await Promise.all(
-                            (recognized.formulas ?? [recognized.latex]).map(
-                                (formula) =>
-                                    calculateWhiteboardFormula(
-                                        formula,
-                                        format !== "calculator",
-                                        decimalPlaces,
-                                    ),
-                            ),
-                        )
-                    ).join(separator);
+                    const academy = format === "calculatorCas";
+                    const calculated = await Promise.all(
+                        (recognized.formulas ?? [recognized.latex]).map(
+                            (formula) =>
+                                calculateWhiteboardFormula(
+                                    formula,
+                                    format !== "calculator",
+                                    decimalPlaces,
+                                    academy,
+                                ),
+                        ),
+                    );
+                    result.latex = calculated.join(separator);
+                    if (academy)
+                        result.latex = calculated
+                            .map(mathAcademyOutput)
+                            .join(separator);
                 } catch (error) {
                     result.status = "review";
                     result.message =
@@ -233,27 +288,29 @@ export class FormulaJobs {
                     return result;
                 }
             }
-            result.status = "ready";
-            result.message = "识别完成";
-            this.changed();
-            const originalRevision = await prepared.revision;
-            if (
-                originalRevision !== null &&
-                this.latest === id &&
-                originalRevision ===
-                    (await this.clipboard.revision().catch(() => null)) &&
-                this.latest === id &&
-                result.status === "ready"
-            ) {
-                await this.clipboard.writeText(result.latex);
+            const { revision, sequence } = prepared;
+            const outcome = await this.copyVerified(
+                result.latex,
+                await revision,
+                () =>
+                    sequence === this.sequence &&
+                    result.status === "recognizing",
+            );
+            if (outcome === "copied") {
                 result.status = "copied";
                 result.message =
-                    result.outputFormat === "mathAcademy"
+                    result.outputFormat === "mathAcademy" ||
+                    format === "calculatorCas"
                         ? "Math Academy 公式已复制"
                         : "识别结果已复制到剪贴板";
-            } else if (result.status === "ready") {
+            } else if (result.status === "recognizing") {
                 result.status = "review";
-                result.message = "识别完成；剪贴板或当前任务已变化，请手动复制";
+                result.message = {
+                    changed: "识别完成，剪贴板已有新内容，请在结果区复制",
+                    superseded: "识别完成，已开始新的识别，请在结果区复制",
+                    unavailable:
+                        "识别完成，剪贴板写入未确认，请在结果区重试复制",
+                }[outcome];
             }
         } catch (error) {
             result.status = "error";
@@ -307,7 +364,12 @@ export class FormulaJobs {
             result.outputFormat === "mathAcademy"
                 ? mathAcademyOutput(text)
                 : text;
-        await this.clipboard.writeText(output);
+        const revision = await this.clipboard.revision().catch(() => null);
+        if (
+            (await this.copyVerified(output, revision, () => true, true)) !==
+            "copied"
+        )
+            throw new Error("剪贴板写入未确认，请重试复制");
         result.latex = output;
         result.outputIssue = undefined;
         result.status = "copied";

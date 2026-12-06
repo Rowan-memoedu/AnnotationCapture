@@ -232,11 +232,14 @@ describe("formula task boundaries", () => {
         const { archive, input } = await fixture();
         await archive.save(input);
         let revision = "0";
+        let contents = "";
         const writes: string[] = [];
         const clipboard: ClipboardPort = {
             revision: readRevision ?? (async () => revision),
+            readText: async () => contents,
             writeText: async (text) => {
                 writes.push(text);
+                contents = text;
                 revision += "x";
             },
         };
@@ -262,8 +265,10 @@ describe("formula task boundaries", () => {
             jobs,
             create,
             writes,
+            clipboard,
             changeClipboard: () => {
                 revision = "changed";
+                contents = "another application";
             },
         };
     }
@@ -401,6 +406,27 @@ describe("formula task boundaries", () => {
             vi.unstubAllEnvs();
         }
     });
+    it("copies CAS fractions as Math Academy LaTeX and keeps the plain calculator notation", async () => {
+        vi.stubEnv(
+            "ANNOTATION_CALCULATOR_ROOT",
+            resolve("scripts/build-inputs/calculator"),
+        );
+        try {
+            const { jobs, create, writes } = await setup({
+                recognize: async () => ({ latex: "3/8", model: "fixture" }),
+            });
+            const cas = await create("calculatorCas");
+            await jobs.run(cas.id);
+            const plain = await create("calculator");
+            await jobs.run(plain.id);
+            expect(cas.status).toBe("copied");
+            expect(cas.latex).toBe("\\frac{3}{8}");
+            expect(cas.recognizedLatex).toBe("3/8");
+            expect(writes).toEqual(["\\frac{3}{8}", "3/8"]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
     it.each([
         [
             "latex",
@@ -445,6 +471,69 @@ describe("formula task boundaries", () => {
         await running;
         expect(job.status).toBe("review");
         expect(writes).toEqual([]);
+    });
+    it("retries a silent clipboard write failure and confirms the text", async () => {
+        const { jobs, create, writes, clipboard } = await setup({
+            recognize: async () => ({ latex: "x", model: "fixture" }),
+        });
+        const write = vi
+            .spyOn(clipboard, "writeText")
+            .mockResolvedValueOnce(undefined);
+        const job = await create();
+        await jobs.run(job.id);
+        expect(write).toHaveBeenCalledTimes(2);
+        expect(writes).toEqual(["x"]);
+        expect(await clipboard.readText()).toBe("x");
+        expect(job.status).toBe("copied");
+    });
+
+    it("does not retry over newer clipboard contents or report a failed manual copy as copied", async () => {
+        const { jobs, create, clipboard, changeClipboard } = await setup({
+            recognize: async () => ({ latex: "x", model: "fixture" }),
+        });
+        const write = vi
+            .spyOn(clipboard, "writeText")
+            .mockImplementationOnce(async () => {
+                changeClipboard();
+            });
+        const job = await create();
+        await jobs.run(job.id);
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(await clipboard.readText()).toBe("another application");
+        expect(job.status).toBe("review");
+        write.mockResolvedValue(undefined);
+        await expect(jobs.copy(job.id, "x")).rejects.toThrow(
+            "剪贴板写入未确认",
+        );
+        expect(job.status).toBe("review");
+    });
+
+    it("gives the newest confirmed selection priority while its archive is still pending", async () => {
+        let finishEarlier!: (value: { latex: string; model: string }) => void;
+        const earlier = new Promise<{ latex: string; model: string }>(
+            (resolve) => {
+                finishEarlier = resolve;
+            },
+        );
+        const recognize = vi
+            .fn<FormulaProvider["recognize"]>(async () => ({
+                latex: "y",
+                model: "fixture",
+            }))
+            .mockReturnValueOnce(earlier);
+        const { jobs, create, writes } = await setup({ recognize });
+        const firstJob = await create();
+        const first = jobs.run(firstJob.id);
+        await vi.waitFor(() => expect(recognize).toHaveBeenCalledTimes(1));
+        const next = jobs.prepare(png(2, 2), "latex");
+        finishEarlier({ latex: "x", model: "fixture" });
+        await first;
+        expect(firstJob.status).toBe("review");
+        expect(writes).toEqual([]);
+        const lastJob = await create();
+        await jobs.run(lastJob.id, undefined, next);
+        expect(lastJob.status).toBe("copied");
+        expect(writes).toEqual(["y"]);
     });
     it("recognizes while the initial clipboard revision is being read", async () => {
         let release!: (value: string) => void;
