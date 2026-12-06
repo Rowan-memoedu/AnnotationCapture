@@ -580,7 +580,8 @@ COMPLETION_PROMPT = (
 )
 FORMULA_PROMPT = (
     "Transcribe the visible math into exact LaTeX. Do not solve, change, infer or complete the math. "
-    "Preserve fractions, roots, powers, signs and distinguishable variable case. If case of a glyph has no evidence, "
+    "Preserve fractions, roots, powers, signs and distinguishable variable case. Keep a written plus-or-minus sign "
+    "as \\pm, including a center and margin if written. If case of a glyph has no evidence, "
     "use the same case as other occurrences of that variable here, or lowercase if no case is evident. "
     "Do not conflate clearly distinct variables. Parenthesize function arguments. "
     "Preserve row and column orientation of vectors and matrices using pmatrix, bmatrix or matrix, "
@@ -1367,7 +1368,7 @@ def normalize_latex(value: str) -> str:
 CALCULATOR_OPERATORS = {
     r"\times": "*", r"\cdot": "*", r"\div": "/", r"\le": "<=", r"\leq": "<=",
     r"\ge": ">=", r"\geq": ">=", r"\ne": "!=", r"\neq": "!=", r"\lt": "<",
-    r"\gt": ">", r"\bmod": " mod ", "×": "*", "·": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=",
+    r"\gt": ">", r"\bmod": " mod ", r"\pm": "±", "±": "±", "×": "*", "·": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=",
 }
 CALCULATOR_FUNCTIONS = frozenset(
     "sin cos tan sec csc cot sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod".split()
@@ -1561,7 +1562,31 @@ def calculator_notation(latex: str) -> str:
         return "".join(parts)
 
     result = sequence()
+    if "±" in result:
+        result = normalize_plus_minus(result)
     return normalize_output(result, "calculator")
+
+
+def normalize_plus_minus(expression):
+    def balanced(text):
+        stack = []
+        for char in text:
+            if char in "([":
+                stack.append(")" if char == "(" else "]")
+            elif char in ")]" and (not stack or stack.pop() != char):
+                return False
+        return not stack
+
+    label, separator, value = expression.rpartition("=")
+    parts = value.split("±")
+    if len(parts) != 2:
+        raise ValueError("Expected one plus-or-minus sign")
+    center, margin = parts
+    while center.startswith("(") and margin.endswith(")") and not balanced(center):
+        center, margin = center[1:], margin[:-1]
+    if not margin or not balanced(center) or not balanced(margin):
+        raise ValueError("Expected a complete center and margin")
+    return f"{label}{separator}{center or '0'}±{margin}"
 
 
 CALCULATOR_LABEL = r"(?:\\text\s*\{[^{}=<>]*\}|[\u3400-\u9fff]+|\b(?:where|given)\b)\s*[:：,，]?\s*"
@@ -1578,7 +1603,7 @@ algebra_slot = threading.BoundedSemaphore(1)
 def normalized_conditions(row):
     value = calculator_notation(CALCULATOR_CONDITION_PREFIX.sub("", row, count=1))
     parts = CALCULATOR_RELATION.split(value)
-    if len(value) > 400 or len(parts) < 3 or not all(parts[::2]):
+    if "±" in value or len(value) > 400 or len(parts) < 3 or not all(parts[::2]):
         raise ValueError("Unsupported calculator condition")
     return ["".join(parts[index:index + 3]) for index in range(0, len(parts) - 2, 2)]
 
@@ -1809,7 +1834,7 @@ def numeric_choice_spec(stem, empty):
         if label not in field["options"] or label in options:
             return None
         value = value.strip()
-        if not (value.startswith("$") and value.endswith("$") or re.fullmatch(r"[\d.()+*/^\s−-]+", value)):
+        if not (value.startswith("$") and value.endswith("$") or re.fullmatch(r"[\d.()+*/^\s±−-]+", value)):
             return None
         try:
             options[label] = calculator_notation(normalize_latex(value))
@@ -1821,7 +1846,19 @@ def numeric_choice_spec(stem, empty):
               for item in DECIMAL_PLACE_PATTERN.findall(question.lower())}
     if len(places) > 1 or any(count > 14 for count in places):
         return None
-    return key, options, next(iter(places), None)
+    return key, options, next(iter(places), None) if places else interval_option_precision(options.values())
+
+
+def interval_option_precision(options):
+    parts = [value.split("±") for value in options]
+    if not parts or any(len(value) != 2 for value in parts):
+        return None
+    result = []
+    for column in zip(*parts):
+        decimals = [re.fullmatch(r"[+-]?(?:[0-9]+)?\.([0-9]{1,14})", value) for value in column]
+        precision = {len(match[1]) for match in decimals if match}
+        result.append(next(iter(precision)) if all(decimals) and len(precision) == 1 else None)
+    return result if any(result) else None
 
 
 def calculate_numeric_choice(candidate, options, decimal_places, trace):

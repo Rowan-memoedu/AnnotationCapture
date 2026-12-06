@@ -104,20 +104,34 @@ export async function calculateWhiteboardFormula(
                 assignableVariable,
             );
         }
-        const result = await engine.calculateSelectedFormula({
-            expression,
-            cas,
-            exact: true,
-            decimalPlaces,
-            latex,
-        });
-        if (latex) {
+        async function evaluate(part: string) {
+            const result = await engine.calculateSelectedFormula({
+                expression: part,
+                cas,
+                exact: true,
+                decimalPlaces,
+                latex,
+            });
+            if (!latex) return result.text;
             if (!result.latex) throw Error("公式格式不兼容");
             return result.label
                 ? `${result.label} = ${result.latex}`
                 : result.latex;
         }
-        return result.text;
+        const [center, margin, extra] = expression.split("±");
+        if (margin === undefined) return await evaluate(center);
+        if (!center.trim() || !margin.trim() || extra !== undefined)
+            throw Error("正负号两侧的内容不完整");
+        const [midpoint, width] = await Promise.all([
+            evaluate(center),
+            evaluate(margin),
+        ]);
+        const groupedWidth = /[+-]/.test(width)
+            ? latex
+                ? `\\left(${width}\\right)`
+                : `(${width})`
+            : width;
+        return `${midpoint}${latex ? " \\pm " : " ± "}${groupedWidth}`;
     } catch {
         throw new Error(
             cas
