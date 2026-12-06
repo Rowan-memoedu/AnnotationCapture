@@ -1,6 +1,6 @@
 import {assignableVariable, constants, expressionExtensions, functions, normalizeVariableName, operators, permitsConstant,
   permitsCustomFunctions, permitsExtension, permitsKey, permitsModule, toolOperation}
-  from './calculator-policy.js?v=561c1a638862c635';
+  from './calculator-policy.js?v=3d6373e21d9a4c47';
 
 export class CalculationError extends Error {
   constructor(code) {
@@ -13,10 +13,12 @@ const ensure = (value, code = 'invalid') => {
   if (!value) throw new CalculationError(code);
 };
 const checkKey = (config, key, tier) => ensure(permitsKey(config, key, tier), 'restricted');
-const core = () => import('./vendor/calculator/core.mjs?v=561c1a638862c635');
-const advanced = () => import('./vendor/calculator/advanced.mjs?v=561c1a638862c635');
-const applied = () => import('./vendor/calculator/applied.mjs?v=561c1a638862c635');
-const symbolicEngine = () => import('./vendor/calculator/symbolic.mjs?v=561c1a638862c635');
+const finiteOperators = new Set(['sum', 'product']);
+const containsFiniteOperator = source => /\b(?:sum|product)\s*\(/u.test(source);
+const core = () => import('./vendor/calculator/core.mjs?v=3d6373e21d9a4c47');
+const advanced = () => import('./vendor/calculator/advanced.mjs?v=3d6373e21d9a4c47');
+const applied = () => import('./vendor/calculator/applied.mjs?v=3d6373e21d9a4c47');
+const symbolicEngine = () => import('./vendor/calculator/symbolic.mjs?v=3d6373e21d9a4c47');
 const moduleLoaders = {
   integral: advanced, probability: advanced, statistics: advanced, modular: advanced, programmer: advanced,
   symbolic: symbolicEngine, machine_learning: applied, chemistry: applied, signal: applied,
@@ -236,15 +238,17 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
   const compose = (args, apply) => extensions
     ? x => Promise.all(args.map(async read => read(x))).then(apply)
     : x => apply(args.map(read => read(x)));
-  function compile(node, depth) {
+  function compile(node, depth, bound = new Set()) {
+    const child = item => compile(item, depth + 1, bound);
     ensure(--remaining >= 0 && --budget.remaining >= 0 && depth <= 32, 'limit');
-    if (node.isParenthesisNode) return compile(node.content, depth + 1);
+    if (node.isParenthesisNode) return child(node.content);
     if (node.isConstantNode) {
       ensure(Number.isFinite(node.value));
       return () => node.value;
     }
     if (node.isSymbolNode) {
       const name = aliases.get(node.name) ?? node.name;
+      if (bound.has(name)) return () => undefined;
       if (name === variable) return x => x;
       if (parameters?.has(name) || inferParameters && assignableVariable(name) && !Object.hasOwn(constants, name)) {
         parameters.add(name);
@@ -294,7 +298,7 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
     if (node.isArrayNode && (extensions && levelsAllowArrays(config) ||
         symbolic && selectionArithmetic && permitsModule(config, 'matrix'))) {
       ensure(node.items.length > 0, 'domain');
-      const args = node.items.map(child => compile(child, depth + 1));
+      const args = node.items.map(child);
       return compose(args, values => Array.isArray(values[0]) ? matrix(values) : list(values));
     }
     if (!symbolic && (node.isRelationalNode || node.isOperatorNode && Object.hasOwn(comparisons, node.fn))) {
@@ -304,7 +308,7 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
         checkKey(config, key);
         return compare;
       });
-      const args = (node.params ?? node.args).map(child => compile(child, depth + 1));
+      const args = (node.params ?? node.args).map(child);
       return compose(args, values => {
         ensure(values.every(Number.isFinite), 'domain');
         return Number(operations.every((test, index) => test(values[index], values[index + 1])));
@@ -312,13 +316,13 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
     }
     if (selectionArithmetic && node.isOperatorNode && node.fn === 'mod' && node.op === 'mod') {
       checkKey(config, 'mod', 2);
-      const operands = node.args.map(child => compile(child, depth + 1));
+      const operands = node.args.map(child);
       return compose(operands, values => selectionRemainder(...values));
     }
     if (node.isOperatorNode) {
       ensure(Object.hasOwn(operators, node.op) && !node.isPercentage, 'restricted');
       checkKey(config, operators[node.op], node.op === '!' ? 2 : 1);
-      const args = node.args.map(child => compile(child, depth + 1));
+      const args = node.args.map(child);
       return compose(args, values => {
         if (values.some(Array.isArray)) {
           ensure(selectionArithmetic && permitsModule(config, 'matrix'), 'restricted');
@@ -330,6 +334,15 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
     }
     if (node.isFunctionNode && node.fn.isSymbolNode) {
       const name = aliases.get(node.fn.name) ?? node.fn.name;
+      if (symbolic && selectionArithmetic && finiteOperators.has(name)) {
+        ensure(permitsModule(config, 'symbolic'), 'restricted');
+        const [term, index, lower, upper] = node.args;
+        ensure(node.args.length === 4 && index.isSymbolNode, 'function_arguments');
+        child(lower);
+        child(upper);
+        compile(term, depth + 1, new Set([...bound, index.name]));
+        return () => undefined;
+      }
       if (!symbolic && assignableVariable(name) && !expressionExtensions.has(name)
           && Object.hasOwn(memory ?? {}, name)) {
         const entry = memory[name];
@@ -337,7 +350,7 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
         ensure(Array.isArray(entry?.parameters), 'function_arguments');
         ensure(entry.parameters.length === node.args.length, 'function_arguments');
         ensure(expanding.length < 4 && !expanding.includes(name), 'limit');
-        const args = node.args.map(child => compile(child, depth + 1));
+        const args = node.args.map(child);
         const body = expressionPlan(math, entry.expression, config, {answer, degrees, extensions, memory, budget,
           validatingDefinition, parameters: new Set(entry.parameters), expanding: [...expanding, name]}).evaluate;
         return compose(args, values => body(new Map(entry.parameters.map((parameter, index) => [parameter, values[index]]))));
@@ -347,7 +360,7 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
         const [module, fields] = extension;
         ensure(permitsExtension(config, module, name), 'restricted');
         ensure(fields.length === node.args.length);
-        const args = node.args.map(child => compile(child, depth + 1));
+        const args = node.args.map(child);
         return compose(args, values => runOperation(math, name,
           Object.fromEntries(fields.map(([field], index) => [field, values[index]])), config, {asExpression: true}));
       }
@@ -357,7 +370,7 @@ function expressionPlan(math, value, config, {variable, answer, degrees = false,
       const [key, tier, minimum, maximum = minimum] = remainder ? ['mod', 2, 2] : basedLog ? ['log_base', 1, 2] : functions[name];
       checkKey(config, key, tier);
       ensure(node.args.length >= minimum && node.args.length <= maximum);
-      const args = node.args.map(child => compile(child, depth + 1));
+      const args = node.args.map(child);
       const implementation = {ln: 'log', nCr: 'combinations', nPr: 'permutations'}[name] || name;
       return compose(args, values => {
         ensure(values.every(value => !Array.isArray(value)), 'domain');
@@ -690,6 +703,7 @@ async function simplifySelectedExpression(expression, config, options) {
   const literals = options ? exactLiterals(plan) : undefined;
   const divisors = new Set();
   let budget = 1200;
+  let termsRemaining = 128;
   const scalar = (op, left, right) => {
     ensure(['+', '-', '*', '/', '^', '!', 'mod'].includes(op), 'unsupported');
     if (op === '!') return `(${left})!`;
@@ -706,18 +720,47 @@ async function simplifySelectedExpression(expression, config, options) {
   const dot = (row, column) => row.map((cell, index) => scalar('*', cell, column[index]))
     .reduce((sum, term) => scalar('+', sum, term));
 
-  function expand(node) {
-    if (node.isParenthesisNode) return expand(node.content);
+  function expand(node, indices = new Map()) {
+    const child = item => expand(item, indices);
+    if (node.isParenthesisNode) return child(node.content);
     if (node.isArrayNode) {
-      const items = node.items.map(expand);
+      const items = node.items.map(child);
       const width = Array.isArray(items[0]) ? items[0].length : 0;
       ensure(items.length <= 32 && (width
         ? items.every(row => Array.isArray(row) && row.length === width && row.every(cell => !Array.isArray(cell)))
         : items.every(cell => !Array.isArray(cell))), 'matrix_dimensions');
       return items;
     }
-    if (!node.args) return literals?.get(node) ?? node.toString();
-    const args = node.args.map(expand);
+    if (!node.args) return node.isSymbolNode && indices.has(node.name)
+      ? '(' + indices.get(node.name) + ')' : literals?.get(node) ?? node.toString();
+    if (node.isFunctionNode && finiteOperators.has(node.fn.name)) {
+      const [term, index, lower, upper] = node.args;
+      const endpoint = node => {
+        const value = child(node);
+        ensure(!Array.isArray(value), 'domain');
+        const integer = simplify(value).toString();
+        ensure(/^-?\d+$/.test(integer) && Math.abs(Number(integer)) <= 10000, 'domain');
+        return Number(integer);
+      };
+      const first = endpoint(lower), last = endpoint(upper);
+      const terms = Math.max(0, last - first + 1);
+      ensure((termsRemaining -= terms) >= 0, 'limit');
+      const adding = node.fn.name === 'sum';
+      if (!terms) return adding ? '0' : '1';
+      const scoped = new Map(indices);
+      const values = [];
+      let length = 0;
+      for (let i = first; i <= last; i++) {
+        scoped.set(index.name, i);
+        const value = expand(term, scoped);
+        ensure(!Array.isArray(value), 'domain');
+        length += value.length + 3;
+        ensure(length <= 8192, 'limit');
+        values.push('(' + value + ')');
+      }
+      return simplify(values.join(adding ? '+' : '*')).toString();
+    }
+    const args = node.args.map(child);
     const [left, right] = args;
     const [leftArray, rightArray] = args.map(Array.isArray);
     if (node.isFunctionNode) {
@@ -743,7 +786,6 @@ async function simplifySelectedExpression(expression, config, options) {
       : b.length === 1 ? product.map(row => row[0]) : product;
   }
 
-  const expanded = expand(tree);
   const simplify = value => {
     try {
       const result = nerdamer.simplify(value);
@@ -755,6 +797,7 @@ async function simplifySelectedExpression(expression, config, options) {
       throw new CalculationError('unsupported');
     }
   };
+  const expanded = expand(tree);
   const nonZero = [...new Set([...divisors].map(simplify).filter(value => {
     ensure(value.toString() !== '0', 'domain');
     return value.variables().length > 0;
@@ -787,12 +830,71 @@ function namedFormula(expression) {
   return {label, expression: right.trim()};
 }
 
+function finiteIndexScopes(expression) {
+  const stack = [], scopes = [];
+  const tokens = expression.matchAll(/(?<![\p{L}\p{M}\p{Nd}_])(?:sum|product)\s*\(|[(),[\]]/gu);
+  for (const match of tokens) {
+    const [token] = match;
+    const at = match.index;
+    if (token.endsWith('(') || token === '[') {
+      stack.push(token.length > 1 ? {start: at + token.length, commas: []} : null);
+    } else if (token === ',') {
+      stack.at(-1)?.commas.push(at);
+    } else {
+      const scope = stack.pop();
+      if (scope?.commas.length !== 3) continue;
+      const [termEnd, indexEnd] = scope.commas;
+      const name = expression.slice(termEnd + 1, indexEnd).trim();
+      scopes.push({name, start: scope.start, termEnd, indexEnd});
+    }
+  }
+  return scopes;
+}
+
+// The recognition gateway attaches written conditions as ;name=value bindings.
+export function withCalculationBindings(source) {
+  const [formula, ...conditions] = source.split(';').map(part => part.trim());
+  if (!conditions.length) return formula;
+  const bindings = new Map();
+  for (const condition of conditions) {
+    const [name, expression, extra] = condition.split('=').map(part => part.trim());
+    ensure(assignableVariable(name) && expression && extra === undefined && !bindings.has(name), 'invalid_binding');
+    bindings.set(name, expression);
+  }
+  const symbols = /(?<![\p{L}\p{M}\p{Nd}_])[\p{L}][\p{L}\p{M}\p{Nd}_]*/gu;
+  const expanded = new Map(), active = new Set();
+  function substitute(expression) {
+    const scopes = containsFiniteOperator(expression) ? finiteIndexScopes(expression) : [];
+    const result = expression.replace(symbols, (name, at) => {
+      if (!bindings.has(name)) return name;
+      const local = scopes.filter(scope => scope.start <= at && at < scope.indexEnd);
+      if (local.some(scope => scope.name === name)) return name;
+      if (!expanded.has(name)) {
+        ensure(!active.has(name), 'invalid_binding');
+        active.add(name);
+        expanded.set(name, '(' + substitute(bindings.get(name)) + ')');
+        active.delete(name);
+      }
+      const value = expanded.get(name);
+      const names = local.filter(scope => at < scope.termEnd).map(scope => scope.name);
+      ensure(![...value.matchAll(symbols)].some(([symbol]) => names.includes(symbol)), 'invalid_binding');
+      return value;
+    });
+    ensure(result.length <= 400, 'limit');
+    return result;
+  }
+  const labelEnd = formula.indexOf('=') + 1;
+  const result = substitute(formula.slice(labelEnd));
+  ensure(expanded.size, 'invalid_binding');
+  return formula.slice(0, labelEnd) + result;
+}
+
 export async function calculateSelectedFormula({expression: selection, config = {level: 'cas'}, cas = true, memory,
   exact = false, decimalPlaces, latex = false}) {
-  const {label, expression} = namedFormula(selection);
+  const {label, expression} = namedFormula(withCalculationBindings(selection));
   const input = {expression};
   const allowSymbolic = cas && permitsModule(config, 'symbolic');
-  if (exact || decimalPlaces !== undefined) {
+  if (exact || decimalPlaces !== undefined || containsFiniteOperator(expression)) {
     checkKey(config, 'evaluate');
     if (cas) checkKey(config, 'simplify');
     ensure(decimalPlaces === undefined || Number.isInteger(decimalPlaces) && decimalPlaces >= 0 && decimalPlaces <= 14, 'limit');
@@ -884,6 +986,10 @@ async function runOperation(math, operation, input, config, context) {
       ensure(/^[A-Za-z][A-Za-z_]*$/.test(variable) && assignableVariable(variable));
       const original = inputText(input.expression, 400);
       const {label, expression} = operation === 'simplify' ? namedFormula(original) : {expression: original};
+      if (operation === 'simplify' && containsFiniteOperator(expression)) {
+        const result = await simplifySelectedExpression(expression, config, {freeSymbols: !context.closedExpression});
+        return label ? {...result, label, text: label + ' = ' + result.text} : result;
+      }
       const pieces = expression.split('=');
       ensure(pieces.length === 1 || operation === 'solve' && pieces.length === 2);
       const text = pieces.map((piece, index) => expressionPlan(math, piece, config, {

@@ -1,7 +1,7 @@
 import ast
 import hashlib
 import json
-from math import comb
+from math import comb, factorial
 import operator
 import os
 from pathlib import Path
@@ -23,12 +23,21 @@ def dependency_directory():
 
 
 sys.path.insert(0, str(dependency_directory()))
-from sympy import Abs, E, FiniteSet, Integer, Rational, S, Symbol, exp, floor, pi, sign, simplify, solve_poly_system, solveset, together
+from sympy import (
+    Abs, E, FiniteSet, Integer, Rational, S, Symbol,
+    acos, asin, atan, cos, cosh, cot, csc, exp, floor, log, pi, sec, sign,
+    simplify, sin, sinh, solve_poly_system, solveset, tan, tanh, together,
+)
 
 
 RELATION = re.compile(r"(<=|>=|!=|=|<|>)")
 INEQUALITIES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 CONSTANTS = {"e": E, "pi": pi, "π": pi}
+NUMERIC_FUNCTIONS = {
+    "sin": sin, "cos": cos, "tan": tan, "sec": sec, "csc": csc, "cot": cot,
+    "sinh": sinh, "cosh": cosh, "tanh": tanh, "asin": asin, "acos": acos,
+    "atan": atan, "ln": log, "log": log,
+}
 
 
 def algebra_expression(source, symbols, guards, resolve_name=None):
@@ -37,7 +46,13 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
     if len(list(ast.walk(tree))) > 100:
         raise ValueError("Condition expression too large")
 
-    def visit(node, power_depth=0):
+    terms_remaining = 128
+
+    def visit(node, power_depth=0, indices=None):
+        nonlocal terms_remaining
+        def child(part):
+            return visit(part, power_depth, indices)
+
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
             power_depth += 1
             if power_depth > 2:
@@ -48,6 +63,8 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
                 return Rational(literal)
         if isinstance(node, ast.Name):
             name = ast.get_source_segment(source, node)
+            if indices and name in indices:
+                return indices[name]
             if name in CONSTANTS:
                 return CONSTANTS[name]
             if name != "i" and re.fullmatch(r"[^\W\d]\w{0,11}", name):
@@ -55,17 +72,52 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
                     return resolve_name(name)
                 return symbols.setdefault(name, Symbol(name, real=True))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-            value = visit(node.operand, power_depth)
+            value = child(node.operand)
             return -value if isinstance(node.op, ast.USub) else value
         if (resolve_name is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
                 node.func.id == "binom" and len(node.args) == 2 and not node.keywords):
-            n, k = (visit(arg, power_depth) for arg in node.args)
+            n, k = map(child, node.args)
             if n.is_Integer and k.is_Integer and 0 <= k <= n <= 10000:
                 return Integer(comb(int(n), int(k)))
             raise ValueError("Unsupported binomial arguments")
+        if (resolve_name is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
+                node.func.id in {"sum", "product"} and len(node.args) == 4 and not node.keywords):
+            term, index, lower, upper = node.args
+            if not isinstance(index, ast.Name):
+                raise ValueError("Invalid sum or product index")
+            first, last = child(lower), child(upper)
+            if not (first.is_Integer and last.is_Integer and max(abs(first), abs(last)) <= 10000):
+                raise ValueError("Sum and product limits must be bounded integers")
+            terms_remaining -= max(0, int(last - first + 1))
+            if terms_remaining < 0:
+                raise ValueError("Sum and product term limit")
+            adding = node.func.id == "sum"
+            result = Integer(0 if adding else 1)
+            scope = dict(indices or {})
+            name = ast.get_source_segment(source, index)
+            for value in range(int(first), int(last) + 1):
+                scope[name] = Integer(value)
+                item = visit(term, power_depth, scope)
+                result = result + item if adding else result * item
+            return result
+        if (resolve_name is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
+                node.func.id == "factorial" and len(node.args) == 1 and not node.keywords):
+            value = child(node.args[0])
+            if value.is_Integer and 0 <= value <= 170:
+                return Integer(factorial(int(value)))
+            raise ValueError("Unsupported factorial argument")
+        if (resolve_name is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
+                node.func.id in NUMERIC_FUNCTIONS and not node.keywords and
+                (len(node.args) == 1 or node.func.id == "log" and len(node.args) == 2)):
+            values = tuple(map(child, node.args))
+            if node.func.id in {"log", "ln"}:
+                if values[0].is_positive is not True or len(values) == 2 and (
+                        values[1].is_positive is not True or (values[1] - 1).is_zero is not False):
+                    raise ValueError("Unsupported logarithm argument")
+            return NUMERIC_FUNCTIONS[node.func.id](*values)
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
                 node.func.id in {"sqrt", "abs", "exp"} and len(node.args) == 1 and not node.keywords):
-            value = visit(node.args[0], power_depth)
+            value = child(node.args[0])
             if node.func.id == "abs":
                 return Abs(value)
             if node.func.id == "exp":
@@ -75,7 +127,7 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
             guards.append((value, ">="))
             return value ** Rational(1, 2)
         if isinstance(node, ast.BinOp):
-            left, right = visit(node.left, power_depth), visit(node.right, power_depth)
+            left, right = child(node.left), child(node.right)
             if isinstance(node.op, ast.Add):
                 return left + right
             if isinstance(node.op, ast.Sub):
