@@ -210,7 +210,7 @@ def is_fraction_assembly(text, rows):
         return False
 
 
-def answer_reading(content, box_ids, field_count, calculation=False, option_ids=()):
+def answer_reading(content, box_ids, field_count, calculation=False, option_ids=(), *, keep_separate=False):
     reading = answer_object(content)
     if reading.get("type") == "json_object":
         reading.pop("type")
@@ -250,7 +250,7 @@ def answer_reading(content, box_ids, field_count, calculation=False, option_ids=
     observed = items
     if marked.strip():
         exact = next((item for item in items if item["text"] == marked.strip()), None)
-        if field_count == 1 or exact and sum(map(len, exact["rows"])) >= field_count or not items:
+        if not keep_separate or field_count == 1 or exact and sum(map(len, exact["rows"])) >= field_count or not items:
             items = [exact or {"text": marked.strip(), "rows": []}]
     elif "preferred" in reading:
         preferred = reading["preferred"]
@@ -990,7 +990,9 @@ class Provider:
             trace["reading"] = reading
         box_ids = {box[0] for box in boxes}
         option_ids = choice_spec[1] if choice_spec else ()
-        in_blanks, candidates = answer_reading(reading, box_ids, len(empty), read_conditions, option_ids)
+        in_blanks, candidates = answer_reading(
+            reading, box_ids, len(empty), read_conditions, option_ids, keep_separate=bool(dropdowns),
+        )
         component_answer = written_vector_component(component, in_blanks, candidates) if component else ""
         original = grouped_pair(candidates) if staggered else ()
         guide_conflict = guides_may_contain_fragments(in_blanks, candidates, field_rows)
@@ -1023,7 +1025,9 @@ class Provider:
                 trace["review"] = review
             rejected_parts = {component_expression(cell) for item in candidates if sum(map(len, item["rows"])) > 1
                               for row in item["rows"] for cell in row} if missing_component else ()
-            in_blanks, candidates = answer_reading(review, box_ids, len(empty), read_conditions, option_ids)
+            in_blanks, candidates = answer_reading(
+                review, box_ids, len(empty), read_conditions, option_ids, keep_separate=bool(dropdowns),
+            )
             if component:
                 component_answer = written_vector_component(component, in_blanks, candidates, rejected_parts)
             if guides_may_contain_fragments(in_blanks, candidates, field_rows):
