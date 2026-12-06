@@ -256,6 +256,63 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.deepEqual(await fill(choiceReplacement, chosen.snapshot, true, partial), { conflicts: ["s1"] });
         assert.equal((await fill(choiceReplacement, chosen.snapshot, true, { ...partial, overwriteIds: ["s1"] })).filled, 1);
         assert.equal(await page.evaluate(() => window.reviewGraded), 0);
+        await page.setContent('<div id="step-dropdown">Range <div id="lower"><span></span></div> to <div id="upper"><span></span></div><button disabled>Submit</button></div>');
+        await page.addScriptTag({ content: `window.academyQuestion = ${academyQuestion.toString()}` });
+        await page.evaluate(() => {
+            const button = document.querySelector("button");
+            button.onclick = () => { window.dropdownGraded++; };
+            window.dropdownGraded = 0;
+            const selects = ["lower", "upper"].map((id, i) => {
+                const element = document.getElementById(id);
+                const frame = element.firstElementChild;
+                frame.style.cssText = "display:inline-block;width:50px;height:20px";
+                const labels = i ? ["$2.75$", "$3.00$"] : ["$1.00$", "$1.73$"];
+                const select = {
+                    element, frame, config: { id, options: labels }, selected: -1, locked: false,
+                    getSelectedIndex() { return this.selected; },
+                    reset() { this.selected = -1; this.frame.textContent = ""; },
+                    onSelect() { button.disabled = selects.some(control => control.selected === -1); },
+                    options: labels.map((label, index) => {
+                        const option = document.createElement("div");
+                        option.index = index;
+                        option.hidden = true;
+                        option.textContent = label;
+                        option.onmousedown = () => { select.selected = index; frame.textContent = label; select.onSelect(); };
+                        element.appendChild(option);
+                        return option;
+                    }),
+                };
+                return select;
+            });
+            window.dropdowns = selects;
+            window.studentLesson = { step: { id: "dropdown", questionWidget: {
+                body: { selects }, submitButton: button,
+                getStudentAnswer() {
+                    if (window.dynamicDropdown) return { inputAnswers: selects.map(s => ({ inputId: s.config.id, selectedIndex: s.selected })) };
+                    return { selectedOptions: window.disagreeDropdown ? [] : selects.map(s => s.selected).filter(i => i !== -1) };
+                },
+            } } };
+        });
+        const dropdownFlags = { partial: true, dropdown: true };
+        const bindDropdown = () => page.evaluate(flags => window.academyQuestion(null, [], false, flags), dropdownFlags);
+        const dropdown = await bindDropdown();
+        assert.ok(dropdown.snapshot, dropdown.error);
+        assert.equal(dropdown.snapshot.context.fields[0].format, "dropdown");
+        assert.deepEqual(dropdown.snapshot.context.fields[0].optionLabels, ["$1.00$", "$1.73$"]);
+        assert.deepEqual(dropdown.fieldBoxes.map(box => box.width), [50, 50]);
+        const targets = [{id:"s1",value:"o2"},{id:"s2",value:"o1"}];
+        await page.evaluate(() => { window.dropdowns[0].config.options[0] = "$9.00$"; });
+        assert.match((await fill(targets, dropdown.snapshot, true, dropdownFlags)).error, /发生了变化/);
+        await page.evaluate(() => { window.dropdowns[0].config.options[0] = "$1.00$"; window.disagreeDropdown = true; });
+        assert.match((await fill(targets, dropdown.snapshot, true, dropdownFlags)).error, /未确认/);
+        assert.deepEqual(await page.evaluate(() => window.dropdowns.map(s => s.getSelectedIndex())), [-1,-1]);
+        await page.evaluate(() => { window.disagreeDropdown = false; window.dynamicDropdown = true; });
+        const dynamic = await bindDropdown();
+        assert.equal((await fill(targets, dynamic.snapshot, true, dropdownFlags)).filled, 2);
+        assert.deepEqual(await page.evaluate(() => window.dropdowns.map(s => s.getSelectedIndex())), [1,0]);
+        const bothChosen = await bindDropdown();
+        assert.deepEqual(await fill([{id:"s1",value:"o1"}], bothChosen.snapshot, true, dropdownFlags), {conflicts:["s1"]});
+        assert.equal(await page.evaluate(() => window.dropdownGraded), 0);
         await page.route("https://mathacademy.com/tasks/test/multisteps/1", route => route.fulfill({
             contentType: "text/html",
             body: '<style>.mq-editable-field { min-width:24px; min-height:20px }</style><div id="step-1">Shared exercise information</div><div id="step-3" style="display:grid;grid-template-columns:80px 80px"><span class="mq-editable-field" style="grid-area:2/2"></span><span class="mq-editable-field" style="grid-area:1/1"></span><span class="mq-editable-field" style="grid-area:2/1"></span><div class="submitButton disabledButton">Submit</div></div>',

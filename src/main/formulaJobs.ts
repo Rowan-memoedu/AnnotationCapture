@@ -112,6 +112,11 @@ export class FormulaJobs {
     ): PreparedFormula {
         const startedAt = Date.now();
         const useCalculator = calculatorOutput(format);
+        const multiple =
+            useCalculator ||
+            format === "latex" ||
+            format === "markdown" ||
+            format === "inlineMath";
         if (useCalculator) void warmWhiteboardCalculator().catch(() => {});
         const controller = new AbortController();
         const requestStart = performance.now();
@@ -127,6 +132,8 @@ export class FormulaJobs {
                     : format === "mathAcademy"
                       ? "latex"
                       : format,
+                undefined,
+                multiple,
             )
             .finally(() => {
                 prepared.requestMs = Math.round(
@@ -193,11 +200,18 @@ export class FormulaJobs {
                     return result;
                 }
                 try {
-                    result.latex = await calculateWhiteboardFormula(
-                        recognized.latex,
-                        format !== "calculator",
-                        decimalPlaces,
-                    );
+                    result.latex = (
+                        await Promise.all(
+                            (recognized.formulas ?? [recognized.latex]).map(
+                                (formula) =>
+                                    calculateWhiteboardFormula(
+                                        formula,
+                                        format !== "calculator",
+                                        decimalPlaces,
+                                    ),
+                            ),
+                        )
+                    ).join("\n");
                 } catch (error) {
                     result.status = "review";
                     result.message =

@@ -341,7 +341,8 @@ export class AnnotationAuth {
                 typeof value !== "string" ||
                 !value.trim() ||
                 value.length > 2048 ||
-                (field.format === "choice" && !field.options?.includes(value))
+                ((field.format === "choice" || field.format === "dropdown") &&
+                    !field.options?.includes(value))
             )
                 throw Error("识别结果与网页控件不匹配");
             remaining.delete(field.id);
@@ -363,7 +364,13 @@ export class AnnotationAuth {
         if (!this.config.session()) return null;
         const provider = this.config.public?.().ocrProvider;
         return {
-            recognize: async (png, signal, outputFormat = "latex", mode) => {
+            recognize: async (
+                png,
+                signal,
+                outputFormat = "latex",
+                mode,
+                multipleFormulas,
+            ) => {
                 const session = this.config.session();
                 if (!session) throw new Error("请先使用邀请码登录");
                 const sharedFormula =
@@ -388,6 +395,7 @@ export class AnnotationAuth {
                             provider: sharedFormula ? undefined : provider,
                             formulaMode:
                                 mode ?? (sharedFormula ? "shared" : undefined),
+                            ...(multipleFormulas ? { multipleFormulas } : {}),
                         }),
                         signal,
                         redirect: "error",
@@ -414,6 +422,7 @@ export class AnnotationAuth {
                 const value = (await response.json()) as {
                     provider?: OcrProvider;
                     latex: string;
+                    formulas?: unknown;
                     prefixLatex?: string;
                     suffixLatex?: string;
                     calculation?: string;
@@ -433,6 +442,22 @@ export class AnnotationAuth {
                     (mode && typeof value.prefixLatex !== "string")
                 )
                     throw new Error("识别服务返回无效数据");
+                const formulas =
+                    multipleFormulas &&
+                    Array.isArray(value.formulas) &&
+                    value.formulas.length >= 1 &&
+                    value.formulas.length <= 12 &&
+                    value.formulas.every((entry) => typeof entry === "string")
+                        ? value.formulas.map((entry) =>
+                              normalizeOutput(entry, outputFormat),
+                          )
+                        : undefined;
+                if (
+                    multipleFormulas &&
+                    value.formulas !== undefined &&
+                    !formulas
+                )
+                    throw new Error("识别服务返回的公式列表无效");
                 this.state = {
                     ...this.state,
                     verified: true,
@@ -442,13 +467,15 @@ export class AnnotationAuth {
                 this.changed();
                 return {
                     latex:
-                        mode && !value.latex
+                        formulas?.join("\n") ??
+                        (mode && !value.latex
                             ? ""
                             : normalizeOutput(
                                   value.latex,
                                   outputFormat,
                                   value.detectedType,
-                              ),
+                              )),
+                    ...(formulas ? { formulas } : {}),
                     model: value.model,
                     ...(mode ? { prefixLatex: value.prefixLatex } : {}),
                     ...(mode === "completion" &&

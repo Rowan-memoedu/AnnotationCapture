@@ -188,6 +188,10 @@ def round_choice_value(value, decimal_places):
 
 def match_numeric_choice(expression, bindings, options, decimal_places):
     values = numeric_components(expression, bindings)
+    return match_choice_values(values, options, decimal_places)
+
+
+def match_choice_values(values, options, decimal_places):
     places = decimal_places if isinstance(decimal_places, list) else [decimal_places] * len(values)
     if len(places) != len(values):
         return None
@@ -208,10 +212,35 @@ def match_numeric_choice(expression, bindings, options, decimal_places):
     return None
 
 
+def match_dropdown_values(entries, fields):
+    results = []
+    for entry in entries:
+        matches = {}
+        try:
+            values = numeric_components(entry["expression"], entry["bindings"])
+        except (ValueError, SyntaxError, ZeroDivisionError):
+            results.append(matches)
+            continue
+        for field, spec in fields.items():
+            try:
+                match = match_choice_values(values, spec["options"], spec["decimal_places"])
+            except (ValueError, SyntaxError, ZeroDivisionError):
+                continue
+            if match:
+                matches[field] = match["option"]
+        results.append(matches)
+    return results
+
+
 if __name__ == "__main__":
     try:
         request = json.loads(sys.stdin.read())
-        result = solve_conditions(request) if isinstance(request, list) else match_numeric_choice(**request)
+        if isinstance(request, list):
+            result = solve_conditions(request)
+        elif request.get("operation") == "dropdowns":
+            result = match_dropdown_values(request["entries"], request["fields"])
+        else:
+            result = match_numeric_choice(**request)
         print(json.dumps(result))
     except Exception:
         # A rejected condition is a normal review outcome. Do not echo handwritten input.

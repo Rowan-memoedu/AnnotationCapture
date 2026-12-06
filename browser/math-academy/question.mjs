@@ -71,12 +71,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const MQ = window.MathQuill?.getInterface(2);
         const controls = [];
         const marks = new Map();
-        function add(el, format, read, write, options) {
+        function add(el, format, read, write, options, optionLabels, box = el) {
             const id = `s${controls.length + 1}`;
-            controls.push({ id, format, read, write, options, el });
+            controls.push({ id, format, read, write, options, optionLabels, el, box });
             marks.set(el, `[[${id}]]`);
         }
         const choice = quiz ? root : root.querySelector(".questionWidget-choicesTable");
+        let checkDropdownAnswers;
         if (Array.isArray(pending.freeResponseAnswers)) {
             const nodes = root.querySelectorAll(
                 '.mq-editable-field, input:not([type]), input[type="text"], input[type="number"], textarea',
@@ -127,6 +128,56 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 controls.map((control, i) => part ? editors[i].getLatex(true) : control.read()),
             ))
                 throw Error("网页当前答案与可见控件不一致，请稍后重试");
+        } else if (options.dropdown && Array.isArray(widget.body?.selects) &&
+                (Array.isArray(pending.selectedOptions) || Array.isArray(pending.inputAnswers))) {
+            const selects = widget.body.selects;
+            const dynamic = Array.isArray(pending.inputAnswers);
+            const byId = new Map(selects.map(select => [select.config?.id, select]));
+            const active = dynamic ? pending.inputAnswers.map(entry => byId.get(entry.inputId)) : selects;
+            if (active.some(select => !select || typeof select.getSelectedIndex !== "function") ||
+                new Set(active).size !== active.length)
+                throw Error("下拉框与网页答案无法对应");
+            checkDropdownAnswers = () => {
+                if (widget.body.selects !== selects) return false;
+                const reported = answer();
+                if (dynamic)
+                    return Array.isArray(reported.inputAnswers) && reported.inputAnswers.length === active.length &&
+                        reported.inputAnswers.every((entry, i) => entry.inputId === active[i].config.id &&
+                            entry.selectedIndex === active[i].getSelectedIndex());
+                const indexes = selects.map(select => select.getSelectedIndex()).filter(index => index !== -1);
+                return Array.isArray(reported.selectedOptions) && reported.selectedOptions.length === indexes.length &&
+                    reported.selectedOptions.every((index, i) => index === indexes[i]);
+            };
+            if (!checkDropdownAnswers()) throw Error("网页下拉答案与控件不一致");
+            for (const select of active) {
+                if (select.locked) continue;
+                const { element, frame } = select;
+                const labels = select.config?.options;
+                if (!root.contains(element) || !element.contains(frame) || !visible(frame) ||
+                    !Array.isArray(labels) || labels.length < 2 || labels.length > 32 ||
+                    labels.some(label => typeof label !== "string" || !label.trim() || label.length > 512) ||
+                    !Array.isArray(select.options) || select.options.length !== labels.length ||
+                    select.options.some((option, index) => option?.index !== index || typeof option.onmousedown !== "function") ||
+                    typeof select.reset !== "function" || typeof select.onSelect !== "function")
+                    throw Error("网页下拉框尚未完整加载");
+                const ids = labels.map((_, i) => `o${i + 1}`);
+                add(element, "dropdown", () => {
+                    const index = select.getSelectedIndex();
+                    if (index === -1) return "";
+                    if (!ids[index]) throw Error("下拉框返回了未知的选项");
+                    return ids[index];
+                }, value => {
+                    if (select.locked || !visible(frame)) throw Error("网页下拉框已经停用");
+                    if (value === "") {
+                        select.reset();
+                        select.onSelect(select);
+                    } else {
+                        select.options[ids.indexOf(value)].dispatchEvent(
+                            new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+                        );
+                    }
+                }, ids, labels.slice(), frame);
+            }
         } else if (choice && "selectedChoice" in pending) {
             const letters = new Map();
             for (const el of choice.querySelectorAll(
@@ -229,11 +280,12 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             .replace(/ *\n */g, "\n")
             .replace(/\n+/g, "\n")
             .trim();
-        const fields = controls.map(({ id, format, read, options }) => ({
+        const fields = controls.map(({ id, format, read, options, optionLabels }) => ({
             id,
             format,
             current: read(),
             ...(options ? { options } : {}),
+            ...(optionLabels ? { optionLabels } : {}),
         }));
         if (
             !question ||
@@ -251,7 +303,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 throw Error("这道题的答题框已经填好");
             const empty = controls.filter(c => c.format !== "choice" && (options.partial || !c.read()));
             if (empty.length > 0) {
-                const boxes = empty.map(c => c.el.getBoundingClientRect());
+                const boxes = empty.map(c => c.box.getBoundingClientRect());
                 const fieldBoxes = boxes.map((b,i) => ({id: empty[i].id, x: b.left, y: b.top, width: b.width, height: b.height}));
                 const viewport = {width: window.innerWidth, height: window.innerHeight};
                 if (options.partial) return { snapshot, fieldBoxes, viewport };
@@ -287,7 +339,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     old.id !== f.id ||
                     old.current !== f.current ||
                     old.format !== f.format ||
-                    String(old.options) !== String(f.options)
+                    JSON.stringify(old.options) !== JSON.stringify(f.options) ||
+                    JSON.stringify(old.optionLabels) !== JSON.stringify(f.optionLabels)
                 );
             })
         )
@@ -324,7 +377,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     Array.from(v).some((char) => char.charCodeAt(0) < 32)
                 )
                     throw Error("识别结果的控件标识或内容无效");
-                if (c.format === "choice" && !c.options.includes(v))
+                if (c.options && !c.options.includes(v))
                     throw Error("识别结果没有对应选项");
                 let value = v;
                 if (c.format === "latex") {
@@ -400,6 +453,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     values,
                     controls.map((c, i) => part ? editors[i].getLatex(true) : c.read()),
                 )) return false;
+                if (checkDropdownAnswers && !checkDropdownAnswers()) return false;
                 readback = confirmed;
                 return true;
             };

@@ -19,6 +19,7 @@ async function execute(message) {
     if (message.action === "bind") {
         binding = undefined;
         const partial = message.partial === true;
+        const dropdown = message.dropdown === true;
         const win = await chrome.windows.get(tab.windowId);
         const p = message.point;
         if (
@@ -34,7 +35,7 @@ async function execute(message) {
             target: { tabId: tab.id },
             world: "MAIN",
             func: site.question,
-            args: [null, [], false, { partial }],
+            args: [null, [], false, { partial, dropdown }],
         }), chrome.tabs.getZoom(tab.id)]);
         const [frame] = frames;
         if (!frame?.result?.snapshot)
@@ -47,6 +48,7 @@ async function execute(message) {
             siteId: site.id,
             snapshot: frame.result.snapshot,
             partial,
+            dropdown,
         };
         const {viewport, fieldBoxes} = frame.result;
         const inset = viewport ? Math.max(0, (win.width - viewport.width * zoom) / 2) : 0;
@@ -83,7 +85,7 @@ async function execute(message) {
             binding.snapshot,
             message.answers,
             message.detailed === true,
-            { partial: binding.partial, overwriteIds: message.overwriteIds },
+            { partial: binding.partial, dropdown: binding.dropdown, overwriteIds: message.overwriteIds },
         ],
     });
     if (frame?.result?.conflicts?.length) return frame.result;

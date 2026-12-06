@@ -29,8 +29,10 @@ async function main() {
     try {
         await browser.route("https://**/*", route => {
             if (new URL(route.request().url()).host === "www.mathacademy.com") {
-                return route.fulfill({ contentType: "text/html", body:
-                    '<div id="step-current">A <input> B <input value="0"> C <input><button disabled>Submit</button></div>' });
+                const dropdown = new URL(route.request().url()).pathname.endsWith("/dropdown-fixture");
+                return route.fulfill({ contentType: "text/html", body: dropdown
+                    ? '<div id="step-dropdown">Answer <span id="dropdown"><i style="display:inline-block;width:50px;height:20px"></i></span><button disabled>Submit</button></div>'
+                    : '<div id="step-current">A <input> B <input value="0"> C <input><button disabled>Submit</button></div>' });
             }
             return route.abort();
         });
@@ -69,9 +71,35 @@ async function main() {
         assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","0","5"]);
         assert.equal((await bridge.fill(filled, replacement, ["s2"])).filled, 1);
         assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","8","5"]);
-        await page.goto("https://www.mathacademy.com/tasks/another-fixture");
+        await page.goto("https://www.mathacademy.com/tasks/dropdown-fixture");
         await assert.rejects(bridge.fill(binding, [{id:"s1",value:"7"}]));
-        console.log("Mac native messaging verified: extension, multi-field readback, occupied field, stale document and manual grading");
+        await page.evaluate(() => {
+            const element = document.querySelector("#dropdown"), frame = element.firstElementChild;
+            const select = {
+                element, frame, locked:false, selected:-1, config:{ options:["$1.5$", "$2.5$"] },
+                getSelectedIndex() { return this.selected; },
+                reset() { this.selected = -1; frame.textContent = ""; },
+                onSelect() {},
+            };
+            select.options = select.config.options.map((label, index) => {
+                const el = document.createElement("span");
+                el.index = index;
+                el.hidden = true;
+                el.onmousedown = () => { select.selected = index; frame.textContent = label; select.onSelect(); };
+                element.appendChild(el);
+                return el;
+            });
+            window.studentLesson = { step:{ id:"dropdown", questionWidget:{
+                body:{ selects:[select] },
+                submitButton:document.querySelector("button"),
+                getStudentAnswer:()=>({ selectedOptions:select.selected === -1 ? [] : [select.selected] }),
+            } } };
+        });
+        const dropdown = await bridge.bind(point);
+        assert.deepEqual(dropdown.context.fields[0].optionLabels, ["$1.5$", "$2.5$"]);
+        assert.equal((await bridge.fill(dropdown, [{id:"s1",value:"o2"}])).filled, 1);
+        assert.equal(await page.locator("#dropdown i").textContent(), "$2.5$");
+        console.log("Mac native messaging verified: extension, Math Academy dropdowns, multi-field readback, occupied field, stale document and manual grading");
     } finally {
         await browser.close();
         bridge.close();

@@ -151,6 +151,56 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
         self.assertEqual(self.request("/answer-fields", payload, token)[0], 400)
 
+    def test_two_dropdown_formulas_match_independently_in_opposite_order_to_the_fields(self):
+        token = self.login()
+        lower, upper = "sqrt(3)", r"\frac{11}{4}"
+        context = {"question": "Report the upper endpoint [[s1]] and lower endpoint [[s2]].",
+                   "fields": [
+                       {"id": "s1", "format": "dropdown", "current": "",
+                        "options": ["o1", "o2"], "optionLabels": ["$2.75$", "$2.50$"]},
+                       {"id": "s2", "format": "dropdown", "current": "",
+                        "options": ["o1", "o2"], "optionLabels": ["$1.42$", "$1.73$"]},
+                   ]}
+        grouped = handwritten(candidates=[{"text": lower + r"\quad " + upper, "rows": [[lower, upper]]}])
+        payload = {"png": png(), "context": context, "includeCalculation": True}
+        merged = lower + r"\times " + upper
+        self.upstream.replies = map(json.dumps, (
+            handwritten(candidates=[{"text": merged, "rows": [[merged]]}]), grouped,
+        ))
+        status, response = self.request("/answer-fields", payload, token, timeout=15)
+        self.assertEqual((status, response["status"]), (200, "ready"))
+        self.assertEqual(response["answers"], [{"id": "s1", "value": "o1"}, {"id": "s2", "value": "o2"}])
+        self.assertEqual(len(self.upstream.requests), 2)
+
+        for field in context["fields"]:
+            field["optionLabels"] = ["$1.73$", "$2.75$"]
+        self.upstream.replies = iter([json.dumps(grouped)])
+        self.assertEqual(self.request("/answer-fields", payload, token, timeout=15)[1]["status"], "clarify")
+        self.upstream.replies = iter([json.dumps(handwritten(
+            in_blanks={"s1": upper, "s2": lower}, candidates=grouped["candidates"]))])
+        payload["fieldBoxes"] = [["s1", 20, 110, 240, 230], ["s2", 360, 110, 580, 230]]
+        self.assertEqual(self.request("/answer-fields", payload, token, timeout=15)[1]["answers"],
+                         [{"id": "s1", "value": "o2"}, {"id": "s2", "value": "o1"}])
+        self.upstream.replies = iter([json.dumps(handwritten(in_blanks={"s1": "2.750", "s2": "1.73"}))])
+        self.assertEqual(self.request("/answer-fields", {**payload, "includeCalculation": False}, token)[1]["answers"],
+                         [{"id": "s1", "value": "o2"}, {"id": "s2", "value": "o1"}])
+
+    def test_shared_selection_separates_two_formulas_and_their_conditions(self):
+        token = self.login()
+        raw = {"formulas": [{"latex": "a+1", "conditions": ["a=2"]},
+                            {"latex": "a+1", "conditions": ["a=7"]}]}
+        self.upstream.replies = iter([json.dumps(raw), json.dumps(raw)])
+        payload = {"png": png(), "formulaMode": "shared", "multipleFormulas": True}
+        status, response = self.request("/recognize", {**payload, "outputFormat": "calculator"}, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(response["formulas"], ["a+1;a=2", "a+1;a=7"])
+        self.assertEqual(response["latex"], "a+1;a=2\na+1;a=7")
+        self.assertEqual(len(self.upstream.requests), 1)
+        status, response = self.request("/recognize", payload, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(response["formulas"], [
+            r"\begin{gathered}a+1\\a=2\end{gathered}", r"\begin{gathered}a+1\\a=7\end{gathered}"])
+
     def test_explicit_fields_can_replace_an_answer_and_leave_other_blanks_untouched(self):
         token = self.login()
         context = {"question": "x = [[s1]], y = [[s2]], z = [[s3]]",

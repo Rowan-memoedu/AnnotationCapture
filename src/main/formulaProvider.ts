@@ -2,6 +2,7 @@ import type { InkRecognitionMode, OutputFormat } from "../../lib/annotation";
 
 export type Recognition = {
     latex: string;
+    formulas?: string[];
     prefixLatex?: string;
     suffixLatex?: string;
     calculation?: string;
@@ -16,6 +17,7 @@ export type FormulaProvider = {
         signal: AbortSignal,
         outputFormat?: OutputFormat,
         mode?: InkRecognitionMode,
+        multipleFormulas?: boolean,
     ) => Promise<Recognition>;
 };
 

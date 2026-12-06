@@ -12,9 +12,10 @@ export type WebQuestionContext = {
     targetIds?: string[];
     fields: {
         id: string;
-        format: "latex" | "text" | "choice";
+        format: "latex" | "text" | "choice" | "dropdown";
         current: string;
         options?: string[];
+        optionLabels?: string[];
     }[];
 };
 export function webAnswerFieldTargets(context: WebQuestionContext) {
