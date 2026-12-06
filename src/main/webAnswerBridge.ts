@@ -241,7 +241,7 @@ export class WebAnswerBridge {
             [...this.peers].map(async (peer) => {
                 const r = await this.send<Omit<WebAnswerTarget, "peer">>(
                     peer,
-                    { action: "bind", point, partial: true },
+                    { action: "bind", point, partial: true, dropdown: true },
                     1400,
                 );
                 if (

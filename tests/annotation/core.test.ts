@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -372,6 +372,33 @@ describe("formula task boundaries", () => {
         expect(provider.recognize).toHaveBeenCalledTimes(1);
         expect(writes).toEqual(["x^2+1=0"]);
         expect(job.status).toBe("copied");
+    });
+    it("uses a fresh substitution scope for each recognized expression", async () => {
+        vi.stubEnv(
+            "ANNOTATION_CALCULATOR_ROOT",
+            resolve("scripts/build-inputs/calculator"),
+        );
+        try {
+            const formulas = ["a+1;a=2", "a+1;a=7"];
+            const recognize = vi.fn<FormulaProvider["recognize"]>(async () => ({
+                latex: formulas.join("\n"),
+                formulas,
+                model: "fixture",
+            }));
+            const { jobs, create, writes } = await setup({ recognize });
+            const job = await create("calculatorCas");
+            await jobs.run(job.id);
+            expect(recognize.mock.calls[0]?.slice(2)).toEqual([
+                "calculator",
+                undefined,
+                true,
+            ]);
+            expect(job.recognizedLatex).toBe(formulas.join("\n"));
+            expect(job.status).toBe("copied");
+            expect(writes).toEqual(["3\n8"]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
     it("does not overwrite a clipboard changed while recognition is running", async () => {
         let resolve!: (value: { latex: string; model: string }) => void;
