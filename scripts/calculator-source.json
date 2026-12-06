@@ -1,7 +1,7 @@
 {
-  "commit": "66a16aee0f46f81a6bb05ceffc858cb5cf75d8d0",
+  "commit": "52537bdf58d7fb2456572a0ada5b61e32855c754",
   "files": {
-    "calculator-engine.js": "cd33e78e3b327d04373e14eca2a322eccb14631322114d0db5493de1d0859ba1",
+    "calculator-engine.js": "4be63ea29423211965995d6da6f96d074e78e29261c21a09febbafd675006d2f",
     "calculator-policy.js": "a17d1c7598b41e90b8069fb1781da006896555796dd2eeb5c51e23d8cead15af",
     "vendor/calculator/advanced.mjs": "5e846486c25815c725a497d351a8e3fc6e920a993f92fd769228c1d28039153d",
     "vendor/calculator/advanced.mjs.LEGAL.txt": "e227a4ca4cb66de4627634704f6ed7529baa8c4fd9871b70c6d65305429d4884",

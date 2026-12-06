@@ -15,7 +15,7 @@
 
 ## 构建输入
 
-桌面打包从 `scripts/build-inputs/calculator/` 读取计算器资源，逐文件核对 `scripts/calculator-source.json` 的 SHA-256。更新计算器时，从指定的 GraspMemoEdu 提交同步清单内的资源和许可证，再一起更新提交号及哈希。当前这组文件与公开的 AnnotationCapture 0.10.25 Windows 安装包逐字节一致。独立白板沿用 GraspMemoEdu 提交 `40d7ee0d692e1f0355e308c74a6d83e02bc875c2` 中的打包脚本，副本在 `scripts/build-inputs/bundle_whiteboard.py`。修改白板打包规则并影响交付字节时，同步更新 `package.json` 的产品版本并执行白板构建验收。
+桌面打包从 `scripts/build-inputs/calculator/` 读取计算器资源，逐文件核对 `scripts/calculator-source.json` 的 SHA-256。更新计算器时，从指定的 GraspMemoEdu 提交同步清单内的资源和许可证，再一起更新提交号及哈希。Windows 和 macOS 包均使用该提交的资源。独立白板沿用 GraspMemoEdu 提交 `40d7ee0d692e1f0355e308c74a6d83e02bc875c2` 中的打包脚本，副本在 `scripts/build-inputs/bundle_whiteboard.py`。修改白板打包规则并影响交付字节时，同步更新 `package.json` 的产品版本并执行白板构建验收。
 
 ## Mac 本机验收
 

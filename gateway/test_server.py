@@ -468,6 +468,45 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("1.490", result["message"])
         self.assertNotIn("answers", result)
 
+    def test_finite_operators_keep_bound_indices_and_distant_conditions_separate(self):
+        token = self.login()
+        expression = r"\sum_{i=0}^{3} \frac{a^i}{e^a i!}"
+        self.upstream.content = json.dumps({
+            "formulas": [{"latex": expression, "conditions": ["a=8"]}],
+        })
+        payload = {"png": png(), "outputFormat": "calculator", "formulaMode": "shared", "multipleFormulas": True}
+        status, recognized = self.request("/recognize", payload, token, timeout=15)
+        self.assertEqual(status, 200)
+        self.assertEqual(recognized["latex"], "sum(((a^(i))/(e^(a)*factorial(i))),i,0,3);a=8")
+        self.assertEqual(calculator_notation(r"2\sum^4_{k=1}k^2+1"), "2*sum(k^(2),k,1,4)+1")
+        self.assertEqual(calculator_notation(r"\prod_{k=1}^3{k+1}+2"), "product(k+1,k,1,3)+2")
+        self.assertEqual(calculator_notation(r"(\frac{1}{2}+1)!"), "factorial((((1)/(2))+1))")
+        with self.assertRaises(ValueError):
+            calculator_notation(r"\sum_{i=0}^3")
+
+        question = ("Evaluate the expression. Round to $3$ decimal places.\n[[s1]]\n"
+                    "<row><cell>a</cell><cell>$0.042$</cell></row>\n"
+                    "<row><cell>b</cell><cell>$0.043$</cell></row>")
+        fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}]
+        payload = {"png": png(), "context": {"question": question, "fields": fields}, "includeCalculation": True}
+        self.upstream.content = json.dumps(handwritten(candidates=[
+            {"text": expression, "rows": []}, {"text": "a=8", "rows": []}, {"text": "i=9", "rows": []},
+        ]))
+        status, result = self.request("/answer-fields", payload, token, timeout=20)
+        self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+            {"id": "s1", "value": "a", "computedValue": "0.042"},
+        ]}))
+
+        self.upstream.content = json.dumps(handwritten(
+            r"\sum_{k=1}^{2} {\sin(\frac{k\pi}{4})}",
+        ))
+        question = question.replace("0.042", "1.707").replace("0.043", "1.708")
+        payload["context"]["question"] = question
+        status, result = self.request("/answer-fields", payload, token, timeout=20)
+        self.assertEqual((status, result), (200, {"status": "ready", "answers": [
+            {"id": "s1", "value": "a", "computedValue": "1.707"},
+        ]}))
+
     def test_interval_choice_compares_center_and_margin_at_the_written_precision(self):
         token = self.login()
         fields = [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}]
