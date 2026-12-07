@@ -199,6 +199,7 @@ describe("portable update release policy", () => {
             app.getPath.mockReturnValue(
                 join(dir, "App", "AnnotationCapture.exe"),
             );
+            const timeout = vi.spyOn(AbortSignal, "timeout");
             fetchUpdate
                 .mockReset()
                 .mockRejectedValueOnce(new Error("raw host blocked"))
@@ -236,6 +237,9 @@ describe("portable update release policy", () => {
                     credentials: "omit",
                     redirect: "error",
                 });
+                expect(timeout.mock.calls.flat()).toEqual([
+                    15_000, 15_000, 600_000, 2_700_000,
+                ]);
                 const updateDir = join(dir, "Updates");
                 const prefs = JSON.parse(
                     readFileSync(join(updateDir, "preferences.json"), "utf8"),
@@ -253,6 +257,7 @@ describe("portable update release policy", () => {
                     ]);
                 }
             } finally {
+                timeout.mockRestore();
                 await rm(dir, { recursive: true, force: true });
             }
         },

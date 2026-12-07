@@ -30,6 +30,8 @@ const failedUpdateInterval = 30 * 60 * 1000;
 const channelApi = `https://api.github.com/repos/${repository}/contents/current.json?ref=release-channel`;
 const windowsMirror =
     "https://124.221.144.155/annotationcapture/api/updates/windows/";
+const windowsDownloadIdleTimeout = 45_000;
+const windowsMirrorDownloadTimeout = 45 * 60_000;
 export function updaterHandoff(
     powershell: string,
     worker: string,
@@ -182,13 +184,16 @@ async function downloadWindowsPackage(
             () => abort.abort(),
             source.mirror ? 180000 : 15000,
         );
+        let idleTimeout: ReturnType<typeof setTimeout> | undefined;
         try {
             const response = await net.fetch(source.url, {
                 credentials: "omit",
                 redirect: source.mirror ? "error" : "follow",
                 signal: AbortSignal.any([
                     abort.signal,
-                    AbortSignal.timeout(10 * 60 * 1000),
+                    AbortSignal.timeout(
+                        source.mirror ? windowsMirrorDownloadTimeout : 600_000,
+                    ),
                 ]),
             });
             clearTimeout(headersTimeout);
@@ -198,10 +203,15 @@ async function downloadWindowsPackage(
             const hash = createHash("sha256");
             const reader = response.body.getReader();
             let size = 0;
+            idleTimeout = setTimeout(
+                () => abort.abort(new Error("安装包下载长时间无进度")),
+                windowsDownloadIdleTimeout,
+            );
             try {
                 for (;;) {
                     const { done, value } = await reader.read();
                     if (done) break;
+                    if (value.length) idleTimeout.refresh();
                     size += value.length;
                     if (size > release.size) throw new Error("安装包大小不符");
                     hash.update(value);
@@ -221,6 +231,7 @@ async function downloadWindowsPackage(
             rmSync(zip, { force: true });
         } finally {
             clearTimeout(headersTimeout);
+            clearTimeout(idleTimeout);
             abort.abort();
         }
     }
