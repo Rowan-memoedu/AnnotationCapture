@@ -42,6 +42,23 @@ Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和�
 
 桌面程序支持 `--check-updates`，可后台启动并检查，也可将检查请求交给正在运行的实例。检查走原有发布渠道和下载校验，自动安装继续遵守用户设置和应用空闲状态。用 `node scripts/check-updates-cli-acceptance.cjs` 在隔离目录和回环发布源验证首次启动及已有实例的调用。
 
+### Windows 受限网络与旧版接续
+
+Windows 更新器从 `release-channel/current.json` 选定已晋升的桌面包。Raw 主机不可用时，从 GitHub Contents API 读取同一分支的同一份清单。Release ZIP 下载失败时，改用识别网关 HTTPS 下的 `/annotationcapture/api/updates/windows/<ZIP 的 SHA-256>.zip`。网关只从已晋升清单中读取 Windows 资产，对上游文件校验大小和 SHA-256，通过后才缓存并发送原始文件。客户端用清单独立校验两个来源的文件。临时失败后，有自动更新权限的客户端会在 30 分钟后重查。
+
+部署按既有网关发布流程同步。先确认生产网关能从 GitHub 拉取 ZIP，再用匿名 GET 流式读取以上端点，确认没有 `Location` 重定向，实际大小及 SHA-256 与公开清单一致。学生网络的验收只需访问 GitHub 的 Raw 或 Contents API，以及备用 HTTPS 端点。正常更新继续遵从现有空闲条件，落盘后核对 `Updates` 事务中的 `receipt.json` 和 `healthy.json`。
+
+0.8.17 等旧版写死了 GitHub Release 下载地址。旧版所在网络连不上资产 CDN 时，从可达网络下载已验收的新 Windows ZIP，再复制到旧电脑。独立获取对应已公开清单的版本、文件大小和 SHA-256，校验所复制的包。确认运行程序和数据目录、设置内的归档目录及当前自动更新设置。退出旧程序时用托盘的「退出」，等当前批注完成归档，随后以原 Windows 用户在原安装目录上运行接续脚本。
+
+```powershell
+pwsh -NoProfile -File scripts/continue-windows-update.ps1 `
+  -ApplicationRoot '<原程序目录>' -DataRoot '<原数据目录>' `
+  -PackagePath '<已验证的 Windows ZIP 路径>' -Version '<已公开桌面版本>' `
+  -Sha256 '<公开清单中的 64 位十六进制摘要>' -Size <公开清单中的字节数>
+```
+
+接续脚本从已验证的 ZIP 提取本版更新工作程序。旧数据目录须与启动项绑定一致，或是已确认使用的旧版 `AnnotationCapture-data` 便携目录。安装复用包内文件校验、健康回执和自动回滚。回执应显示 `installed` 和 `profileVerified: true`，原先有登录时还应显示 `loginPreserved: true`。接续后再用独立的更高版本检查备用端到端下载和正常自动安装。
+
 桌面程序支持 `--ocr`，打开现有的区域 OCR 画布。附带 `--input <PNG 绝对路径>` 时改为在该图上框选。首次启动和已有实例走同一识别入口。调用方须保留图片文件直到画布加载完成。框选确认后沿用现有识别服务及剪贴板交付。构建后可用 `scripts/ocr-cli-acceptance.cjs` 在隔离桌面验证，需指定 `ANNOTATION_EVIDENCE` 和已有 Playwright 模块。
 
 GitHub 构建使用仓库自带的工作流，只读取公开输入。生产网关的部署凭据继续留在已授权的 Windows 维护机。该机可将 `scripts/maintenance-post-merge` 安装为本仓库的 Git `post-merge` 钩子；已有钩子时保留原行为并衔接。用 `git config --local annotationcapture.macHost <已有的SSH别名>` 接入 Mac mini。日常合并并快进同步本机 `main` 时，钩子调用 `scripts/after-main-sync.ps1` 对齐私有部署。复用较早源提交构建的安装包时，Mac 安装沿用 `main` 的安装器。维护机离线时可在连接恢复后再运行该入口。站点源码和公开下载页无需逐版本修改链接。

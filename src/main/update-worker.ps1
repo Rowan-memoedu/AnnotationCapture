@@ -49,10 +49,13 @@ function ResolveInstalledProfile([string]$root) {
 function VerifyProfile($request,[string]$appRoot,[string]$dataRoot) {
     if (!$request.archiveRoot -or ![IO.Path]::IsPathRooted([string]$request.archiveRoot)) { throw 'Invalid archive root' }
     $bound=ResolveInstalledProfile $appRoot
-    if (($bound -and $bound -ne $dataRoot) -or (!$bound -and !$request.testMode)) {
+    $settingsFile=Join-Path $dataRoot 'annotation-settings.json'
+    $legacyPortable=$request.offline -eq $true -and $request.parentPid -eq 0 -and
+        $dataRoot -eq (Join-Path $appRoot 'AnnotationCapture-data') -and
+        (Test-Path -LiteralPath $settingsFile -PathType Leaf)
+    if (($bound -and $bound -ne $dataRoot) -or (!$bound -and !$request.testMode -and !$legacyPortable)) {
         throw 'Cannot confirm the original installed data directory'
     }
-    $settingsFile=Join-Path $dataRoot 'annotation-settings.json'
     if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {
         $settings=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($settings.archiveRoot -and (Full $settings.archiveRoot) -ne (Full $request.archiveRoot)) { throw 'Archive root differs from the original profile' }
@@ -161,7 +164,13 @@ foreach($e in $new.files){
     if((Within $target $dataRoot) -or (Within $target $request.archiveRoot)){throw 'Program overlaps user data'}
     if((Test-Path -LiteralPath $target) -and !$oldFiles.ContainsKey($e.path)){throw 'Update would overwrite an unmanaged file'}
 }
-$parent=Get-Process -Id $request.parentPid -ErrorAction SilentlyContinue
+if ($request.offline -eq $true -and $request.parentPid -eq 0) {
+    $parent=$null
+    $running=Get-Process -Name AnnotationCapture -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Full $_.Path) -eq (Full $exe) }
+    if ($running) { throw 'Exit the original application normally before applying an offline upgrade' }
+} else {
+    $parent=Get-Process -Id $request.parentPid -ErrorAction SilentlyContinue
+}
 if($parent -and (Full $parent.Path) -ne (Full $exe)){throw 'Parent process changed'}
 $request | Add-Member -NotePropertyName profileGuard -NotePropertyValue 1 -Force
 JsonWrite $RequestPath $request
