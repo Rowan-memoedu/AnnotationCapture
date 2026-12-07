@@ -32,6 +32,7 @@ const windowsMirror =
     "https://124.221.144.155/annotationcapture/api/updates/windows/";
 const windowsDownloadIdleTimeout = 45_000;
 const windowsMirrorDownloadTimeout = 45 * 60_000;
+const windowsWorkerReadyTimeout = 5 * 60_000;
 export function updaterHandoff(
     powershell: string,
     worker: string,
@@ -599,7 +600,8 @@ export class AnnotationUpdater {
                 if (code !== 0) failed = true;
             });
             child.unref();
-            const deadline = Date.now() + 30000;
+            // Apply verifies the staged package and installed files before requesting shutdown.
+            const deadline = Date.now() + windowsWorkerReadyTimeout;
             while (!existsSync(ready)) {
                 if (failed || Date.now() > deadline)
                     throw new Error("更新安装器未能启动，现有软件保留");
