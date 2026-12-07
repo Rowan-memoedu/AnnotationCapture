@@ -44,7 +44,7 @@ Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和�
 
 ### Windows 受限网络与旧版接续
 
-Windows 更新器从 `release-channel/current.json` 选定已晋升的桌面包。Raw 主机不可用时，从 GitHub Contents API 读取同一分支的同一份清单。Release ZIP 下载失败时，改用识别网关 HTTPS 下的 `/annotationcapture/api/updates/windows/<ZIP 的 SHA-256>.zip`。网关只从已晋升清单中读取 Windows 资产，对上游文件校验大小和 SHA-256，通过后才缓存并发送原始文件。客户端用清单独立校验两个来源的文件。临时失败后，有自动更新权限的客户端会在 30 分钟后重查。
+Windows 更新器从 `release-channel/current.json` 选定已晋升的桌面包。Raw 主机不可用时，从 GitHub Contents API 读取同一分支的同一份清单。Release ZIP 下载失败时，改用识别网关 HTTPS 下的 `/annotationcapture/api/updates/windows/<ZIP 的 SHA-256>.zip`。网关优先通过 GitHub Contents API 读取已晋升清单，Raw 主机作为备用入口。下载时，网关用 Releases API 匹配已晋升的资产，保留 Release 直链作为备用入口。Windows 资产通过大小和 SHA-256 校验后才缓存并发送，客户端再次独立核验文件。临时失败后，有自动更新权限的客户端会在 30 分钟后重查。
 
 部署按既有网关发布流程同步。先确认生产网关能从 GitHub 拉取 ZIP，再用匿名 GET 流式读取以上端点，确认没有 `Location` 重定向，实际大小及 SHA-256 与公开清单一致。学生网络的验收只需访问 GitHub 的 Raw 或 Contents API，以及备用 HTTPS 端点。正常更新继续遵从现有空闲条件，落盘后核对 `Updates` 事务中的 `receipt.json` 和 `healthy.json`。
 

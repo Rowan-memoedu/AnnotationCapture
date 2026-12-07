@@ -13,14 +13,21 @@ import urllib.request
 
 
 REPO = "Rowan-memoedu/AnnotationCapture"
+REPO_API = f"https://api.github.com/repos/{REPO}"
 CHANNEL = f"https://raw.githubusercontent.com/{REPO}/release-channel/current.json"
+CHANNEL_API = f"{REPO_API}/contents/current.json?ref=release-channel"
+CHANNEL_API_MEDIA_TYPE = "application/vnd.github.raw+json"
 PACKAGE_HASH = re.compile(r"[a-f0-9]{64}")
+BINARY_CONTENT_TYPES = {"application/octet-stream", "application/zip"}
 
 
 class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        origin = urllib.parse.urlsplit(req.full_url)
         target = urllib.parse.urlsplit(newurl)
-        if (urllib.parse.urlsplit(req.full_url).netloc != "github.com"
+        release_asset_api = origin.netloc == "api.github.com" and re.fullmatch(
+            rf"/repos/{re.escape(REPO)}/releases/assets/[1-9]\d*", origin.path)
+        if ((origin.netloc != "github.com" and not release_asset_api)
                 or target.scheme != "https" or target.netloc != "release-assets.githubusercontent.com"):
             raise OSError("Unexpected release redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -35,8 +42,11 @@ class WindowsUpdateMirror:
         self.release = None
         self.retry_at = 0
 
-    def fetch(self, url):
-        request = urllib.request.Request(url, headers={"User-Agent": "AnnotationCapture-update-mirror"})
+    def fetch(self, url, accept=None):
+        headers = {"User-Agent": "AnnotationCapture-update-mirror"}
+        if accept:
+            headers["Accept"] = accept
+        request = urllib.request.Request(url, headers=headers)
         return self.opener.open(request, timeout=12)
 
     def current(self):
@@ -44,11 +54,21 @@ class WindowsUpdateMirror:
             return self.release
         self.refresh_at = time.monotonic() + 30
         self.release = None
-        with self.fetch(CHANNEL) as response:
+        try:
+            self.release = self.read_release(CHANNEL_API, CHANNEL_API_MEDIA_TYPE)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
+            self.release = self.read_release(CHANNEL)
+        return self.release
+
+    def read_json(self, url, accept=None):
+        with self.fetch(url, accept) as response:
             body = response.read(2 * 1024 * 1024 + 1)
         if len(body) > 2 * 1024 * 1024:
-            raise ValueError("Oversized release channel")
-        channel = json.loads(body)
+            raise ValueError("Oversized release metadata")
+        return json.loads(body)
+
+    def read_release(self, channel_url, accept=None):
+        channel = self.read_json(channel_url, accept)
         desktop = channel["desktop"]
         tag = desktop["tag_name"]
         if channel["schema"] != 1 or desktop["draft"] is not False or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
@@ -64,8 +84,29 @@ class WindowsUpdateMirror:
         if (asset["digest"] != f"sha256:{digest}" or not PACKAGE_HASH.fullmatch(digest)
                 or type(size) is not int or not 0 < size < 1024 ** 3 or asset["browser_download_url"] != url):
             raise ValueError("Invalid Windows asset")
-        self.release = digest, size, url
-        return self.release
+        return digest, size, url
+
+    def fetch_package(self, url, digest, size):
+        tag, name = url.rsplit("/", 2)[1:]
+        try:
+            release = self.read_json(f"{REPO_API}/releases/tags/{tag}", "application/vnd.github+json")
+            if release["tag_name"] != tag or release["draft"] is not False:
+                raise ValueError("Release API returned a different tag")
+            matches = [
+                item["id"] for item in release["assets"]
+                if item["name"] == name and item["browser_download_url"] == url
+                and item["size"] == size and item["digest"] == f"sha256:{digest}"
+            ]
+            if len(matches) != 1 or type(matches[0]) is not int or matches[0] <= 0:
+                raise ValueError("No matching release asset ID")
+            response = self.fetch(f"{REPO_API}/releases/assets/{matches[0]}", "application/octet-stream")
+            media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            if media_type in BINARY_CONTENT_TYPES:
+                return response
+            response.close()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
+            pass
+        return self.fetch(url)
 
     def store(self, path, digest, size, url):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -75,7 +116,7 @@ class WindowsUpdateMirror:
         with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".part", delete=False) as output:
             temp = output.name
             try:
-                with self.fetch(url) as response:
+                with self.fetch_package(url, digest, size) as response:
                     while block := response.read1(1024 * 1024):
                         remaining -= len(block)
                         if remaining < 0 or time.monotonic() > deadline:

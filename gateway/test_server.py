@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 
 from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
-from windows_update import CHANNEL, REPO
+from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
 
 def png():
@@ -96,22 +96,35 @@ class GatewayTests(unittest.TestCase):
         upstream = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
         asset = dict(name=name, browser_download_url=upstream, size=len(package), digest=f"sha256:{digest}")
         metadata = json.dumps(dict(schema=1, desktop=dict(tag_name=tag, draft=False, assets=[asset]))).encode()
+        release = json.dumps(dict(tag_name=tag, draft=False, assets=[dict(asset, id=321)])).encode()
+        release_api = f"{REPO_API}/releases/tags/{tag}"
+        asset_api = f"{REPO_API}/releases/assets/321"
         route = f"/updates/windows/{digest}.zip"
         url = f"http://127.0.0.1:{self.gateway.server_port}{route}"
         cache = self.gateway.update_mirror.directory
-        with patch.object(self.gateway.update_mirror, "fetch", side_effect=[io.BytesIO(metadata), io.BytesIO(b"!" + package[1:])]) as fetch:
+        corrupt = io.BytesIO(b"!" + package[1:])
+        corrupt.headers = {"Content-Type": "application/octet-stream"}
+        with patch.object(self.gateway.update_mirror, "fetch", side_effect=[io.BytesIO(metadata), io.BytesIO(release), corrupt]) as fetch:
             self.assertEqual(self.request(route)[0], 503)
             self.assertEqual(list(cache.iterdir()), [])
-            self.assertEqual(fetch.call_args_list, [call(CHANNEL), call(upstream)])
+            self.assertEqual(fetch.call_args_list, [
+                call(CHANNEL_API, CHANNEL_API_MEDIA_TYPE),
+                call(release_api, "application/vnd.github+json"),
+                call(asset_api, "application/octet-stream"),
+            ])
         self.gateway.update_mirror.retry_at = 0  # Advance beyond retry cooldown.
-        with patch.object(self.gateway.update_mirror, "fetch", return_value=io.BytesIO(package)) as fetch:
+        with patch.object(self.gateway.update_mirror, "fetch", side_effect=[TimeoutError(), io.BytesIO(package)]) as fetch:
             self.assertEqual(self.request(f"/updates/windows/{'0' * 64}.zip")[0], 404)
             for _ in range(2):
                 with urllib.request.urlopen(url, timeout=5) as response:
                     self.assertEqual(response.status, 200)
                     self.assertEqual(response.headers.get("Location"), None)
                     self.assertEqual(response.read(), package)
-            fetch.assert_called_once_with(upstream)
+            self.assertEqual(fetch.call_args_list, [call(release_api, "application/vnd.github+json"), call(upstream)])
+        self.gateway.update_mirror.refresh_at = 0
+        with patch.object(self.gateway.update_mirror, "fetch", side_effect=[TimeoutError(), io.BytesIO(metadata)]) as fetch:
+            self.assertEqual(self.gateway.update_mirror.current(), (digest, len(package), upstream))
+            self.assertEqual(fetch.call_args_list, [call(CHANNEL_API, CHANNEL_API_MEDIA_TYPE), call(CHANNEL, None)])
 
     def test_exhausted_vision_switches_to_existing_deepseek_and_probes_recovery(self):
         original = self.provider
