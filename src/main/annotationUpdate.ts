@@ -26,6 +26,10 @@ import { type RunningProfile, sameProfilePath } from "./updateProfile";
 
 export const releaseRepository = repository;
 export const updateInterval = 24 * 60 * 60 * 1000;
+const failedUpdateInterval = 30 * 60 * 1000;
+const channelApi = `https://api.github.com/repos/${repository}/contents/current.json?ref=release-channel`;
+const windowsMirror =
+    "https://124.221.144.155/annotationcapture/api/updates/windows/";
 export function updaterHandoff(
     powershell: string,
     worker: string,
@@ -78,6 +82,7 @@ export function selectRelease(releases: Release[], current: string) {
                 return asset &&
                     asset.browser_download_url === url &&
                     /^sha256:[a-f0-9]{64}$/.test(asset.digest ?? "") &&
+                    Number.isSafeInteger(asset.size) &&
                     asset.size > 0 &&
                     asset.size < 1024 ** 3
                     ? {
@@ -91,13 +96,19 @@ export function selectRelease(releases: Release[], current: string) {
             .find((r) => r !== null) ?? null
     );
 }
-export function updateDue(last: string | undefined, now = Date.now()) {
+export function updateDue(
+    last: string | undefined,
+    now = Date.now(),
+    failed = false,
+) {
     const time = Date.parse(last ?? "");
-    return !Number.isFinite(time) || now < time || now - time >= updateInterval;
+    const interval = failed ? failedUpdateInterval : updateInterval;
+    return !Number.isFinite(time) || now < time || now - time >= interval;
 }
 type Preferences = {
     enabled: boolean;
     lastCheckedAt?: string;
+    lastCheckFailed?: boolean;
     pending?: string;
 };
 type Options = {
@@ -111,6 +122,111 @@ type Options = {
     disabled?: boolean;
     publicMac?: boolean;
 };
+
+async function readUpdateFeed(url: string, accept: string) {
+    const response = await net.fetch(url, {
+        headers: { Accept: accept, "User-Agent": "AnnotationCapture" },
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`发布页响应 ${response.status}`);
+    const body = await response.text();
+    if (body.length > 2 * 1024 * 1024) throw new Error("发布页数据过大");
+    return JSON.parse(body);
+}
+
+async function readUpdateChannel() {
+    try {
+        return parseChannel(
+            await readUpdateFeed(channelUrl, "application/json"),
+        );
+    } catch {
+        return parseChannel(
+            await readUpdateFeed(channelApi, "application/vnd.github.raw+json"),
+        );
+    }
+}
+
+type WindowsRelease = NonNullable<ReturnType<typeof selectRelease>>;
+
+async function downloadWindowsPackage(
+    release: WindowsRelease,
+    zip: string,
+    testFeed?: string,
+) {
+    const sources = testFeed
+        ? [
+              { label: "GitHub", url: new URL("/package.zip", testFeed).href },
+              {
+                  label: "备用源",
+                  url: new URL(
+                      `/updates/windows/${release.sha256}.zip`,
+                      testFeed,
+                  ).href,
+                  mirror: true,
+              },
+          ]
+        : [
+              { label: "GitHub", url: release.url },
+              {
+                  label: "备用源",
+                  url: `${windowsMirror}${release.sha256}.zip`,
+                  mirror: true,
+              },
+          ];
+    const failures: string[] = [];
+    for (const source of sources) {
+        const abort = new AbortController();
+        const headersTimeout = setTimeout(
+            () => abort.abort(),
+            source.mirror ? 180000 : 15000,
+        );
+        try {
+            const response = await net.fetch(source.url, {
+                credentials: "omit",
+                redirect: source.mirror ? "error" : "follow",
+                signal: AbortSignal.any([
+                    abort.signal,
+                    AbortSignal.timeout(10 * 60 * 1000),
+                ]),
+            });
+            clearTimeout(headersTimeout);
+            if (!response.ok || !response.body)
+                throw new Error(`下载失败 ${response.status}`);
+            const file = await open(zip, "wx");
+            const hash = createHash("sha256");
+            const reader = response.body.getReader();
+            let size = 0;
+            try {
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    size += value.length;
+                    if (size > release.size) throw new Error("安装包大小不符");
+                    hash.update(value);
+                    await file.writeFile(value);
+                }
+            } finally {
+                reader.releaseLock();
+                await file.close();
+            }
+            if (size !== release.size || hash.digest("hex") !== release.sha256)
+                throw new Error("安装包校验失败");
+            return;
+        } catch (error) {
+            failures.push(
+                `${source.label} ${error instanceof Error ? error.message : String(error)}`,
+            );
+            rmSync(zip, { force: true });
+        } finally {
+            clearTimeout(headersTimeout);
+            abort.abort();
+        }
+    }
+    throw new Error(failures.join("；"));
+}
+
 export class AnnotationUpdater {
     private prefs: Preferences = { enabled: true };
     private root: string;
@@ -203,7 +319,15 @@ export class AnnotationUpdater {
             if (!this.prefs.enabled || this.installing) return;
             if (this.state.phase === "ready") {
                 if (!this.options.busy()) void this.install();
-            } else if (updateDue(this.prefs.lastCheckedAt)) void this.check();
+            } else if (
+                updateDue(
+                    this.prefs.lastCheckedAt,
+                    Date.now(),
+                    this.prefs.lastCheckFailed === true,
+                )
+            ) {
+                void this.check();
+            }
         };
         this.first = setTimeout(tick, 30000);
         this.timer = setInterval(tick, 30000);
@@ -217,26 +341,17 @@ export class AnnotationUpdater {
             return this.public();
         this.checking = true;
         this.prefs.lastCheckedAt = new Date().toISOString();
+        this.prefs.lastCheckFailed = true;
         this.state.lastCheckedAt = this.prefs.lastCheckedAt;
         this.save();
         this.publish("checking", "正在检查发布页…");
         try {
-            const response = await net.fetch(
-                this.options.testFeed ?? channelUrl,
-                {
-                    headers: {
-                        Accept: "application/json",
-                        "User-Agent": "AnnotationCapture",
-                    },
-                    credentials: "omit",
-                    signal: AbortSignal.timeout(30000),
-                },
-            );
-            if (!response.ok) throw new Error(`发布页响应 ${response.status}`);
-            const text = await response.text();
-            if (text.length > 2 * 1024 * 1024)
-                throw new Error("发布页数据过大");
-            const value = JSON.parse(text);
+            const value = this.options.testFeed
+                ? await readUpdateFeed(
+                      this.options.testFeed,
+                      "application/json",
+                  )
+                : await readUpdateChannel();
             // Legacy feeds are confined to the isolated Windows installation tests.
             const channel =
                 this.options.testFeed && Array.isArray(value)
@@ -292,35 +407,16 @@ export class AnnotationUpdater {
             const transaction = join(this.root, randomUUID());
             mkdirSync(transaction, { recursive: true });
             const zip = join(transaction, "update.zip");
-            // Only the isolated test process can substitute a local download source.
-            const url = this.options.testFeed
-                ? new URL("/package.zip", this.options.testFeed).href
-                : release.url;
-            const download = await net.fetch(url, {
-                credentials: "omit",
-                signal: AbortSignal.timeout(10 * 60 * 1000),
-            });
-            if (!download.ok || !download.body)
-                throw new Error(`下载失败 ${download.status}`);
-            const file = await open(zip, "wx"),
-                hash = createHash("sha256"),
-                reader = download.body.getReader();
-            let size = 0;
             try {
-                for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    size += value.length;
-                    if (size > release.size) throw new Error("安装包大小不符");
-                    hash.update(value);
-                    await file.write(value);
-                }
-            } finally {
-                await file.close();
-                reader.releaseLock();
+                await downloadWindowsPackage(
+                    release,
+                    zip,
+                    this.options.testFeed,
+                );
+            } catch (error) {
+                rmSync(transaction, { recursive: true, force: true });
+                throw error;
             }
-            if (size !== release.size || hash.digest("hex") !== release.sha256)
-                throw new Error("安装包校验失败，未修改现有软件");
             const requestPath = join(transaction, "request.json");
             writeFileSync(
                 requestPath,
@@ -359,7 +455,6 @@ export class AnnotationUpdater {
                 { windowsHide: true, timeout: 180000 },
             );
             this.prefs.pending = requestPath;
-            this.save();
             this.publish(
                 "ready",
                 "新版已下载，批注或识别结束且设置页不在前台时自动安装。",
@@ -371,6 +466,10 @@ export class AnnotationUpdater {
             );
         } finally {
             this.checking = false;
+            if (this.state.phase !== "error") {
+                delete this.prefs.lastCheckFailed;
+                this.save();
+            }
         }
         return this.public();
     }

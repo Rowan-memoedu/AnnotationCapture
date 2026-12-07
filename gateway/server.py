@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import sqlite3
@@ -28,6 +29,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+from windows_update import WindowsUpdateMirror
 
 IMPLEMENTATION_SHA256 = hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 _deployment_stamp = Path(__file__).with_name("deployment.sha256")
@@ -2373,6 +2376,8 @@ class Gateway(http.server.ThreadingHTTPServer):
         self.limiter = RateLimiter()
         self.recognitions = threading.BoundedSemaphore(2)
         self.whitespace_slots = threading.BoundedSemaphore(1)
+        self.update_mirror = WindowsUpdateMirror(store.directory / "windows-updates")
+        self.update_slots = threading.BoundedSemaphore(3)
         self.connections = threading.BoundedSemaphore(32)
         self.daily_global = int(env.get("ANNOTATION_DAILY_GLOBAL", "5000"))
         self.daily_account = int(env.get("ANNOTATION_DAILY_ACCOUNT", "1000"))
@@ -2470,7 +2475,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/session":
             account = self.account()
             return self.send_json(200, {**account, **self.server.provider_status()}) if account else self.send_json(401, {"error": "unauthorized"})
+        package = re.fullmatch(r"/updates/windows/([a-f0-9]{64})\.zip", self.path)
+        if package:
+            return self.send_windows_update(package[1])
         self.send_json(404, {"error": "not_found"})
+
+    def send_windows_update(self, digest):
+        if not self.server.update_slots.acquire(blocking=False):
+            return self.send_json(503, {"error": "update_busy"})
+        try:
+            try:
+                package = self.server.update_mirror.open(digest)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
+                return self.send_json(503, {"error": "update_unavailable"})
+            if package is None:
+                return self.send_json(404, {"error": "update_not_found"})
+            with package:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(os.fstat(package.fileno()).st_size))
+                self.send_header("Cache-Control", "public, max-age=86400, immutable")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                shutil.copyfileobj(package, self.wfile)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+        finally:
+            self.server.update_slots.release()
 
     def do_POST(self):
         trace = None

@@ -99,7 +99,7 @@ def main():
     unit = Path("/etc/systemd/system/annotationcapture.service")
     snippet = Path("/etc/nginx/snippets/annotationcapture.conf")
     original_nginx = nginx.read_bytes()
-    gateway_files = ("server.py", "equation_solver.py", "algebra-requirements.txt")
+    gateway_files = ("server.py", "equation_solver.py", "windows_update.py", "algebra-requirements.txt")
     destinations = {app / "gateway" / name: stage / "gateway" / name for name in gateway_files}
     destinations.update({unit: stage / "gateway/annotationcapture.service", snippet: stage / "gateway/nginx-location.conf"})
     previous = {str(target): target.read_bytes() if target.exists() else None for target in destinations}

@@ -1,13 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    writeFileSync,
+} from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 const app = vi.hoisted(() => ({ getVersion: vi.fn(), getPath: vi.fn() }));
-vi.mock("electron", () => ({ app, net: {} }));
+const fetchUpdate = vi.hoisted(() => vi.fn());
+vi.mock("electron", () => ({ app, net: { fetch: fetchUpdate } }));
+vi.mock("node:child_process", () => ({
+    execFile: (
+        _exe: string,
+        _args: string[],
+        _options: object,
+        done: (error: null) => void,
+    ) => done(null),
+}));
 
 import {
+    AnnotationUpdater,
     acknowledgeUpdate,
     newerVersion,
     selectRelease,
@@ -99,6 +116,12 @@ describe("portable update release policy", () => {
             updateDue(new Date(now - updateInterval).toISOString(), now),
         ).toBe(true);
         expect(updateDue(new Date(now + 1000).toISOString(), now)).toBe(true);
+        expect(
+            updateDue(new Date(now - 29 * 60000).toISOString(), now, true),
+        ).toBe(false);
+        expect(
+            updateDue(new Date(now - 30 * 60000).toISOString(), now, true),
+        ).toBe(true);
     });
     it("does not downgrade or accept malformed versions", () => {
         expect(newerVersion("0.4.10", "0.4.9")).toBe(true);
@@ -139,4 +162,99 @@ describe("portable update release policy", () => {
             selectRelease([{ ...release("0.4.4"), draft: true }], "0.4.1"),
         ).toBe(null);
     });
+
+    it.each([true, false])(
+        "tries the verified mirror after the CDN fails, valid bytes = %s",
+        async (valid) => {
+            if (process.platform === "darwin") return;
+            const dir = await mkdtemp(
+                join(tmpdir(), "annotation-update-mirror-"),
+            );
+            const packageBytes = "Windows ZIP fixture";
+            const sha = createHash("sha256").update(packageBytes).digest("hex");
+            const version = "1.2.3";
+            const name = `AnnotationCapture-${version}-windows-x64.zip`;
+            const tag = `v${version}`;
+            const releases = {
+                schema: 1,
+                version,
+                source: "a".repeat(40),
+                desktop: {
+                    tag_name: tag,
+                    draft: false,
+                    assets: [
+                        name,
+                        `AnnotationCapture-${version}-source.zip`,
+                        "build-info.json",
+                        "SHA256SUMS.txt",
+                    ].map((name) => ({
+                        name,
+                        browser_download_url: `https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/${tag}/${name}`,
+                        digest: `sha256:${sha}`,
+                        size: packageBytes.length,
+                    })),
+                },
+            };
+            app.getVersion.mockReturnValue("1.2.2");
+            app.getPath.mockReturnValue(
+                join(dir, "App", "AnnotationCapture.exe"),
+            );
+            fetchUpdate
+                .mockReset()
+                .mockRejectedValueOnce(new Error("raw host blocked"))
+                .mockResolvedValueOnce(Response.json(releases))
+                .mockRejectedValueOnce(
+                    new Error("release-assets connection refused"),
+                )
+                .mockResolvedValueOnce(
+                    new Response(
+                        valid ? packageBytes : `X${packageBytes.slice(1)}`,
+                    ),
+                );
+            try {
+                const updater = new AnnotationUpdater({
+                    dataRoot: dir,
+                    archiveRoot: () => join(dir, "Archive"),
+                    worker: "fixture",
+                    busy: () => false,
+                    changed: vi.fn(),
+                    quit: vi.fn(),
+                });
+                const result = await updater.check();
+                const calls = fetchUpdate.mock.calls;
+                expect(calls.map(([url]) => new URL(url).hostname)).toEqual([
+                    "raw.githubusercontent.com",
+                    "api.github.com",
+                    "github.com",
+                    "124.221.144.155",
+                ]);
+                expect(calls[1][0]).toContain(
+                    "/contents/current.json?ref=release-channel",
+                );
+                expect(calls[3][0]).toContain(`/updates/windows/${sha}.zip`);
+                expect(calls[3][1]).toMatchObject({
+                    credentials: "omit",
+                    redirect: "error",
+                });
+                const updateDir = join(dir, "Updates");
+                const prefs = JSON.parse(
+                    readFileSync(join(updateDir, "preferences.json"), "utf8"),
+                );
+                if (valid) {
+                    expect(result.phase).toBe("ready");
+                    expect(prefs.lastCheckFailed).toBeUndefined();
+                } else {
+                    expect(result.phase).toBe("error");
+                    expect(result.message).toContain("安装包校验失败");
+                    expect(prefs.lastCheckFailed).toBe(true);
+                    expect(prefs.pending).toBeUndefined();
+                    expect(readdirSync(updateDir)).toEqual([
+                        "preferences.json",
+                    ]);
+                }
+            } finally {
+                await rm(dir, { recursive: true, force: true });
+            }
+        },
+    );
 });

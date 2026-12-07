@@ -1,5 +1,7 @@
 import base64
+import hashlib
 import http.server
+import io
 import json
 from pathlib import Path
 import struct
@@ -11,6 +13,7 @@ import urllib.error
 import urllib.request
 
 from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
+from windows_update import CHANNEL, REPO
 
 
 def png():
@@ -84,6 +87,31 @@ class GatewayTests(unittest.TestCase):
         status, value = self.request("/login", {"inviteCode": (account or self.alice)["inviteCode"]})
         self.assertEqual(status, 200)
         return value["token"]
+
+    def test_windows_update_mirror_serves_only_verified_release_bytes(self):
+        package = b"test package bytes"
+        digest = hashlib.sha256(package).hexdigest()
+        tag = "v1.2.3"
+        name = "AnnotationCapture-1.2.3-windows-x64.zip"
+        upstream = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
+        asset = dict(name=name, browser_download_url=upstream, size=len(package), digest=f"sha256:{digest}")
+        metadata = json.dumps(dict(schema=1, desktop=dict(tag_name=tag, draft=False, assets=[asset]))).encode()
+        route = f"/updates/windows/{digest}.zip"
+        url = f"http://127.0.0.1:{self.gateway.server_port}{route}"
+        cache = self.gateway.update_mirror.directory
+        with patch.object(self.gateway.update_mirror, "fetch", side_effect=[io.BytesIO(metadata), io.BytesIO(b"!" + package[1:])]) as fetch:
+            self.assertEqual(self.request(route)[0], 503)
+            self.assertEqual(list(cache.iterdir()), [])
+            self.assertEqual(fetch.call_args_list, [call(CHANNEL), call(upstream)])
+        self.gateway.update_mirror.retry_at = 0  # Advance beyond retry cooldown.
+        with patch.object(self.gateway.update_mirror, "fetch", return_value=io.BytesIO(package)) as fetch:
+            self.assertEqual(self.request(f"/updates/windows/{'0' * 64}.zip")[0], 404)
+            for _ in range(2):
+                with urllib.request.urlopen(url, timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers.get("Location"), None)
+                    self.assertEqual(response.read(), package)
+            fetch.assert_called_once_with(upstream)
 
     def test_exhausted_vision_switches_to_existing_deepseek_and_probes_recovery(self):
         original = self.provider

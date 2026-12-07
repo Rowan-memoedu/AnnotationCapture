@@ -8,7 +8,7 @@ const {connection,remotePython}=require('./gateway-connection.cjs');
  const id=Date.now();
  const artifacts=`D:/Artifacts/AnnotationCapture/gateway-deploy-${id}`;
  const staging=path.join(artifacts,'package');fs.mkdirSync(staging,{recursive:true});
- const names=['gateway/server.py','gateway/test_server.py','gateway/equation_solver.py','gateway/algebra-requirements.txt','gateway/install.py','gateway/annotationcapture.service','gateway/nginx-location.conf'];
+ const names=['gateway/server.py','gateway/test_server.py','gateway/equation_solver.py','gateway/windows_update.py','gateway/algebra-requirements.txt','gateway/install.py','gateway/annotationcapture.service','gateway/nginx-location.conf'];
  const hashes={};
  for(const name of names){const target=path.join(staging,name);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(name,target);hashes[name]=crypto.createHash('sha256').update(fs.readFileSync(name)).digest('hex');}
  const wheels=path.join(staging,'wheels');
