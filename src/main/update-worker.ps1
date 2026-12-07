@@ -113,9 +113,22 @@ function Manifest([string]$file) {
 function ValidateFiles($m,[string]$root) {
     foreach($e in $m.files){$p=Join-Path $root $e.path;AssertNoLinks $p $root;if(!(Test-Path -LiteralPath $p -PathType Leaf) -or (Get-Item -LiteralPath $p).Length -ne $e.size -or (Hash $p) -ne $e.sha256){throw ('Program verification failed: '+$e.path)}}
 }
+function WaitForApplicationExit([string]$exe) {
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $running=@(Get-Process -Name AnnotationCapture -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Full $_.Path) -eq (Full $exe) })
+        if(!$running.Count){return}
+        if([DateTime]::UtcNow -gt $deadline){throw 'Application processes still running'}
+        Start-Sleep -Milliseconds 200
+    } while($true)
+}
 if ($Mode -eq 'ResolveProfile') {
     $resolved=ResolveInstalledProfile (Full $ApplicationRoot)
-    [Console]::WriteLine((ConvertTo-Json -Compress -InputObject $resolved))
+    if ($null -eq $resolved) {
+        [Console]::WriteLine('null')
+    } else {
+        [Console]::WriteLine((ConvertTo-Json -Compress -InputObject $resolved))
+    }
     exit 0
 }
 $request=Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8|ConvertFrom-Json
@@ -176,13 +189,7 @@ $request | Add-Member -NotePropertyName profileGuard -NotePropertyValue 1 -Force
 JsonWrite $RequestPath $request
 JsonWrite (Join-Path $transaction 'worker-ready.json') @{pid=$PID}
 if($parent -and !$parent.WaitForExit(30000)){throw 'Application did not exit; no files changed'}
-$exitDeadline=[DateTime]::UtcNow.AddSeconds(30)
-do {
-    $remaining=@(Get-Process -Name AnnotationCapture -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Full $_.Path) -eq (Full $exe) })
-    if(!$remaining.Count){break}
-    if([DateTime]::UtcNow -gt $exitDeadline){throw 'Application processes still running; no files changed'}
-    Start-Sleep -Milliseconds 200
-} while($true)
+WaitForApplicationExit $exe
 $continuity=ProfileSnapshot $dataRoot $request.archiveRoot
 Remove-Item -LiteralPath (Join-Path $transaction 'healthy.json') -Force -ErrorAction SilentlyContinue
 $changes=@();$newProcess=$null
@@ -221,9 +228,18 @@ try {
     try { if((Within $payload $transaction) -and (Within $transaction $updates)){AssertNoLinks $payload $transaction;Remove-Item -LiteralPath $payload -Recurse -Force;Remove-Item -LiteralPath $request.zip -Force} } catch { }
 } catch {
     $failure=$_.Exception.Message
-    if($newProcess -and !$newProcess.HasExited){Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue}
-    foreach($e in $changes){$target=Join-Path $appRoot $e.path;$backup=Join-Path $rollback $e.path;AssertNoLinks $target $appRoot;if($e.existed){Copy-Item -LiteralPath $backup -Destination $target -Force}else{if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force}}}
-    ValidateFiles $old $appRoot
+    try {
+        if($newProcess -and !$newProcess.HasExited){
+            Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue
+            if(!$newProcess.WaitForExit(15000)){throw 'New application did not terminate'}
+        }
+        WaitForApplicationExit $exe
+        foreach($e in $changes){$target=Join-Path $appRoot $e.path;$backup=Join-Path $rollback $e.path;AssertNoLinks $target $appRoot;if($e.existed){Copy-Item -LiteralPath $backup -Destination $target -Force}else{if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force}}}
+        ValidateFiles $old $appRoot
+    } catch {
+        JsonWrite $receipt @{status='rollback-failed';version=$old.version;failedVersion=$new.version;error=$failure;rollbackError=$_.Exception.Message;rollback=$rollback}
+        exit 1
+    }
     JsonWrite $receipt @{status='rolled-back';version=$old.version;failedVersion=$new.version;error=$failure}
     Start-Process -FilePath $exe -ArgumentList @('--userData',('"'+$dataRoot+'"'),'--archiveRoot',('"'+$request.archiveRoot+'"'),'--background') -WorkingDirectory $appRoot -WindowStyle Hidden
     exit 1

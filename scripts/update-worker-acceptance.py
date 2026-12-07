@@ -6,7 +6,7 @@ worker=pathlib.Path(__file__).resolve().parent.parent/'src/main/update-worker.ps
 ps=pathlib.Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
 sha=lambda b:hashlib.sha256(b).hexdigest()
 checks=[]
-def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=None):
+def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=None,updated_launcher=None):
  app=root/case/'App';data=app/'AnnotationCapture-data';txn=data/'Updates'/str(uuid.uuid4());txn.mkdir(parents=True)
  original=root/case/'Original 笔记' if wrong_profile else data
  identity=(os.environ.get('USERDOMAIN','')+'\\'+os.environ['USERNAME']).lower()
@@ -16,7 +16,9 @@ def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=No
  def manifest(version,values):return {'version':version,'files':[{'path':p,'size':len(b),'sha256':sha(b)} for p,b in values.items()]}
  for p,b in files.items():f=app/p;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
  (app/'program-manifest.json').write_text(json.dumps(manifest('9.0.0',files)))
- values={**files,'resources/app.asar':b'new application'};new=manifest('9.0.1',values)
+ values={**files,'resources/app.asar':b'new application'}
+ if updated_launcher is not None:values['AnnotationCapture.exe']=updated_launcher
+ new=manifest('9.0.1',values)
  entries={**values,'program-manifest.json':json.dumps(new).encode()}
  if change:change(entries)
  z=txn/'update.zip'
@@ -26,6 +28,11 @@ def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=No
  request=txn/'request.json';request.write_text(json.dumps(req))
  return app,txn,request
 def run(mode,request):return subprocess.run([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(worker),'-Mode',mode,'-RequestPath',str(request)],capture_output=True,text=True,timeout=45)
+unbound=root/'Portable without registered profile'
+unbound.mkdir()
+result=subprocess.run([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(worker),'-Mode','ResolveProfile','-ApplicationRoot',str(unbound)],capture_output=True,text=True,timeout=30)
+assert result.returncode==0 and result.stdout.strip()=='null',(result.stdout,result.stderr)
+checks.append({'name':'unbound-portable-profile-returns-json-null','passed':True})
 for name,change,success in [
  ('valid',None,True),
  ('traversal',lambda e:e.update({'../outside.txt':b'bad'}),False),
@@ -85,8 +92,10 @@ internal static class StartupFixture {
 compiler=ps.parents[3]/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 launcher=root/'startup-fixture.exe'
 subprocess.run([str(compiler),'/nologo','/r:System.Web.Extensions.dll',f'/out:{launcher}',str(root/'startup-fixture.cs')],check=True)
+original_launcher=launcher.read_bytes()
+updated_launcher=original_launcher+b'\nupdated executable fixture'
 for mode in ('preserved','login','settings','archive'):
- app,txn,request=fixture('post-startup-'+mode,launcher=launcher.read_bytes())
+ app,txn,request=fixture('post-startup-'+mode,launcher=original_launcher,updated_launcher=updated_launcher)
  data=txn.parents[1]
  archive=data/'Archive'
  archive.mkdir()
@@ -100,8 +109,10 @@ for mode in ('preserved','login','settings','archive'):
  assert (applied.returncode==0)==(mode=='preserved'),(mode,applied.stdout,applied.stderr)
  if mode=='preserved':
   assert receipt['status']=='installed' and receipt['profileVerified'] and receipt['loginPreserved']
+  assert (app/'AnnotationCapture.exe').read_bytes()==updated_launcher
  else:
   assert receipt['status']=='rolled-back' and (app/'resources/app.asar').read_bytes()==b'old application'
+  assert (app/'AnnotationCapture.exe').read_bytes()==original_launcher
  assert (archive/'existing.txt').read_text()=='preserve'
  checks.append({'name':'post-startup-'+mode,'passed':True})
 (base/'report.json').write_text(json.dumps({'passed':True,'checks':checks,'root':str(root)},indent=2))

@@ -269,10 +269,15 @@ export class AnnotationUpdater {
                 );
                 if (existsSync(receipt)) {
                     const result = JSON.parse(readFileSync(receipt, "utf8"));
-                    this.state.message =
-                        result.status === "installed"
-                            ? `已自动更新到 ${result.version}`
-                            : "上次更新失败，已恢复旧版；可重新检查。";
+                    if (result.status === "installed") {
+                        this.state.message = `已自动更新到 ${result.version}`;
+                    } else if (result.status === "rollback-failed") {
+                        this.state.message =
+                            "上次更新的回滚未完成，请检查保留的程序备份。";
+                    } else {
+                        this.state.message =
+                            "上次更新失败，已恢复旧版；可重新检查。";
+                    }
                     delete this.prefs.pending;
                 } else if (newerVersion(request.version, app.getVersion())) {
                     this.state.phase = "ready";
