@@ -46,7 +46,7 @@ Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和�
 
 Windows 更新器从 `release-channel/current.json` 选定已晋升的桌面包。Raw 主机不可用时，从 GitHub Contents API 读取同一分支的同一份清单。Release ZIP 下载失败时，改用识别网关 HTTPS 下的 `/annotationcapture/api/updates/windows/<ZIP 的 SHA-256>.zip`。网关优先通过 GitHub Contents API 读取已晋升清单，Raw 主机作为备用入口。下载时，网关用 Releases API 匹配已晋升的资产，保留 Release 直链作为备用入口。Windows 资产通过大小和 SHA-256 校验后才缓存并发送，客户端再次独立核验文件。临时失败后，有自动更新权限的客户端会在 30 分钟后重查。
 
-部署按既有网关发布流程同步。先确认生产网关能从 GitHub 拉取 ZIP，再用匿名 GET 流式读取以上端点，确认没有 `Location` 重定向，实际大小及 SHA-256 与公开清单一致。学生网络的验收只需访问 GitHub 的 Raw 或 Contents API，以及备用 HTTPS 端点。正常更新继续遵从现有空闲条件，落盘后核对 `Updates` 事务中的 `receipt.json` 和 `healthy.json`。
+部署按既有网关发布流程同步。网关从 GitHub 取包时可续传中断的响应，缓存前仍核验整包。用匿名 GET 流式读取备用端点，确认响应直接提供 ZIP，实际大小及 SHA-256 与公开清单一致。学生网络的验收只需访问 GitHub 的 Raw 或 Contents API，以及备用 HTTPS 端点。正常更新继续遵从现有空闲条件，落盘后核对 `Updates` 事务中的 `receipt.json` 和 `healthy.json`。
 
 0.8.17 等旧版写死了 GitHub Release 下载地址。旧版所在网络连不上资产 CDN 时，从可达网络下载已验收的新 Windows ZIP，再复制到旧电脑。独立获取对应已公开清单的版本、文件大小和 SHA-256，校验所复制的包。确认运行程序和数据目录、设置内的归档目录及当前自动更新设置。退出旧程序时用托盘的「退出」，等当前批注完成归档，随后以原 Windows 用户在原安装目录上运行接续脚本。
 

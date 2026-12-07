@@ -42,10 +42,12 @@ class WindowsUpdateMirror:
         self.release = None
         self.retry_at = 0
 
-    def fetch(self, url, accept=None):
+    def fetch(self, url, accept=None, start=0):
         headers = {"User-Agent": "AnnotationCapture-update-mirror"}
         if accept:
             headers["Accept"] = accept
+        if start:
+            headers["Range"] = f"bytes={start}-"
         request = urllib.request.Request(url, headers=headers)
         return self.opener.open(request, timeout=12)
 
@@ -86,7 +88,7 @@ class WindowsUpdateMirror:
             raise ValueError("Invalid Windows asset")
         return digest, size, url
 
-    def fetch_package(self, url, digest, size):
+    def fetch_package(self, url, digest, size, start):
         tag, name = url.rsplit("/", 2)[1:]
         try:
             release = self.read_json(f"{REPO_API}/releases/tags/{tag}", "application/vnd.github+json")
@@ -99,31 +101,49 @@ class WindowsUpdateMirror:
             ]
             if len(matches) != 1 or type(matches[0]) is not int or matches[0] <= 0:
                 raise ValueError("No matching release asset ID")
-            response = self.fetch(f"{REPO_API}/releases/assets/{matches[0]}", "application/octet-stream")
+            response = self.fetch(f"{REPO_API}/releases/assets/{matches[0]}", "application/octet-stream", start)
             media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             if media_type in BINARY_CONTENT_TYPES:
                 return response
             response.close()
         except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
             pass
-        return self.fetch(url)
+        return self.fetch(url, start=start)
 
     def store(self, path, digest, size, url):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         hash_state = hashlib.sha256()
-        remaining = size
+        written = 0
         deadline = time.monotonic() + 135
         with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".part", delete=False) as output:
             temp = output.name
             try:
-                with self.fetch_package(url, digest, size) as response:
-                    while block := response.read1(1024 * 1024):
-                        remaining -= len(block)
-                        if remaining < 0 or time.monotonic() > deadline:
-                            raise OSError("Release download exceeded its limits")
-                        hash_state.update(block)
-                        output.write(block)
-                if remaining or hash_state.hexdigest() != digest:
+                for attempt in range(3):
+                    try:
+                        with self.fetch_package(url, digest, size, written) as response:
+                            if written:
+                                if response.status == 200:
+                                    output.seek(0)
+                                    output.truncate()
+                                    hash_state = hashlib.sha256()
+                                    written = 0
+                                elif response.status != 206 or response.headers.get("Content-Range") != (
+                                        f"bytes {written}-{size - 1}/{size}"):
+                                    raise OSError("Release server returned an unexpected range")
+                            while written < size:
+                                block = response.read1(min(1024 * 1024, size - written + 1))
+                                if not block:
+                                    raise OSError("Release response ended before the expected size")
+                                if written + len(block) > size or time.monotonic() > deadline:
+                                    raise OSError("Release download exceeded its limits")
+                                hash_state.update(block)
+                                output.write(block)
+                                written += len(block)
+                        break
+                    except (OSError, HTTPException):
+                        if attempt == 2 or time.monotonic() >= deadline:
+                            raise
+                if written != size or hash_state.hexdigest() != digest:
                     raise ValueError("Windows asset failed verification")
                 output.close()
                 os.replace(temp, path)

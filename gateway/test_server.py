@@ -110,7 +110,7 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(fetch.call_args_list, [
                 call(CHANNEL_API, CHANNEL_API_MEDIA_TYPE),
                 call(release_api, "application/vnd.github+json"),
-                call(asset_api, "application/octet-stream"),
+                call(asset_api, "application/octet-stream", 0),
             ])
         self.gateway.update_mirror.retry_at = 0  # Advance beyond retry cooldown.
         with patch.object(self.gateway.update_mirror, "fetch", side_effect=[TimeoutError(), io.BytesIO(package)]) as fetch:
@@ -120,11 +120,38 @@ class GatewayTests(unittest.TestCase):
                     self.assertEqual(response.status, 200)
                     self.assertEqual(response.headers.get("Location"), None)
                     self.assertEqual(response.read(), package)
-            self.assertEqual(fetch.call_args_list, [call(release_api, "application/vnd.github+json"), call(upstream)])
+            self.assertEqual(fetch.call_args_list, [call(release_api, "application/vnd.github+json"), call(upstream, start=0)])
         self.gateway.update_mirror.refresh_at = 0
         with patch.object(self.gateway.update_mirror, "fetch", side_effect=[TimeoutError(), io.BytesIO(metadata)]) as fetch:
             self.assertEqual(self.gateway.update_mirror.current(), (digest, len(package), upstream))
             self.assertEqual(fetch.call_args_list, [call(CHANNEL_API, CHANNEL_API_MEDIA_TYPE), call(CHANNEL, None)])
+
+    def test_windows_update_resumes_after_a_response_times_out(self):
+        class Interrupted(io.BytesIO):
+            def read1(self, size):
+                data = super().read1(size)
+                if not data:
+                    raise TimeoutError("upstream stream stalled")
+                return data
+
+        mirror = self.gateway.update_mirror
+        package = b"verified update bytes"
+        digest = hashlib.sha256(package).hexdigest()
+        upstream = f"https://github.com/{REPO}/releases/download/v1.2.3/AnnotationCapture-1.2.3-windows-x64.zip"
+        offset = 8
+        for status in (206, 200):
+            with self.subTest(status=status):
+                response = io.BytesIO(package[offset:] if status == 206 else package)
+                response.status = status
+                response.headers = {"Content-Range": f"bytes {offset}-{len(package) - 1}/{len(package)}"}
+                path = mirror.directory / f"resumed-{status}.zip"
+                with patch.object(mirror, "fetch_package", side_effect=[Interrupted(package[:offset]), response]) as fetch:
+                    mirror.store(path, digest, len(package), upstream)
+                self.assertEqual(path.read_bytes(), package)
+                self.assertEqual(fetch.call_args_list, [
+                    call(upstream, digest, len(package), 0),
+                    call(upstream, digest, len(package), offset),
+                ])
 
     def test_exhausted_vision_switches_to_existing_deepseek_and_probes_recovery(self):
         original = self.provider
