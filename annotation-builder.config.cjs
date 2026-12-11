@@ -23,6 +23,7 @@ module.exports = {
         artifactName: "AnnotationCapture-${version}-windows-x64.${ext}",
         extraResources: [
             { from: "src/main/update-worker.ps1", to: "update-worker.ps1" },
+            { from: "scripts/repair-edge-extension.ps1", to: "repair-edge-extension.ps1" },
             { from: "src/main/startup-worker.ps1", to: "startup-worker.ps1" },
             { from: "out/native/ScreenFrame.exe", to: "ScreenFrame.exe" },
             { from: "out/native/MathAcademyHost.exe", to: "MathAcademyHost.exe" },
