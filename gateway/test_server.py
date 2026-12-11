@@ -12,7 +12,7 @@ from unittest.mock import call, patch
 import urllib.error
 import urllib.request
 
-from server import AccessStore, Gateway, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
+from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
 
@@ -125,6 +125,26 @@ class GatewayTests(unittest.TestCase):
         with patch.object(self.gateway.update_mirror, "fetch", side_effect=[TimeoutError(), io.BytesIO(metadata)]) as fetch:
             self.assertEqual(self.gateway.update_mirror.current(), (digest, len(package), upstream))
             self.assertEqual(fetch.call_args_list, [call(CHANNEL_API, CHANNEL_API_MEDIA_TYPE), call(CHANNEL, None)])
+
+    def test_windows_update_uses_its_own_socket_timeout(self):
+        package = b"cached Windows update"
+        digest = hashlib.sha256(package).hexdigest()
+        path = self.gateway.update_mirror.directory / f"{digest}.zip"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(package)
+        route = f"/updates/windows/{digest}.zip"
+        observed = {}
+        send_response = Handler.send_response
+
+        def record_timeout(handler, status, *args):
+            observed[handler.path] = handler.connection.gettimeout()
+            return send_response(handler, status, *args)
+
+        with patch.object(Handler, "send_response", record_timeout):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.gateway.server_port}{route}", timeout=5) as response:
+                self.assertEqual(response.read(), package)
+            self.assertEqual(self.request("/health")[0], 200)
+        self.assertEqual(observed, {route: 75, "/health": 10})
 
     def test_windows_update_resumes_after_a_response_times_out(self):
         class Interrupted(io.BytesIO):
