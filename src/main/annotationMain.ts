@@ -293,6 +293,16 @@ function showPanel() {
     void load(panel, "annotation.html");
 }
 
+function restoreHiddenPanel(window?: BrowserWindow) {
+    if (
+        window &&
+        !window.isDestroyed() &&
+        !window.isVisible() &&
+        !window.isMinimized()
+    )
+        window.showInactive();
+}
+
 function prepareCaptureWindow() {
     if (captureWindow && !captureWindow.isDestroyed() && captureReady)
         return captureReady;
@@ -458,7 +468,7 @@ function failCapture(
     queuedCapture = undefined;
     captureStarting = false;
     win?.destroy();
-    if (restorePanel && !restorePanel.isDestroyed()) restorePanel.show();
+    restoreHiddenPanel(restorePanel);
     setCaptureNotice(message, true);
 }
 async function capture(
@@ -492,12 +502,10 @@ async function capture(
     const point = recovery?.point ?? screen.getCursorScreenPoint();
     const binding =
         recovery?.binding ?? bindCaptureQuestion(point, !!input, mode);
-    const restorePanel = recovery
-        ? recovery.restorePanel
-        : panel?.isVisible()
-          ? panel
-          : undefined;
-    panel?.hide();
+    const visiblePanel =
+        panel?.isVisible() && !panel.isMinimized() ? panel : undefined;
+    const restorePanel = visiblePanel ?? recovery?.restorePanel;
+    visiblePanel?.hide();
     let win = captureWindow;
     try {
         const ready = prepareCaptureWindow();
@@ -744,12 +752,14 @@ function showCaptureWindow() {
 }
 mainOn("clip_show", (_, event) => {
     if (event.sender !== captureWindow?.webContents) return;
+    const restorePanel = captureOpening?.restorePanel;
     captureOpening?.watchdog.stop();
     captureOpening = undefined;
     captureStarting = false;
     activeCapture = true;
     setCaptureNotice("");
     showCaptureWindow();
+    restoreHiddenPanel(restorePanel);
 });
 mainOn("annotation_capture_failed", ([message], event) => {
     if (captureStarting && event.sender === captureWindow?.webContents)
