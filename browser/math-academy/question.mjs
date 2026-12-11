@@ -1,8 +1,14 @@
 // chrome.scripting runs this function in the bound Math Academy document.
 export async function academyQuestion(expected = null, answers = [], detailed = false, options = {}) {
     const loading = (message) => Object.assign(Error(message), { loading: true });
-    try {
-        const started = performance.now();
+    const fieldSelector = '.mq-editable-field, input:not([type]), input[type="text"], input[type="number"], textarea';
+    const visible = (el) => el?.isConnected && el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility !== "hidden";
+    const editable = (el) => visible(el) && !el.closest("[inert]") &&
+        !el.matches(":disabled,[readonly],[aria-disabled=true]") &&
+        el.closest(".mq-textarea,.mq-editable-field") === (el.matches(".mq-editable-field") ? el : null);
+
+    function currentQuestion() {
         const lessonPage =
             typeof studentLesson === "undefined"
                 ? window.studentLesson
@@ -47,6 +53,129 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 getStudentAnswer: () => ({freeResponseAnswers: multistep.getFreeResponseAnswers(part)}),
             }
             : step?.questionWidget;
+        return { activity, assessment, assessmentPage, quiz, step, questionId, root, part, quizParser, editors, widget };
+    }
+
+    if (options.keyboard) {
+        installKeyboard();
+        return;
+    }
+
+    function installKeyboard() {
+        const installed = Symbol.for("AnnotationCapture.MathAcademy.keyboard");
+        if (window[installed]) return;
+        window[installed] = true;
+        const previous = ["ArrowLeft", "ArrowUp"];
+        const next = ["ArrowRight", "ArrowDown"];
+        let armed;
+        let enterDown = false;
+
+        const discard = () => {
+            armed = undefined;
+            enterDown = false;
+        };
+        const suppress = (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        };
+        const mathField = (el) => window.MathQuill?.getInterface?.(2)?.(el);
+        function atBoundary(field, key) {
+            if (field.matches(".mq-editable-field")) {
+                const editor = mathField(field)?.__controller;
+                const cursor = editor?.cursor;
+                if (cursor && editor.root) {
+                    if (cursor.selection || cursor.parent !== editor.root) return false;
+                    if (key === "ArrowLeft") return !cursor[-1];
+                    if (key === "ArrowRight") return !cursor[1];
+                    const into = key === "ArrowUp" ? "upInto" : "downInto";
+                    return !cursor[-1]?.[into] && !cursor[1]?.[into];
+                }
+                const caret = field.querySelector(":scope > .mq-root-block > .mq-cursor");
+                if (!caret || field.querySelector(".mq-selection")) return false;
+                if (key === "ArrowLeft") return !caret.previousElementSibling;
+                if (key === "ArrowRight") return !caret.nextElementSibling;
+                return !caret.previousElementSibling && !caret.nextElementSibling;
+            }
+            const { selectionStart: start, selectionEnd: end, value } = field;
+            if (start == null) return true;
+            if (start !== end) return false;
+            if (key === "ArrowLeft") return start === 0;
+            if (key === "ArrowRight") return end === value.length;
+            if (key === "ArrowUp") return !value.slice(0, start).includes("\n");
+            return !value.slice(end).includes("\n");
+        }
+
+        window.addEventListener("keydown", (event) => {
+            const { key, target } = event;
+            if (!event.isTrusted || event.defaultPrevented || event.isComposing ||
+                event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+                !(target instanceof Element)) return;
+            if (key === "Enter" && enterDown) {
+                suppress(event);
+                return;
+            }
+            if (key !== "Enter") armed = undefined;
+            const offset = previous.includes(key) ? -1 : next.includes(key) ? 1 : 0;
+            if ((!offset && key !== "Enter") || !/^\/tasks(?:\/|$)/.test(location.pathname)) return;
+
+            const { assessment, assessmentPage, root, step, part, widget } = currentQuestion();
+            if (!visible(root) || !widget || widget.answerSubmitted ||
+                (assessmentPage && assessment?.questionDiv !== root)) return;
+            const modal = document.querySelector("dialog[open]");
+            if (modal && !modal.contains(root)) return;
+            const field = target.closest(".mq-editable-field") ?? target.closest(fieldSelector);
+            const activeField = field && root.contains(field) && editable(field);
+            if (offset) {
+                if (!activeField || !atBoundary(field, key)) return;
+                const fields = [...root.querySelectorAll(fieldSelector)].filter(editable);
+                const index = fields.indexOf(field);
+                const adjacent = index < 0 ? undefined : fields[index + offset];
+                if (!adjacent) return;
+                suppress(event);
+                const formula = adjacent.matches(".mq-editable-field") && mathField(adjacent);
+                if (formula?.focus) formula.focus();
+                else adjacent.focus();
+                return;
+            }
+            const button = widget.submitButton;
+            if (assessmentPage || !(button instanceof HTMLElement) ||
+                (!activeField && target !== document.body && !button.contains(target)) ||
+                document.getSelection()?.isCollapsed === false) return;
+
+            suppress(event);
+            if (event.repeat) return;
+            enterDown = true;
+            if (!visible(button) || button.closest("[inert]") ||
+                button.matches(":disabled,[disabled],[aria-disabled=true],.disabledButton")) {
+                armed = undefined;
+                return;
+            }
+            if (armed?.button === button && armed.root === root && armed.step === step &&
+                armed.part === part && armed.url === location.href && document.activeElement === button) {
+                armed = undefined;
+                button.click();
+                return;
+            }
+            if (button.tabIndex < 0 && !button.hasAttribute("tabindex")) button.tabIndex = -1;
+            button.focus();
+            armed = { button, root, step, part, url: location.href };
+        }, true);
+        window.addEventListener("keyup", (event) => {
+            if (event.key === "Enter" && enterDown) {
+                enterDown = false;
+                suppress(event);
+            }
+        }, true);
+        window.addEventListener("focusout", (event) => {
+            if (event.target === armed?.button) armed = undefined;
+        }, true);
+        window.addEventListener("pointerdown", () => { armed = undefined; }, true);
+        window.addEventListener("blur", discard);
+    }
+
+    try {
+        const started = performance.now();
+        const { activity, assessment, quiz, step, questionId, root, part, quizParser, editors, widget } = currentQuestion();
         if (
             !root ||
             (quiz && assessment.questionDiv !== root) ||
@@ -57,10 +186,6 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 ? loading("Math Academy 题目尚未就绪，请稍后重试")
                 : Error("当前没有待作答的 Math Academy 题目");
         if (widget.answerSubmitted) throw Error("当前没有待作答的 Math Academy 题目");
-        const visible = (el) =>
-            el.isConnected &&
-            el.getClientRects().length > 0 &&
-            getComputedStyle(el).visibility !== "hidden";
         if (!visible(root)) throw loading("当前题目未显示");
         const answer = () => widget.getStudentAnswer();
         const pending = answer();
@@ -82,16 +207,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const choice = quiz ? root : root.querySelector(".questionWidget-choicesTable");
         let checkDropdownAnswers;
         if (Array.isArray(pending.freeResponseAnswers)) {
-            const nodes = root.querySelectorAll(
-                '.mq-editable-field, input:not([type]), input[type="text"], input[type="number"], textarea',
-            );
+            const nodes = root.querySelectorAll(fieldSelector);
             for (const el of nodes) {
-                if (
-                    !visible(el) ||
-                    el.closest(".mq-textarea,.mq-editable-field") !==
-                        (el.matches(".mq-editable-field") ? el : null)
-                )
-                    continue;
+                if (!editable(el)) continue;
                 if (el.matches(".mq-editable-field")) {
                     const field = MQ?.(el);
                     if (!field?.latex) throw loading("公式框未完成加载");
