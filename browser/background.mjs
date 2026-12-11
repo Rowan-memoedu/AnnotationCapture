@@ -187,9 +187,30 @@ const wake = () => {
         void connect().catch(scheduleReconnect);
     }
 };
+async function installKeyboard(tab) {
+    const site = siteAdapter(tab?.url);
+    if (!site || tab.id === undefined) return;
+    await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        injectImmediately: true,
+        world: "MAIN",
+        func: site.question,
+        args: [null, [], false, { keyboard: true }],
+    });
+}
+
+function installOpenTabKeyboards() {
+    void chrome.tabs.query({ url: siteMatches })
+        .then(tabs => Promise.allSettled(tabs.map(installKeyboard)))
+        .catch(() => {});
+}
+
 chrome.tabs.onActivated.addListener(wake);
-chrome.tabs.onUpdated.addListener((_id, change) => {
-    if (change.url || change.status === "complete") wake();
+chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+    if (change.url || change.status === "complete") {
+        wake();
+        void installKeyboard(tab).catch(() => {});
+    }
 });
 chrome.windows.onFocusChanged.addListener((id) => {
     focusRevision++;
@@ -206,10 +227,12 @@ chrome.windows.onFocusChanged.addListener((id) => {
 chrome.alarms.onAlarm.addListener(wake);
 chrome.runtime.onInstalled.addListener(() => {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
+    installOpenTabKeyboards();
     wake();
 });
 chrome.runtime.onStartup.addListener(() => {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
+    installOpenTabKeyboards();
     wake();
 });
 void browserWindow().catch(() => {});
