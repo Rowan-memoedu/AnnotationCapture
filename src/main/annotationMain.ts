@@ -64,8 +64,18 @@ import {
 import { warmWhiteboardCalculator } from "./whiteboardCalculator";
 
 app.setName("AnnotationCapture");
-const captureArguments = { boolean: ["ocr"], string: ["input"] };
-const args = minimist(process.argv.slice(1), captureArguments);
+const cliArguments = {
+    boolean: ["ocr", "quit-for-update", "quitForLocalUpdate"],
+    string: ["input"],
+};
+const args = minimist(process.argv.slice(1), cliArguments);
+function requestedUpdateExit(options: Record<string, unknown>) {
+    return (
+        (process.platform === "win32" || process.platform === "darwin") &&
+        (options["quit-for-update"] === true ||
+            options.quitForLocalUpdate === true)
+    );
+}
 const instanceRequest = { ocr: args.ocr === true, input: args.input };
 const runPath = resolve(__dirname, "../..");
 const portableRoot =
@@ -627,6 +637,20 @@ function quitImmediately() {
     globalShortcut.unregisterAll();
     tray?.destroy();
     app.exit(0);
+}
+
+function updateWorkInProgress() {
+    return (
+        activeCapture ||
+        captureStarting ||
+        captureSaving ||
+        !!webAnswerRequest ||
+        webAnswerRetry ||
+        inkRequests.size > 0 ||
+        [...(jobs?.jobs.values() ?? [])].some(
+            (job) => job.status === "recognizing",
+        )
+    );
 }
 
 type ShortcutEntry = { key: string; mode: CaptureMode };
@@ -1290,30 +1314,26 @@ handle("openArchive", async () => {
 
 if (
     !app.requestSingleInstanceLock(instanceRequest) ||
-    (process.platform === "darwin" && args.quitForLocalUpdate)
+    requestedUpdateExit(args)
 )
     app.quit();
 else {
     app.on("second-instance", (_event, argv, _workingDirectory, request) => {
-        const incoming = minimist(argv.slice(1));
+        const incoming = minimist(argv.slice(1), cliArguments);
         if (incoming["check-updates"] === true) {
             requestUpdateCheck();
             return;
         }
-        if (process.platform === "darwin" && incoming.quitForLocalUpdate) {
+        if (requestedUpdateExit(incoming)) {
             const busy =
-                activeCapture ||
-                captureStarting ||
-                captureSaving ||
-                webAnswerRequest ||
-                webAnswerRetry ||
-                inkRequests.size ||
+                updateWorkInProgress() ||
                 updater?.installing ||
-                [...(jobs?.jobs.values() ?? [])].some(
-                    (job) => job.status === "recognizing",
-                ) ||
-                BrowserWindow.getAllWindows().some((win) => win.isVisible());
-            if (!busy) quitImmediately();
+                BrowserWindow.getAllWindows().some(
+                    (win) =>
+                        (process.platform === "darwin" || win !== panel) &&
+                        win.isVisible(),
+                );
+            if (!busy) app.quit();
             return;
         }
         if (
@@ -1438,16 +1458,7 @@ else {
                 ? join(process.resourcesPath, "update-worker.ps1")
                 : join(runPath, "src/main/update-worker.ps1"),
             busy: (manual) =>
-                activeCapture ||
-                captureStarting ||
-                captureSaving ||
-                !!webAnswerRequest ||
-                webAnswerRetry ||
-                inkRequests.size > 0 ||
-                [...jobs.jobs.values()].some(
-                    (j) => j.status === "recognizing",
-                ) ||
-                (!manual && !!panel?.isFocused()),
+                updateWorkInProgress() || (!manual && !!panel?.isFocused()),
             changed,
             quit: quitImmediately,
             disabled: !!args.testMode,

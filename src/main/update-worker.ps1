@@ -122,6 +122,22 @@ function WaitForApplicationExit([string]$exe) {
         Start-Sleep -Milliseconds 200
     } while($true)
 }
+function CopyProgramFile([string]$source,[string]$target) {
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+        try {
+            Copy-Item -LiteralPath $source -Destination $target -Force
+            return
+        } catch {
+            $cause=$_.Exception
+            while ($cause.InnerException) { $cause=$cause.InnerException }
+            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32,33 -or
+                [DateTime]::UtcNow -ge $deadline) { throw }
+            # Browser native-messaging hosts may still be disconnecting or reconnecting.
+            Start-Sleep -Milliseconds 200
+        }
+    } while($true)
+}
 if ($Mode -eq 'ResolveProfile') {
     $resolved=ResolveInstalledProfile (Full $ApplicationRoot)
     if ($null -eq $resolved) {
@@ -202,7 +218,7 @@ try {
         if($existed){[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($backup))|Out-Null;Copy-Item -LiteralPath $target -Destination $backup}
         $changes+=@{path=$e.path;existed=$existed}
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))|Out-Null
-        Copy-Item -LiteralPath $source -Destination $target -Force
+        CopyProgramFile $source $target
     }
     ValidateFiles $new $appRoot
     $launchArgs=@('--userData',('"'+$dataRoot+'"'),'--archiveRoot',('"'+$request.archiveRoot+'"'),'--updateReceipt',('"'+$RequestPath+'"'))
@@ -234,7 +250,17 @@ try {
             if(!$newProcess.WaitForExit(15000)){throw 'New application did not terminate'}
         }
         WaitForApplicationExit $exe
-        foreach($e in $changes){$target=Join-Path $appRoot $e.path;$backup=Join-Path $rollback $e.path;AssertNoLinks $target $appRoot;if($e.existed){Copy-Item -LiteralPath $backup -Destination $target -Force}else{if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force}}}
+        foreach($e in $changes) {
+            $target=Join-Path $appRoot $e.path
+            $backup=Join-Path $rollback $e.path
+            AssertNoLinks $target $appRoot
+            if($e.existed) {
+                if((Test-Path -LiteralPath $target) -and (Hash $target) -eq (Hash $backup)) { continue }
+                CopyProgramFile $backup $target
+            } elseif(Test-Path -LiteralPath $target) {
+                Remove-Item -LiteralPath $target -Force
+            }
+        }
         ValidateFiles $old $appRoot
     } catch {
         JsonWrite $receipt @{status='rollback-failed';version=$old.version;failedVersion=$new.version;error=$failure;rollbackError=$_.Exception.Message;rollback=$rollback}
