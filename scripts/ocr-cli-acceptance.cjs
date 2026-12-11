@@ -127,6 +127,14 @@ async function main() {
             );
             throw new Error(captureNotice || "OCR canvas did not load", { cause: error });
         }
+        if (["win32", "darwin"].includes(process.platform)) {
+            const quit = spawn(executable, [...args, "--quit-for-update"], {
+                env, windowsHide: true, stdio: "ignore",
+            });
+            assert.deepEqual(await once(quit, "exit"), [0, null]);
+            await capturePage(warm, size);
+            assert.equal(app.process().exitCode, null, "CLI quit closed an active capture");
+        }
         const selection = await warm.locator("#clip_photo").evaluate((canvas) => {
             const box = canvas.getBoundingClientRect();
             const points = [[0.25, 0.4], [0.75, 0.75]].map(([x, y]) => [

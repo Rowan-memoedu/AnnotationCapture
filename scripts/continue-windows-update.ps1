@@ -1,4 +1,4 @@
-# Run as the original Windows user after the old application has exited normally.
+# Run as the original Windows user.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ApplicationRoot,
@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$Sha256,
     [Parameter(Mandatory)][ValidateRange(1,1073741823)][long]$Size,
+    [switch]$QuitRunningApplication,
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -22,10 +23,17 @@ if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $
 $settings = Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $archive = if ($settings.archiveRoot) { $settings.archiveRoot } else { Join-Path $data 'Archive' }
 if (![IO.Path]::IsPathRooted($archive)) { throw 'The original archive path is invalid.' }
-$current = (Get-Content -LiteralPath (Join-Path $app 'program-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+$currentManifest = Get-Content -LiteralPath (Join-Path $app 'program-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$current = $currentManifest.version
 if ([version]$current -ge [version]$Version) { throw 'The verified package must be newer than the installation.' }
-$running = Get-Process -Name AnnotationCapture -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
-if ($running) { throw 'Exit AnnotationCapture normally before continuing.' }
+function Get-InstalledProcess {
+    Get-Process -Name AnnotationCapture -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+}
+function Assert-ExitSupported {
+    if (!$QuitRunningApplication) { throw 'Exit AnnotationCapture normally before continuing.' }
+    if ($currentManifest.quitForUpdate -ne $true) { throw 'The running version has no CLI exit. Use its built-in updater.' }
+}
+if (Get-InstalledProcess) { Assert-ExitSupported }
 $updates = Join-Path $data 'Updates'
 foreach ($path in @($app, $data, $updates)) {
     if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -64,6 +72,15 @@ try {
     & $winPS @workerArgs -Mode Prepare -RequestPath $request
     if ($LASTEXITCODE -ne 0) { throw 'The update worker rejected the candidate or original profile.' }
     if ($PrepareOnly) { return $request }
+    if (Get-InstalledProcess) {
+        Assert-ExitSupported
+        Start-Process -FilePath $exe -ArgumentList '--quit-for-update' -WindowStyle Hidden
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (Get-InstalledProcess) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'AnnotationCapture did not exit. Finish any open capture, whiteboard or recognition before retrying.' }
+            Start-Sleep -Milliseconds 200
+        }
+    }
     & $winPS @workerArgs -Mode Apply -RequestPath $request
     $receipt = Join-Path $tx 'receipt.json'
     if ($LASTEXITCODE -ne 0) { throw "Offline upgrade failed. Transaction directory $tx" }

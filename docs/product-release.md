@@ -42,6 +42,8 @@ Windows 更新器和 Mac 本机安装器会对比升级前已有设置文件和�
 
 桌面程序支持 `--check-updates`，可后台启动并检查，也可将检查请求交给正在运行的实例。检查走原有发布渠道和下载校验，自动安装继续遵守用户设置和应用空闲状态。用 `node scripts/check-updates-cli-acceptance.cjs` 在隔离目录和回环发布源验证首次启动及已有实例的调用。
 
+Windows 和 macOS 支持 `--quit-for-update`。命令把退出请求交给正在运行的程序。空闲时正常退出，有未完成的批注、识别、白板或更新时保留运行。程序已经关闭时，命令直接结束。Windows 可用 `AnnotationCapture.exe --quit-for-update` 发起请求，调用方应核对该安装目录的进程已退出。上述 CLI 验收同时覆盖空闲退出和没有运行实例两种情况。
+
 ### Windows 受限网络与旧版接续
 
 Windows 更新器从 `release-channel/current.json` 选定已晋升的桌面包。Raw 主机不可用时，从 GitHub Contents API 读取同一分支的同一份清单。Release ZIP 下载失败时，改用识别网关 HTTPS 下的 `/annotationcapture/api/updates/windows/<ZIP 的 SHA-256>.zip`。网关优先通过 GitHub Contents API 读取已晋升清单，Raw 主机作为备用入口。下载时，网关用 Releases API 匹配已晋升的资产，保留 Release 直链作为备用入口。Windows 资产通过大小和 SHA-256 校验后才缓存并发送，客户端再次独立核验文件。临时失败后，有自动更新权限的客户端会在 30 分钟后重查。
@@ -58,6 +60,10 @@ pwsh -NoProfile -File scripts/continue-windows-update.ps1 `
 ```
 
 接续脚本从已验证的 ZIP 提取本版更新工作程序。旧数据目录须与启动项绑定一致，或是已确认使用的旧版 `AnnotationCapture-data` 便携目录。安装复用包内文件校验、健康回执和自动回滚。回执应显示 `installed` 和 `profileVerified: true`，原先有登录时还应显示 `loginPreserved: true`。接续后再用独立的更高版本检查备用端到端下载和正常自动安装。
+
+已安装的 Windows 版本支持 CLI 退出时，给接续命令加上 `-QuitRunningApplication` 即可在校验候选包后请求退出。脚本等待该安装目录的进程结束，再安装并返回健康回执。忙碌或未退出时停止安装。较早版本仍可从 `--check-updates` 走原有空闲更新流程。
+
+Windows 浏览器扩展的原生宿主可能短暂占用程序文件。更新器会等待文件解除占用并重试。占用持续时，更新器回滚已经写入的文件，并核验旧版文件完整性。
 
 桌面程序支持 `--ocr`，打开现有的区域 OCR 画布。附带 `--input <PNG 绝对路径>` 时改为在该图上框选。首次启动和已有实例走同一识别入口。调用方须保留图片文件直到画布加载完成。框选确认后沿用现有识别服务及剪贴板交付。构建后可用 `scripts/ocr-cli-acceptance.cjs` 在隔离桌面验证，需指定 `ANNOTATION_EVIDENCE` 和已有 Playwright 模块。
 

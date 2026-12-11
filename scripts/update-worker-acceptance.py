@@ -1,4 +1,4 @@
-import pathlib,tempfile,zipfile,json,hashlib,subprocess,os,uuid
+import pathlib,tempfile,zipfile,json,hashlib,subprocess,os,uuid,time
 base=pathlib.Path(os.environ.get('ANNOTATION_EVIDENCE','D:/Artifacts/AnnotationCapture/update-worker'))
 base.mkdir(parents=True,exist_ok=True)
 root=pathlib.Path(os.environ.get('ANNOTATION_UPDATE_TEST_ROOT','D:/Quarantine/AnnotationCapture'))/('update-worker-'+str(uuid.uuid4()));root.mkdir(parents=True)
@@ -6,18 +6,20 @@ worker=pathlib.Path(__file__).resolve().parent.parent/'src/main/update-worker.ps
 ps=pathlib.Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
 sha=lambda b:hashlib.sha256(b).hexdigest()
 checks=[]
-def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=None,updated_launcher=None):
+def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=None,updated_launcher=None,native_host=False):
  app=root/case/'App';data=app/'AnnotationCapture-data';txn=data/'Updates'/str(uuid.uuid4());txn.mkdir(parents=True)
  original=root/case/'Original 笔记' if wrong_profile else data
  identity=(os.environ.get('USERDOMAIN','')+'\\'+os.environ['USERNAME']).lower()
  (app/f'annotation-profile-{sha(identity.encode())[:24]}.json').write_text(json.dumps({'dataRoot':str(original)}))
  (data/'annotation-settings.json').write_text(json.dumps({'archiveRoot':str(data/'Archive'),'encryptedSession':'fixture'}))
  files={'AnnotationCapture.exe':launcher if launcher else b'MZ-test-fixture','resources/app.asar':b'old application','LICENSE':b'license'}
+ if native_host:files['resources/MathAcademyHost.exe']=b'old host fixture'
  def manifest(version,values):return {'version':version,'files':[{'path':p,'size':len(b),'sha256':sha(b)} for p,b in values.items()]}
  for p,b in files.items():f=app/p;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
  (app/'program-manifest.json').write_text(json.dumps(manifest('9.0.0',files)))
  values={**files,'resources/app.asar':b'new application'}
  if updated_launcher is not None:values['AnnotationCapture.exe']=updated_launcher
+ if native_host:values['resources/MathAcademyHost.exe']=b'new host fixture'
  new=manifest('9.0.1',values)
  entries={**values,'program-manifest.json':json.dumps(new).encode()}
  if change:change(entries)
@@ -115,5 +117,41 @@ for mode in ('preserved','login','settings','archive'):
   assert (app/'AnnotationCapture.exe').read_bytes()==original_launcher
  assert (archive/'existing.txt').read_text()=='preserve'
  checks.append({'name':'post-startup-'+mode,'passed':True})
+
+for release_lock in (True,False):
+ mode='browser-host-released' if release_lock else 'browser-host-still-locked'
+ app,txn,request=fixture(mode,launcher=original_launcher,updated_launcher=updated_launcher,native_host=True)
+ host=app/'resources/MathAcademyHost.exe'
+ (txn/'fixture-mode.txt').write_text('preserved')
+ prepared=run('Prepare',request)
+ assert prepared.returncode==0,(mode,prepared.stdout,prepared.stderr)
+ lock_ready=txn/'lock-ready.txt'
+ with subprocess.Popen([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-Command',r'''
+  $ErrorActionPreference='Stop'
+  $file=[IO.File]::Open($env:ANNOTATION_TEST_LOCK_TARGET,'Open','Read','Read')
+  try {
+    [IO.File]::WriteAllText($env:ANNOTATION_TEST_LOCK_READY,'ready')
+    if($env:ANNOTATION_TEST_LOCK_RELEASE -eq 'True') {
+      while(!(Test-Path -LiteralPath $env:ANNOTATION_TEST_WORKER_READY)){Start-Sleep -Milliseconds 50}
+      Start-Sleep -Milliseconds 1800
+    } else { Start-Sleep -Seconds 65 }
+  } finally { $file.Dispose() }
+ '''],env={**os.environ,'ANNOTATION_TEST_LOCK_TARGET':str(host),'ANNOTATION_TEST_LOCK_READY':str(lock_ready),
+           'ANNOTATION_TEST_WORKER_READY':str(txn/'worker-ready.json'),'ANNOTATION_TEST_LOCK_RELEASE':str(release_lock)},
+      stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) as lock:
+  try:
+   deadline=time.monotonic()+10
+   while not lock_ready.exists() and time.monotonic()<deadline and lock.poll() is None:time.sleep(.05)
+   assert lock_ready.exists(),mode
+   applied=run('Apply',request)
+  finally:
+   if lock.poll() is None:lock.terminate()
+  receipt=json.loads((txn/'receipt.json').read_bytes())
+  assert (applied.returncode==0)==release_lock,(mode,applied.stdout,applied.stderr,receipt)
+  assert receipt['status']==('installed' if release_lock else 'rolled-back'),receipt
+  assert host.read_bytes()==(b'new host fixture' if release_lock else b'old host fixture')
+  assert (app/'resources/app.asar').read_bytes()==(b'new application' if release_lock else b'old application')
+  checks.append({'name':mode,'passed':True})
+
 (base/'report.json').write_text(json.dumps({'passed':True,'checks':checks,'root':str(root)},indent=2))
 print('UPDATE_WORKER_ACCEPTANCE_PASSED',json.dumps(checks))
