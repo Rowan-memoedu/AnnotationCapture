@@ -147,13 +147,26 @@ export class ArchiveStore {
         return record;
     }
 
-    async saveWebAnswer(log: WebAnswerLog) {
-        const record = this.records.get(log.archiveId);
+    private async webAnswerRecord(id: string) {
+        const record = this.records.get(id);
         if (!record) throw new Error("请先完成截图归档");
         const output = join(record.path, "..", "submission.json");
         const original = JSON.parse(
             await readFile(output, "utf8"),
         ) as WebAnswerLog;
+        return { output, original };
+    }
+
+    async cancelWebAnswer(id: string) {
+        const { output, original } = await this.webAnswerRecord(id);
+        if (original.stage !== "pending") return;
+        original.stage = "canceled";
+        original.updatedAt = new Date().toISOString();
+        await atomicWrite(output, JSON.stringify(original, null, 2));
+    }
+
+    async saveWebAnswer(log: WebAnswerLog) {
+        const { output, original } = await this.webAnswerRecord(log.archiveId);
         if (original.imageSha256 !== log.imageSha256)
             throw new Error("识别记录与归档笔迹不匹配");
         await atomicWrite(output, JSON.stringify(log, null, 2));

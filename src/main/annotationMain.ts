@@ -135,6 +135,9 @@ let webAnswerAttempt:
     | { target: WebAnswerTarget; log: WebAnswerLog }
     | undefined;
 let webAnswerRetry = false;
+let backgroundAnswer:
+    | { archiveId: string; archived: boolean; filling: boolean }
+    | undefined;
 let panel: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let activeCapture = false;
@@ -328,6 +331,8 @@ function prepareCaptureWindow() {
         webAnswerBinding = undefined;
         webAnswerAttempt = undefined;
         webAnswerRequest?.abort();
+        webAnswerRequest = undefined;
+        backgroundAnswer = undefined;
         captureOpening?.watchdog.stop();
         captureOpening = undefined;
         captureStarting = false;
@@ -466,6 +471,11 @@ async function capture(
     },
 ) {
     if (updater?.installing || quitting) return;
+    if (backgroundAnswer && (captureSaving || webAnswerRetry)) {
+        queuedCapture = { input, mode };
+        advanceQueuedWebAnswer();
+        return;
+    }
     if (
         captureSaving ||
         (mode === "ocr" && input && (activeCapture || captureStarting))
@@ -588,6 +598,21 @@ function finishCapture() {
     if (quitting) app.quit();
     else if (next) void capture(next.input, next.mode);
     else setImmediate(prewarmCapture);
+}
+
+function advanceQueuedWebAnswer() {
+    if (
+        !queuedCapture ||
+        !backgroundAnswer?.archived ||
+        backgroundAnswer.filling ||
+        quitting
+    )
+        return false;
+    void archive.cancelWebAnswer(backgroundAnswer.archiveId).catch((error) => {
+        console.error("Failed to record the canceled web answer", error);
+    });
+    finishCapture();
+    return true;
 }
 
 function quitImmediately() {
@@ -756,19 +781,25 @@ mainOn("save_file_path", ([ext]) =>
     join(config.public().archiveRoot, `capture-${Date.now()}.${ext}`),
 );
 mainOn("ok_save", () => {});
-handle("captureVisibility", (visible) => {
+handle("captureVisibility", (visible, submissionId) => {
     captureSaving = !visible;
     if (visible) {
+        backgroundAnswer = undefined;
         quitting = false;
         queuedCapture = undefined;
         showCaptureWindow();
     } else {
+        backgroundAnswer = submissionId
+            ? { archiveId: submissionId, archived: false, filling: false }
+            : undefined;
         whitespaceRequest?.abort();
         captureWindow?.hide();
     }
 });
 handle("webAnswerRetryAvailable", () => {
     if (!activeCapture || !captureSaving) return;
+    if (backgroundAnswer) backgroundAnswer.filling = false;
+    if (advanceQueuedWebAnswer()) return;
     captureSaving = false;
     webAnswerRetry = true;
     refreshTray();
@@ -886,7 +917,12 @@ handle("screenshots", async () => {
 handle("archive", async (input) => {
     if (nativeImage.createFromBuffer(decodePng(input.png)).isEmpty())
         throw new Error("截图数据无法解码");
-    return archive.save(input);
+    const record = await archive.save(input);
+    if (input.webAnswer && backgroundAnswer?.archiveId === record.id) {
+        backgroundAnswer.archived = true;
+        advanceQueuedWebAnswer();
+    }
+    return record;
 });
 handle("formulaPrepare", (png, format) => {
     if (!activeCapture) throw Error("批注已结束，请重新选择");
@@ -1147,9 +1183,11 @@ handle("webAnswerFill", async (id) => {
     const { log, target } = attempt;
     log.updatedAt = new Date().toISOString();
     if (log.stage === "recognition-failed") {
+        if (backgroundAnswer?.archiveId === id) backgroundAnswer.filling = true;
         await archive.saveWebAnswer(log);
         throw Error(log.error);
     }
+    if (backgroundAnswer?.archiveId === id) backgroundAnswer.filling = true;
     log.stage = "filling";
     await archive.saveWebAnswer(log);
     const fillingStarted = performance.now();

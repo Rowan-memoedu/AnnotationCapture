@@ -21,7 +21,9 @@ async function run() {
         await panel.waitForSelector("#ac-invite-code");
         await isolateWindow(app, panel);
         await app.evaluate(({ ipcMain, nativeImage, screen }) => {
-            let pendingFill;
+            const pendingFills = new Map();
+            let lastPending;
+            const fills = [];
             const replace = (name, fn) => {
                 ipcMain.removeHandler("annotation:" + name);
                 ipcMain.handle("annotation:" + name, fn);
@@ -33,14 +35,19 @@ async function run() {
             }));
             replace("webAnswerTarget", () => ({}));
             replace("webAnswerRecognize", (_event, request) => new Promise((resolve, reject) => {
-                pendingFill = { resolve, reject, mode: request.mode, rect: request.rect };
+                lastPending = { id: request.archiveId, mode: request.mode };
+                pendingFills.set(request.archiveId, { resolve, reject });
             }));
-            replace("webAnswerFill", () => ({ filled: 1 }));
-            ipcMain.handle("test:pending", () => pendingFill?.mode);
-            ipcMain.handle("test:completeFill", (_event, fail) => {
-                if (!pendingFill) throw Error("No pending fill");
-                const { resolve, reject } = pendingFill;
-                pendingFill = undefined;
+            replace("webAnswerFill", (_event, id) => {
+                fills.push(id);
+                return { filled: 1 };
+            });
+            ipcMain.handle("test:pending", () => lastPending);
+            ipcMain.handle("test:fills", () => fills);
+            ipcMain.handle("test:completeFill", (_event, id, fail) => {
+                const { resolve, reject } = pendingFills.get(id);
+                pendingFills.delete(id);
+                if (lastPending?.id === id) lastPending = undefined;
                 if (fail) reject(Error("test failure"));
                 else resolve("fixture-recognition");
             });
@@ -48,7 +55,7 @@ async function run() {
         const opened = app.waitForEvent("window");
         const capture = () => panel.evaluate(() => require("electron").ipcRenderer.invoke("annotation:capture", "full"));
         await capture();
-        const canvas = await opened;
+        let canvas = await opened;
         await canvas.waitForFunction(() => document.body.dataset.acReady === "true");
         await isolateWindow(app, canvas, true);
         await canvas.waitForFunction(() => document.querySelector("#draw_free_pencil")?.classList.contains("select"));
@@ -100,6 +107,10 @@ async function run() {
         assert.equal(await region.evaluate(el => el === document.activeElement), true);
         await canvas.locator("#ac-whiteboard").focus();
         await canvas.locator("#ac-collapse-tools").focus();
+        await canvas.evaluate(() => {
+            document.body.tabIndex = -1;
+            document.body.focus();
+        });
         await canvas.waitForFunction(() => document.querySelector("#draw_side").inert);
 
         const left = await drawBar.evaluate(el => {
@@ -120,16 +131,19 @@ async function run() {
         await waitExpanded(false);
         await drawBar.evaluate((el, original) => { el.style.left = original; }, left);
 
-        await canvas.mouse.move(220, 180); await canvas.mouse.down();
-        await canvas.mouse.move(280, 220, { steps:8 }); await canvas.mouse.up();
-        const win = await app.browserWindow(canvas);
+        const drawInk = async () => {
+            await canvas.mouse.move(220, 180); await canvas.mouse.down();
+            await canvas.mouse.move(280, 220, { steps:8 }); await canvas.mouse.up();
+        };
         const attempt = async (mode) => {
+            await drawInk();
+            const submit = canvas.locator("#tool_web_answer_submit");
             if (mode === "latex") await submit.click();
             else {
                 await canvas.mouse.move(230, 260);
                 await submit.hover();
                 await waitExpanded(true);
-                await (mode === "calculatorDecimal" ? decimal : region).click();
+                await canvas.locator(mode === "calculatorDecimal" ? "#draw_submit_decimal" : "#draw_submit_region").click();
             }
             const selection = canvas.locator("#ac-selection");
             if (mode === "calculatorCas") {
@@ -148,31 +162,46 @@ async function run() {
                 assert.ok(Date.now() < deadline, "Expected a pending fill");
                 await delay(50);
             }
-            assert.equal(pending, mode);
+            assert.equal(pending.mode, mode);
+            const win = await app.browserWindow(canvas);
             assert.equal(await win.evaluate(w=>w.isVisible()), false);
             assert.equal(await canvas.locator("#ac-submitting").count(), 0);
             assert.equal(await selection.count(), 0);
+            return pending.id;
         };
-        const completeFill = fail => panel.evaluate(
-            fail => require("electron").ipcRenderer.invoke("test:completeFill", fail), fail,
+        const completeFill = (id, fail) => panel.evaluate(
+            ([id, fail]) => require("electron").ipcRenderer.invoke("test:completeFill", id, fail), [id, fail],
         );
-        await attempt("calculatorCas");
-        await completeFill(true);
+        const nextCapture = async () => {
+            const previous = canvas;
+            const closed = previous.waitForEvent("close");
+            const next = app.waitForEvent("window");
+            await capture();
+            await closed;
+            canvas = await next;
+            await canvas.waitForFunction(() => document.body.dataset.acReady === "true");
+            await isolateWindow(app, canvas, true);
+            await canvas.waitForFunction(() => document.querySelector("#draw_free_pencil")?.classList.contains("select"));
+            assert.equal(await canvas.locator("#ac-capture-status.ac-error").count(), 0);
+        };
+        const stalled = await attempt("calculatorCas");
+        await nextCapture();
+        const failed = await attempt("latex");
+        await completeFill(stalled, false);
+        const fills = () => panel.evaluate(() => require("electron").ipcRenderer.invoke("test:fills"));
+        assert.deepEqual(await fills(), []);
+        const canceledArchive = fs.readdirSync(path.join(profile, "archives")).map(day =>
+            path.join(profile, "archives", day, stalled, "submission.json")).find(file => fs.existsSync(file));
+        assert.equal(JSON.parse(fs.readFileSync(canceledArchive, "utf8")).stage, "canceled");
+        await completeFill(failed, true);
         await canvas.waitForFunction(() => document.querySelector("#ac-capture-status")?.textContent.includes("test failure"));
-        assert.equal(await win.evaluate(w=>w.isVisible()), false);
-        await capture();
-        await canvas.locator("#ac-capture-status.ac-error").waitFor();
-        assert.equal(await win.evaluate(w=>w.isVisible()), true);
-        await attempt("latex");
-        await completeFill(true);
-        await canvas.waitForFunction(() => document.querySelector("#ac-capture-status")?.textContent.includes("test failure"));
-        await capture();
-        await canvas.locator("#ac-capture-status.ac-error").waitFor();
-        await attempt("calculatorDecimal");
+        await nextCapture();
+        const successful = await attempt("calculatorDecimal");
         const closed = canvas.waitForEvent("close");
-        await completeFill(false);
+        await completeFill(successful, false);
         await closed;
-        console.log("Verified a hidden native window during fill, silent failure, explicit retry and successful completion");
+        assert.deepEqual(await fills(), [failed, successful]);
+        console.log("Verified new captures after stalled recognition and failure, canceled archive retention, late result isolation, and a successful next fill");
     } finally {
         await app.evaluate(({app}) => app.exit()).catch(()=>{});
     }

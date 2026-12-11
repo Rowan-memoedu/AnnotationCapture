@@ -2,6 +2,10 @@ import { siteAdapter, siteMatches } from "./sites.mjs";
 
 let port;
 let binding;
+let bindingGeneration = 0;
+let reconnectTimer;
+let reconnectAttempt = 0;
+const reconnectDelays = [350, 1000, 3000, 8000];
 
 async function activeTab() {
     const [tab] = await chrome.tabs.query({
@@ -12,11 +16,13 @@ async function activeTab() {
     return tab;
 }
 
-async function execute(message) {
+async function execute(channel, message) {
     const tab = await activeTab();
+    if (port !== channel) throw Error("浏览器连接已更新");
     const site = siteAdapter(tab?.url);
     if (!tab || !site) throw Error("当前浏览器标签页没有受支持的题目");
     if (message.action === "bind") {
+        const generation = ++bindingGeneration;
         binding = undefined;
         const partial = message.partial === true;
         const dropdown = message.dropdown === true;
@@ -38,6 +44,8 @@ async function execute(message) {
             args: [null, [], false, { partial, dropdown }],
         }), chrome.tabs.getZoom(tab.id)]);
         const [frame] = frames;
+        if (generation !== bindingGeneration)
+            throw Error("批注请求已切换，请重新进入批注");
         if (!frame?.result?.snapshot)
             throw Error(frame?.result?.error || "当前题目未提供可填写的控件");
         binding = {
@@ -108,29 +116,50 @@ async function connect() {
         if (port === channel) {
             port = undefined;
             binding = undefined;
+            bindingGeneration++;
+            scheduleReconnect();
         }
     });
     channel.onMessage.addListener(async (message) => {
-        if (!message || typeof message.id !== "string") return;
+        if (port !== channel || !message || typeof message.id !== "string") return;
+        reconnectAttempt = 0;
         let response;
         try {
-            response = { id: message.id, result: await execute(message) };
+            response = { id: message.id, result: await execute(channel, message) };
         } catch (error) {
             response = {
                 id: message.id,
                 error: String(error.message).slice(0, 300),
             };
         }
-        if (port === channel) channel.postMessage(response);
+        if (port === channel) {
+            try {
+                channel.postMessage(response);
+            } catch {
+                // The native process can close before Chromium delivers onDisconnect.
+            }
+        }
     });
 }
 
+function scheduleReconnect() {
+    if (reconnectTimer !== undefined || reconnectAttempt >= reconnectDelays.length)
+        return;
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined;
+        connect().catch(scheduleReconnect);
+    }, reconnectDelays[reconnectAttempt++]);
+}
+
 const wake = () => {
-    void connect().catch(() => {});
+    if (!port && reconnectTimer === undefined) {
+        reconnectAttempt = 0;
+        void connect().catch(scheduleReconnect);
+    }
 };
 chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change) => {
-    if (change.status === "complete") wake();
+    if (change.url || change.status === "complete") wake();
 });
 chrome.windows.onFocusChanged.addListener((id) => {
     if (id !== chrome.windows.WINDOW_ID_NONE) wake();
