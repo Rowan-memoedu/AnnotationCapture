@@ -8,14 +8,13 @@ import {
 import type { ArchiveStore } from "./annotationArchive";
 import type { FormulaProvider, Recognition } from "./formulaProvider";
 import { mathAcademyOutput } from "./mathAcademy";
-import type { ClipboardReservation, ResultClipboard } from "./resultClipboard";
+import type { ResultClipboard } from "./resultClipboard";
 import {
     calculateWhiteboardFormula,
     warmWhiteboardCalculator,
 } from "./whiteboardCalculator";
 
 export type PreparedFormula = {
-    clipboard: ClipboardReservation;
     startedAt: number;
     response: Promise<Recognition>;
     requestMs?: number;
@@ -32,7 +31,7 @@ function calculatorOutput(format: OutputFormat) {
 
 export class FormulaJobs {
     readonly jobs = new Map<string, FormulaResult>();
-    private running = new Set<string>();
+    private running = new Map<string, Promise<FormulaResult>>();
     constructor(
         private archives: ArchiveStore,
         private provider: () => FormulaProvider | null,
@@ -103,7 +102,6 @@ export class FormulaJobs {
         provider: FormulaProvider,
         png: string,
         format: OutputFormat,
-        clipboard = this.clipboard.reserve(),
     ): PreparedFormula {
         const startedAt = Date.now();
         const useCalculator = calculatorOutput(format);
@@ -136,7 +134,6 @@ export class FormulaJobs {
                 );
             });
         const prepared: PreparedFormula = {
-            clipboard,
             startedAt,
             response,
             cancel: () => controller.abort(),
@@ -149,7 +146,27 @@ export class FormulaJobs {
     async run(id: string, png?: string, prepared?: PreparedFormula) {
         const result = this.get(id);
         if (this.running.has(id)) return result;
-        this.running.add(id);
+        const attempt = this.recognize(result, png, prepared);
+        this.running.set(id, attempt);
+        try {
+            return await attempt;
+        } finally {
+            this.running.delete(id);
+        }
+    }
+
+    async captureResult(id: string) {
+        const result = (await this.running.get(id)) ?? this.get(id);
+        return result.status === "copied" || result.status === "review"
+            ? result.latex
+            : "";
+    }
+
+    private async recognize(
+        result: FormulaResult,
+        png?: string,
+        prepared?: PreparedFormula,
+    ) {
         result.status = "recognizing";
         result.outputIssue = undefined;
         result.message = "正在识别选定批注…";
@@ -167,12 +184,10 @@ export class FormulaJobs {
                     result.message = "请先使用邀请码登录；截图与公式图已保存";
                     return result;
                 }
-                const clipboard = this.clipboard.reserve();
                 prepared = this.request(
                     provider,
                     png ?? (await this.archives.readFormula(result)),
                     format,
-                    clipboard,
                 );
             }
             const decimalPlaces =
@@ -232,10 +247,7 @@ export class FormulaJobs {
                     return result;
                 }
             }
-            const outcome = await this.clipboard.deliver(
-                result.latex,
-                prepared.clipboard,
-            );
+            const outcome = await this.clipboard.copy(result.latex);
             if (outcome === "copied") {
                 result.status = "copied";
                 result.message =
@@ -243,14 +255,10 @@ export class FormulaJobs {
                     format === "calculatorCas"
                         ? "Math Academy 公式已复制"
                         : "识别结果已复制到剪贴板";
-            } else if (result.status === "recognizing") {
+            } else {
                 result.status = "review";
-                result.message = {
-                    changed: "识别完成，剪贴板已有新内容，请在结果区复制",
-                    superseded: "识别完成，已开始新的识别，请在结果区复制",
-                    unavailable:
-                        "识别完成，剪贴板写入未确认，请在结果区重试复制",
-                }[outcome];
+                result.message =
+                    "识别完成，剪贴板写入未确认，请在结果区重试复制";
             }
         } catch (error) {
             result.status = "error";
@@ -279,7 +287,6 @@ export class FormulaJobs {
                       }
                     : {}),
             });
-            this.running.delete(id);
             try {
                 await this.archives.saveResult(result);
             } catch {
@@ -312,8 +319,7 @@ export class FormulaJobs {
             result.outputFormat === "mathAcademy"
                 ? mathAcademyOutput(text)
                 : text;
-        if ((await this.clipboard.copy(output)) !== "copied")
-            throw new Error("剪贴板写入未确认，请重试复制");
+        await this.copyResultText(output);
         result.latex = output;
         result.outputIssue = undefined;
         result.status = "copied";
@@ -324,5 +330,11 @@ export class FormulaJobs {
         await this.archives.saveResult(result);
         this.changed();
         return result;
+    }
+
+    async copyResultText(text: string) {
+        if (!text.trim()) throw new Error("没有可复制的公式");
+        if ((await this.clipboard.copy(text)) !== "copied")
+            throw new Error("剪贴板写入未确认，请重试复制");
     }
 }

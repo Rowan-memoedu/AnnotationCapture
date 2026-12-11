@@ -29,11 +29,7 @@ export type RecognizedWebAnswer = WebAnswer & {
     calculation?: string;
     computedValue?: string;
 };
-export type ResultClipboardStatus =
-    | "copied"
-    | "changed"
-    | "superseded"
-    | "unavailable";
+export type ResultClipboardStatus = "copied" | "unavailable";
 export type WebAnswerPageReceipt = {
     filled: number;
     readback?: WebAnswer[];
@@ -465,6 +461,8 @@ export type AnnotationMessages = {
         preparedId?: string;
         decimalPlaces?: number;
     }) => FormulaResult;
+    captureFormulaResult: (id: string) => string;
+    copyCaptureFormulaResult: (text: string) => void;
     state: () => AppState;
     clipboardStatus: () => { available: boolean; confirmedIds: string[] };
     configure: (config: ConfigInput) => PublicConfig;

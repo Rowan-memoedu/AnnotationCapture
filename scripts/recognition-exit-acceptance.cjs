@@ -65,7 +65,7 @@ async function drawSample(capture) {
 
 async function openSelection(capture) {
     await capture.keyboard.press('Control+Shift+Enter');
-    const checkbox = capture.getByRole('checkbox', { name: '识别后自动退出' });
+    const checkbox = capture.getByRole('dialog').getByRole('checkbox', { name: '识别后自动退出' });
     await checkbox.waitFor();
     assert.equal(await capture.locator('#ac-cancel-selection').count(), 0);
     return checkbox;
@@ -160,6 +160,59 @@ async function savePanelSetting(panel, checked) {
     assert.equal(await capture.locator('#ac-output-format').inputValue(), 'text');
     console.log('RECOGNITION_OUTPUT_DEFAULT: settings synchronized; default survived reopen and restart');
     console.log('RECOGNITION_EXIT_UNCHECKED: canvas retained; settings updates and restart synchronized');
+
+    await Promise.all([capture.waitForEvent('close'), capture.keyboard.down('Escape')]);
+    await app.evaluate(({ clipboard, session }) => {
+        let text = '';
+        let calls = 0;
+        let resolveFirst;
+        const first = new Promise(resolve => { resolveFirst = resolve; });
+        globalThis.releaseFirstRecognition = resolveFirst;
+        clipboard.readText = async () => text;
+        clipboard.writeText = async value => { text = value; };
+        session.fromPartition('annotation-recognition').fetch = async url => {
+            if (url.endsWith('/login')) return Response.json({
+                token: 'fixture'.repeat(5), accountId: 'fixture', label: 'Fixture', providerReady: true,
+            });
+            if (!url.endsWith('/recognize')) throw new Error('Unexpected recognition fixture URL');
+            const index = ++calls;
+            if (index === 1) await first;
+            return Response.json({ latex: `x=${index}`, model: 'fixture' });
+        };
+    });
+    const login = await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:login', 'fixture'));
+    assert.equal(login.providerReady, true);
+    capture = await openCapture(panel);
+    await drawSample(capture);
+    const rail = capture.locator('#ac-capture-results');
+    const results = rail.getByRole('button');
+    const readClipboard = () => app.evaluate(({ clipboard }) => clipboard.readText());
+    for (let index = 0; index < 2; index++) {
+        await openSelection(capture);
+        await capture.locator('#ac-output-format').selectOption('latex');
+        if (index === 1) await app.evaluate(({ clipboard }) => clipboard.writeText('external copy'));
+        await recognize(capture, false);
+    }
+    await rail.getByRole('button', { name: 'x=2', exact: true }).waitFor();
+    assert.deepEqual(await results.allTextContents(), ['x=2']);
+    assert.equal(await readClipboard(), 'x=2');
+    await app.evaluate(({ clipboard }) => clipboard.writeText('another external copy'));
+    await app.evaluate(() => globalThis.releaseFirstRecognition());
+    await rail.getByRole('button', { name: 'x=1', exact: true }).waitFor();
+    assert.deepEqual(await results.allTextContents(), ['x=1', 'x=2']);
+    assert.equal(await readClipboard(), 'x=1');
+    const railBounds = await rail.boundingBox();
+    assert.ok(railBounds.x > (await capture.locator('body').boundingBox()).width / 2);
+    await results.nth(1).click();
+    await capture.waitForFunction(() => document.querySelectorAll('.ac-capture-result')[1]?.dataset.copy === 'success');
+    assert.equal(await readClipboard(), 'x=2');
+    await capture.screenshot({ path: path.join(profile, 'recognition-results.png') });
+    await capture.locator('#draw_free').click();
+    await rail.waitFor({ state: 'hidden' });
+    await openSelection(capture);
+    await rail.waitFor({ state: 'visible' });
+    assert.deepEqual(await results.allTextContents(), ['x=1', 'x=2']);
+    console.log('RECOGNITION_RESULTS: each selection has its own result; external changes overwritten; per-result copy confirmed');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;
