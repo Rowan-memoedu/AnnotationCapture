@@ -51,6 +51,29 @@ async function trayClick() {
     assert.equal(windows.length, 1); assert.equal(windows[0].visible, true); assert.match(windows[0].url, /annotation\.html$/);
     await isolateWindow(app, panel);
     checks.push('actual tray click listener opens settings, creates no capture');
+    const settingsWindow = await app.browserWindow(panel);
+    const settingsId = await settingsWindow.evaluate(win => win.id);
+    await app.evaluate(({ BrowserWindow, ipcMain, screen }, settingsId) => {
+        ipcMain.removeHandler('annotation:screenshots');
+        ipcMain.handle('annotation:screenshots', () => {
+            if (BrowserWindow.fromId(settingsId).isVisible()) throw new Error('Settings must be hidden while taking the screenshot');
+            const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+            const { width, height } = display.size;
+            return [{ id: display.id, bounds: display.bounds, scaleFactor: 1, width, height, rgba: Buffer.alloc(width * height * 4, 255) }];
+        });
+    }, settingsId);
+    const opening = app.waitForEvent('window');
+    await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
+    const canvas = await opening;
+    await canvas.waitForFunction(() => document.body.dataset.acReady === 'true');
+    await isolateWindow(app, canvas);
+    assert.equal(await settingsWindow.evaluate(win => win.isVisible()), true, 'Settings must be restored after the screenshot is ready');
+    const closing = canvas.waitForEvent('close');
+    await canvas.keyboard.press('Escape');
+    await closing;
+    assert.equal(await settingsWindow.evaluate(win => win.isVisible()), true, 'The original settings window must remain visible after finishing a capture');
+    assert.equal(await panel.locator('#ac-pressure-sensitivity').inputValue(), '80', 'Unsaved settings must survive finishing a capture');
+    checks.push('settings stay out of screenshots and the same settings window and draft survive Escape');
     await panel.locator('#ac-lasso-rule').selectOption('contain');
     await panel.locator('#ac-retention-days').fill('14');
     await panel.getByLabel('默认覆盖网页已有答案').check();
