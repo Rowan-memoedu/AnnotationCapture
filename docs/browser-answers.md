@@ -17,3 +17,5 @@ Chrome 和 Edge 使用同一个扩展 ID。桌面版在 Windows 按当前用户�
 新增站点时，以合成题面验证绑定、逐框回读、已有答案保留、换页后拒绝写入，以及原站提交仍由用户触发。更新网页扩展时同时提升 `browser/manifest.json` 的版本，产品发布流程会生成 Chrome 和 Edge 共用的 ZIP。
 
 Math Academy 键盘导航复用当前题目的识别入口，在页面加载及扩展重载后安装。方向键到达编辑边界时按空位顺序切换。普通题型的 Enter 先聚焦原站 Submit，再由下一次独立按键触发。按住 Enter、切题、离焦及禁用按钮都不能沿用旧的确认。Quiz 支持换空，整卷提交沿用网站原操作。
+
+Windows 桌面版已更新而 Edge 仍显示旧扩展版本时，先确认 Edge 使用的配置档。用原 Windows 用户运行桌面程序目录下的 `resources/repair-edge-extension.ps1`。脚本读取 Edge 已登记的扩展路径，校验桌面包内的文件。Edge 使用独立 ZIP 解压目录时，脚本在原路径更新扩展并保留旧目录备份。用 `-Profile 'Profile 1'` 指定非默认配置档，自定义数据目录可用 `-EdgeUserDataRoot` 指定。完成后在 `edge://extensions` 重新加载批注工具扩展，核对显示版本和实际填答；脚本回执中的 `fileVersion` 是磁盘版本。
