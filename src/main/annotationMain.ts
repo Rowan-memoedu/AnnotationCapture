@@ -683,41 +683,18 @@ const nativeClipboard =
     !args.testMode &&
     (process.platform === "win32" || process.platform === "darwin");
 
-async function probeClipboard(
-    option: "--clipboard-sequence" | "--clipboard-snapshot",
-) {
+async function clipboardReadDigest() {
+    if (!nativeClipboard) return clipboardDigest(await clipboard.readText());
     const result = await promisify(execFile)(
         process.platform === "win32"
             ? frameHelper
             : join(dirname(frameHelper), "clipboard-probe"),
-        [option],
+        ["--clipboard-snapshot"],
         { windowsHide: true, timeout: 900, maxBuffer: 4096 },
     );
-    return result.stdout.trim();
-}
-
-async function clipboardRevision(): Promise<string> {
-    if (!nativeClipboard) return clipboardDigest(await clipboard.readText());
-    if (process.platform === "win32") {
-        // Reading first resolves delayed-rendered text before we record its sequence.
-        const snapshot = await clipboardSnapshot().catch(() => null);
-        if (snapshot) return snapshot.revision;
-    }
-    const revision = await probeClipboard("--clipboard-sequence");
-    if (!/^\d+$/.test(revision)) throw new Error("无法读取剪贴板状态");
-    return revision;
-}
-
-async function clipboardSnapshot() {
-    if (!nativeClipboard) {
-        const revision = await clipboardRevision();
-        return { revision, digest: revision };
-    }
-    const snapshot = await probeClipboard("--clipboard-snapshot");
-    if (!/^\d+ (?:[\da-f]{64}|-)$/.test(snapshot))
-        throw new Error("无法核实剪贴板内容");
-    const [revision, digest] = snapshot.split(" ");
-    return { revision, digest };
+    const match = /^\d+ ([\da-f]{64}|-)$/.exec(result.stdout.trim());
+    if (!match) throw new Error("无法核实剪贴板内容");
+    return match[1];
 }
 
 ipcMain.on("store", (event, message) => {
@@ -1023,6 +1000,8 @@ handle("state", () => ({
     captureNotice,
 }));
 handle("clipboardStatus", () => jobs.clipboardStatus());
+handle("captureFormulaResult", (id) => jobs.captureResult(id));
+handle("copyCaptureFormulaResult", (text) => jobs.copyResultText(text));
 handle("captureConfig", () => config.public());
 handle("configureTools", (input) => {
     const result = config.saveTools(input);
@@ -1433,8 +1412,7 @@ else {
             recognitionSession.fetch(input, init),
         );
         const resultClipboard = new ResultClipboard({
-            revision: clipboardRevision,
-            snapshot: clipboardSnapshot,
+            readDigest: clipboardReadDigest,
             writeText: (text) => clipboard.writeText(text),
         });
         jobs = new FormulaJobs(

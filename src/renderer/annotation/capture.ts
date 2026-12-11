@@ -133,6 +133,50 @@ export function installCompletion(
         | { png: string; metadata: string; record: ArchiveRecord }
         | undefined;
     let selectionOpen = false;
+    let recognitionActive = false;
+    const results = ele("aside")
+        .attr({
+            id: "ac-capture-results",
+            ariaLabel: t("识别结果"),
+            ariaLive: "polite",
+            hidden: true,
+        })
+        .addInto();
+    function setRecognitionActive(active: boolean) {
+        recognitionActive = active;
+        results.el.hidden = !active || !results.el.querySelector("button");
+    }
+    async function showResult(id: string) {
+        const slot = view().attr({ hidden: true }).addInto(results);
+        const text = await invoke("captureFormulaResult", id).catch(() => "");
+        if (!text) {
+            slot.remove();
+            return;
+        }
+        const copyLabel = t("复制");
+        const copyButton = ele("button")
+            .class("ac-button", "ac-capture-result")
+            .attr({ type: "button", textContent: text })
+            .addInto(slot);
+        copyButton.el.title = copyLabel;
+        copyButton.on("click", async () => {
+            copyButton.el.disabled = true;
+            copyButton.el.dataset.copy = "";
+            copyButton.el.title = copyLabel;
+            try {
+                await invoke("copyCaptureFormulaResult", text);
+                copyButton.el.title = t("已复制到剪贴板");
+                copyButton.el.dataset.copy = "success";
+            } catch {
+                copyButton.el.title = t("复制失败");
+                copyButton.el.dataset.copy = "error";
+            } finally {
+                copyButton.el.disabled = false;
+            }
+        });
+        slot.el.hidden = false;
+        setRecognitionActive(recognitionActive);
+    }
     ipcRenderer.on(
         "annotation:exitAfterRecognitionChanged",
         (_event, enabled: boolean) => {
@@ -162,7 +206,6 @@ export function installCompletion(
                         .class("ac-button", "ac-primary")
                         .attr({ id: "ac-formula", title: t("选区识别") })
                         .on("click", () => {
-                            selectTool("recognition");
                             void finish(true);
                         }),
                 ]),
@@ -271,6 +314,7 @@ export function installCompletion(
             let selection: FormulaSelection | null = null;
             let keepCapture = false;
             if (formula && !directFormat && frozen.ink) {
+                selectTool("recognition");
                 selectionOpen = true;
                 try {
                     selection = await selectFormula(
@@ -307,13 +351,15 @@ export function installCompletion(
                     exitAfterRecognition: true,
                 };
             }
-            if (selection)
-                await invoke("formula", {
+            if (selection) {
+                const result = await invoke("formula", {
                     archiveId: record.id,
                     ...selection,
                     preparedId,
                     decimalPlaces: toolConfig()?.calculatorDecimalPlaces,
                 });
+                if (keepCapture) void showResult(result.id);
+            }
             if (keepCapture) {
                 status.el.textContent = "";
                 return;
@@ -481,7 +527,7 @@ export function installCompletion(
                     ariaLabel: t("拖动框选要识别的批注"),
                 })
                 .style({
-                    maxWidth: "calc(100vw - 80px)",
+                    maxWidth: "calc(100% - 32px)",
                     maxHeight: "max(120px, calc(100vh - 300px))",
                     width: "auto",
                     height: "auto",
@@ -579,6 +625,7 @@ export function installCompletion(
                 })
                 .add([info, formatControls, display, footer])
                 .addInto();
+            if (!forSubmit) overlay.el.append(results.el);
             function draw() {
                 ctx.clearRect(0, 0, display.el.width, display.el.height);
                 ctx.drawImage(composite, 0, 0);
@@ -659,6 +706,7 @@ export function installCompletion(
                     "annotation:exitAfterRecognitionChanged",
                     syncExitAfterRecognition,
                 );
+                if (!forSubmit) document.body.append(results.el);
                 overlay.remove();
                 resolve(selection);
             }
@@ -686,7 +734,7 @@ export function installCompletion(
             (cancel ?? exitAfterRecognition).el.focus();
         });
     }
-    return { finish, submitAnswer, toolbar, status };
+    return { finish, submitAnswer, toolbar, status, setRecognitionActive };
 }
 
 function recognitionFormatControls(

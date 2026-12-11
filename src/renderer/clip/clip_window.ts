@@ -5081,7 +5081,7 @@ document.addEventListener(
         pointerOverToolbar =
             event.target instanceof Element &&
             !!event.target.closest(
-                "#tool_bar, #draw_bar, #ac-completion, #ac-tool-options, #ac-toolbar-ball, #clip_wh, #ac-formula-editor",
+                "#tool_bar, #draw_bar, #ac-completion, #ac-tool-options, #ac-toolbar-ball, #clip_wh, #ac-formula-editor, #ac-capture-results",
             );
         mouseBarEl.el.classList.toggle("mouse_bar_hide", pointerOverToolbar);
         if (pointerOverToolbar && g光标参考线)
@@ -5628,6 +5628,7 @@ function toolSettingsChanged(tool: string) {
 function setActiveTool(tool: string) {
     selectedTool = tool;
     if (!captureOptions) return;
+    completion.setRecognitionActive(tool === "recognition");
     completion.toolbar.el.dataset.tool = tool;
     optionEditor = toolFields(
         tool,
