@@ -115,6 +115,7 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
     archiveId: string;
     stage:
         | "pending"
+        | "canceled"
         | "recognition-failed"
         | "filling"
         | "overwrite-canceled"
@@ -425,7 +426,7 @@ export type AnnotationMessages = {
         png: string,
         settings?: WhiteboardSettings,
     ) => import("./whiteboard").WhiteboardDetection;
-    captureVisibility: (visible: boolean) => void;
+    captureVisibility: (visible: boolean, submissionId?: string) => void;
     captureConfig: () => PublicConfig;
     setExitAfterRecognition: (enabled: boolean) => boolean;
     checkUpdates: () => UpdateState;

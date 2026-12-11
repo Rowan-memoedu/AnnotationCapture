@@ -749,6 +749,38 @@ class GatewayTests(unittest.TestCase):
         status, result = self.request("/answer-fields", payload, token)
         self.assertEqual((status, result["status"]), (200, "clarify"))
 
+    def test_side_by_side_answers_follow_ink_position_and_preserve_ambiguity(self):
+        token = self.login()
+        fields = [{"id": key, "format": "latex", "current": ""} for key in ("s1", "s2")]
+        centers = [["s1", 100, 200], ["s2", 850, 204]]
+        layout = FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX
+        stem = r"$g(2)$ = [[s1]] 以及 $g(6)$ = [[s2]]"
+        left = {"text": "-7", "rows": [["-7"]], "at": [65, 500]}
+        right = {"text": r"\frac{9}{13}", "rows": [[r"\frac{9}{13}"]], "at": [740, 465]}
+        payload = {"context": {"question": stem + layout, "fields": fields}, "png": png()}
+        for reading in (handwritten(candidates=[right, left], marked="-7"),
+                        handwritten(candidates=[right, left], in_blanks={"s2": right["text"]})):
+            with self.subTest(reading=reading):
+                self.upstream.requests.clear()
+                self.upstream.replies = map(json.dumps, (reading,))
+                status, result = self.request("/answer-fields", {
+                    **payload, "fieldBoxes": [["s2", 715, 430, 900, 510]],
+                }, token)
+                self.assertEqual((status, result["status"]), (200, "ready"))
+                self.assertEqual({a["id"]: a["value"] for a in result["answers"]},
+                                 {"s1": "-7", "s2": right["text"]})
+                self.assertEqual(len(self.upstream.requests), 1)
+        clarify = {"status": "clarify", "message": "Ambiguous ink"}
+        for question, candidates in (
+            (stem, [left, {**right, "at": [90, 200]}]),
+            (stem, [right, left, {"text": "12", "rows": [["12"]], "at": [430, 460]}]),
+            (r"$p$ = [[s1]]$x$ + [[s2]]", [right, left]),
+        ):
+            with self.subTest(question=question, candidates=candidates):
+                self.upstream.replies = map(json.dumps, (handwritten(candidates=candidates), clarify))
+                ambiguous = {**payload, "context": {"question": question + layout, "fields": fields}}
+                self.assertEqual(self.request("/answer-fields", ambiguous, token)[1]["status"], "clarify")
+
     def test_semantic_mapping_gets_complete_transcription_when_layout_is_not_the_answer(self):
         token = self.login()
         fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in range(1, 3)]

@@ -56,6 +56,7 @@ ANSWER_READING_PROMPT = (
     "When staggeredFields is supplied, report each separate expression as its own candidate with its own at coordinates, "
     "even if the expressions look like a single row. Do not use list order to assign fields. "
     'If the ink contains a coherent group of that shape, emit it as ONE candidate with rows containing every complete entry. '
+    'For targetRows [2], a complete pair side by side has rows [["left expression","right expression"]]. '
     'For targetRows [1,1], two expressions written one below the other form one candidate with rows [["upper expression"],'
     '["lower expression"]]. Group aligned entries even without brackets, and keep repeated values in distinct cells. '
     "Exclude isolated scratch work from the group. Use the same rule for aligned columns. Do not force unrelated ink into the shape. "
@@ -339,6 +340,27 @@ def align_separate_rows(candidates, field_rows, stem):
         return {}
     mapped = {row[0]: entry["text"] for row, entry in zip(field_rows, entries)}
     return mapped if all(standalone_field(stem, field) for field in mapped) else {}
+
+
+def align_separate_pair(candidates, field_rows, stem, direct):
+    if len(field_rows) != 1 or len(field_rows[0]) != 2 or len(candidates) != 2:
+        return {}
+    fields = field_rows[0]
+    for field in fields:
+        before, _, after = stem.partition(f"[[{field}]]")
+        if not standalone_field(stem, field) and not (
+            re.search(r"=\s*\$?\s*$", before) and
+            re.match(r"[ \t]*(?:$|[\n,.;!?，。；、\u3400-\u9fff]|(?:and|or)\b|</cell>)", after, re.I)
+        ):
+            return {}
+    if any(item["rows"] != [[item["text"]]] or "at" not in item or "=" in item["text"] or
+           not is_written_expression(item["text"]) for item in candidates):
+        return {}
+    left, right = sorted(candidates, key=lambda item: item["at"][0])
+    if right["at"][0] - left["at"][0] <= 120 or abs(right["at"][1] - left["at"][1]) > 120:
+        return {}
+    mapped = dict(zip(fields, (left["text"], right["text"])))
+    return mapped if all(mapped.get(key) == value for key, value in direct.items()) else {}
 
 
 def standalone_field(stem, field):
@@ -971,6 +993,7 @@ class Provider:
                      if len(empty) == 1 and next(iter(empty.values()))["format"] == "latex" else None)
         choice_spec = numeric_choice_spec(stem, empty, decimal_places)
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
+        keep_separate = bool(dropdowns or [len(row) for row in field_rows] == [2])
         if "targetIds" in context:
             reading_input["targetIds"] = list(empty)
         if field_rows:
@@ -1004,7 +1027,7 @@ class Provider:
         box_ids = {box[0] for box in boxes}
         option_ids = choice_spec[1] if choice_spec else ()
         in_blanks, candidates = answer_reading(
-            reading, box_ids, len(empty), read_conditions, option_ids, keep_separate=bool(dropdowns),
+            reading, box_ids, len(empty), read_conditions, option_ids, keep_separate=keep_separate,
         )
         component_answer = written_vector_component(component, in_blanks, candidates) if component else ""
         original = grouped_pair(candidates) if staggered else ()
@@ -1039,13 +1062,14 @@ class Provider:
             rejected_parts = {component_expression(cell) for item in candidates if sum(map(len, item["rows"])) > 1
                               for row in item["rows"] for cell in row} if missing_component else ()
             in_blanks, candidates = answer_reading(
-                review, box_ids, len(empty), read_conditions, option_ids, keep_separate=bool(dropdowns),
+                review, box_ids, len(empty), read_conditions, option_ids, keep_separate=keep_separate,
             )
             if component:
                 component_answer = written_vector_component(component, in_blanks, candidates, rejected_parts)
             if guides_may_contain_fragments(in_blanks, candidates, field_rows):
                 complete = (match_staggered_pair(candidates, staggered, original=original) if staggered
-                            else align_separate_rows(candidates, field_rows, stem))
+                            else align_separate_pair(candidates, field_rows, stem, {}) or
+                            align_separate_rows(candidates, field_rows, stem))
                 if not all(key in complete and is_ink_fragment(value, complete[key]) for key, value in in_blanks.items()):
                     return ANSWER_CLARIFY
                 in_blanks = {}
@@ -1138,8 +1162,10 @@ class Provider:
             if aligned:
                 direct.update(aligned[0])
                 remaining.difference_update(direct)
-            elif not in_blanks and all(field["format"] == "latex" for field in empty.values()):
-                direct.update(align_separate_rows(candidates, field_rows, stem))
+            elif all(field["format"] == "latex" for field in empty.values()):
+                direct.update(align_separate_pair(candidates, field_rows, stem, direct))
+                if not in_blanks:
+                    direct.update(align_separate_rows(candidates, field_rows, stem))
                 remaining.difference_update(direct)
         if remaining:
             choices = {key: in_blanks[key] for key in remaining if key in in_blanks}

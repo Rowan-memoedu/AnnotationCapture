@@ -397,8 +397,6 @@ export function installCompletion(
                 mode = input;
             }
             if (!selection) throw Error(t("请先写下最终答案"));
-            await invoke("captureVisibility", false);
-            hidden = true;
             const { imageRect, png, guideIds } = selection;
             const submission = {
                 archiveId: crypto.randomUUID(),
@@ -412,6 +410,8 @@ export function installCompletion(
                         ? toolConfig()?.calculatorDecimalPlaces
                         : undefined,
             };
+            await invoke("captureVisibility", false, submission.archiveId);
+            hidden = true;
             const [recognized, archived] = await Promise.allSettled([
                 invoke("webAnswerRecognize", submission),
                 encodeCanvasPng(frozen.composite, true).then((image) =>
