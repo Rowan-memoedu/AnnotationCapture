@@ -49,23 +49,32 @@ test("the worker reconnects after the native host closes and keeps only the late
     const channels = [];
     const executions = [];
     const retries = [];
+    let url = "https://example.org/";
+    let focused = true;
     t.mock.method(globalThis, "setTimeout", (fn, ms) => {
         retries.push({ fn, ms });
         return retries.length;
     });
     const chrome = {
         tabs: {
-            async query() { return [{ id: 1, windowId: 1, url: "https://www.mathacademy.com/tasks/fixture" }]; },
+            async query() { return [{ id: 1, active: true, windowId: 1, url }]; },
             async getZoom() { return 1; },
             onActivated: event(),
             onUpdated: event(),
         },
         windows: {
-            async get() { return { focused: true }; },
+            WINDOW_ID_NONE: -1,
+            async getLastFocused() {
+                return {
+                    id: 1, focused, left: 0, top: 0, width: 1024, height: 768,
+                };
+            },
             onFocusChanged: event(),
         },
         scripting: {
-            executeScript() { return new Promise(resolve => executions.push(resolve)); },
+            executeScript(details) {
+                return new Promise(resolve => executions.push({ resolve, details }));
+            },
         },
         alarms: { onAlarm: event() },
         runtime: {
@@ -87,21 +96,25 @@ test("the worker reconnects after the native host closes and keeps only the late
     try {
         await import("../browser/background.mjs");
         await setImmediate();
+        // A non-question tab at startup must not prevent the native connection.
         assert.equal(channels.length, 1);
         await channels[0].onDisconnect.emit();
         assert.equal(retries[0].ms, 350);
         retries.shift().fn();
         await setImmediate();
         assert.equal(channels.length, 2);
-        const bind = id => channels[1].onMessage.emit({ action: "bind", id });
+        url = "https://www.mathacademy.com/tasks/fixture";
+        const bind = (id, capturedAt) => channels[1].onMessage.emit({
+            action: "bind", id, capturedAt, point: { x: 200, y: 300 },
+        });
         const snapshot = { context: { question: "Fixture", fields: [] } };
         const older = bind("older");
         await setImmediate();
         const newer = bind("newer");
         await setImmediate();
-        executions[1]([{ documentId: "new", result: { snapshot } }]);
+        executions[1].resolve([{ documentId: "new", result: { snapshot } }]);
         await newer;
-        executions[0]([{ documentId: "old", result: { snapshot } }]);
+        executions[0].resolve([{ documentId: "old", result: { snapshot } }]);
         await older;
         const [latest, stale] = channels[1].messages;
         assert.ok(latest.result.token);
@@ -110,9 +123,31 @@ test("the worker reconnects after the native host closes and keeps only the late
             action: "fill", id: "fill", token: latest.result.token, answers: [],
         });
         await setImmediate();
-        executions[2]([{ result: { filled: 2 } }]);
+        assert.deepEqual(executions[2].details.target, { tabId: 1, documentIds: ["new"] });
+        executions[2].resolve([{ result: { filled: 2 } }]);
         await filled;
         assert.deepEqual(channels[1].messages.at(-1), { id: "fill", result: { filled: 2 } });
+
+        const capturedAt = Date.now();
+        focused = false;
+        await chrome.windows.onFocusChanged.emit(chrome.windows.WINDOW_ID_NONE);
+        const loading = bind("loading", capturedAt);
+        await setImmediate();
+        assert.equal(executions[3].details.injectImmediately, true);
+        executions[3].resolve([{ documentId: "loading-document", result: { loading: true } }]);
+        await setImmediate();
+        const retry = retries.shift();
+        assert.equal(retry.ms, 80);
+        retry.fn();
+        await setImmediate();
+        assert.deepEqual(executions[4].details.target, { tabId: 1, documentIds: ["loading-document"] });
+        executions[4].resolve([{ documentId: "loading-document", result: { snapshot } }]);
+        await loading;
+        assert.ok(channels[1].messages.at(-1).result.token);
+
+        await bind("already-background", Date.now() + 1);
+        assert.match(channels[1].messages.at(-1).error, /原题置于当前屏幕/);
+        assert.equal(executions.length, 5);
     } finally {
         delete globalThis.chrome;
     }

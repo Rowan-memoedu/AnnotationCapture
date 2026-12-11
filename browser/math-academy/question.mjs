@@ -1,5 +1,6 @@
 // chrome.scripting runs this function in the bound Math Academy document.
 export async function academyQuestion(expected = null, answers = [], detailed = false, options = {}) {
+    const loading = (message) => Object.assign(Error(message), { loading: true });
     try {
         const started = performance.now();
         const lessonPage =
@@ -17,7 +18,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const assessment = assessmentPage
             ? (typeof test === "undefined" ? window.test : test)
             : undefined;
-        const activity = multistep ?? (location.pathname.endsWith("/review")
+        const activity = multistep ?? (/\/review\/?$/.test(location.pathname)
             ? reviewPage
             : lessonPage ?? reviewPage);
         const quiz = assessment?.question;
@@ -50,15 +51,17 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             !root ||
             (quiz && assessment.questionDiv !== root) ||
             !widget?.getStudentAnswer ||
-            !widget.submitButton ||
-            widget.answerSubmitted
+            !widget.submitButton
         )
-            throw Error("当前没有待作答的 Math Academy 题目");
+            throw /^\/tasks(?:\/|$)/.test(location.pathname) || step
+                ? loading("Math Academy 题目尚未就绪，请稍后重试")
+                : Error("当前没有待作答的 Math Academy 题目");
+        if (widget.answerSubmitted) throw Error("当前没有待作答的 Math Academy 题目");
         const visible = (el) =>
             el.isConnected &&
             el.getClientRects().length > 0 &&
             getComputedStyle(el).visibility !== "hidden";
-        if (!visible(root)) throw Error("当前题目未显示");
+        if (!visible(root)) throw loading("当前题目未显示");
         const answer = () => widget.getStudentAnswer();
         const pending = answer();
         const matchesFreeResponse = (reported, visibleValues) => {
@@ -91,7 +94,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     continue;
                 if (el.matches(".mq-editable-field")) {
                     const field = MQ?.(el);
-                    if (!field?.latex) throw Error("公式框未完成加载");
+                    if (!field?.latex) throw loading("公式框未完成加载");
                     const editor = editors?.[controls.length];
                     if ((quiz || part) && editor?.mathField?.el() !== el)
                         throw Error("网页输入框与当前题目不一致");
@@ -193,7 +196,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     throw Error("选项标识不明确");
                 letters.set(letter, el);
             }
-            if (letters.size < 2) throw Error("选择题未完成加载");
+            if (letters.size < 2) throw loading("选择题未完成加载");
             const responses = new Map();
             for (const letter of letters.keys()) {
                 const code = typeof widget.getSelectedChoice === "function"
@@ -249,7 +252,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 const tex = item?.math || el.getAttribute("aria-label");
                 const mathml = el.querySelector("math");
                 if (!tex && !mathml)
-                    throw Error("网页公式尚未加载完成，请稍后重试");
+                    throw loading("网页公式尚未加载完成，请稍后重试");
                 return (
                     " " +
                     (tex
@@ -513,6 +516,6 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             throw error;
         }
     } catch (error) {
-        return { error: error.message };
+        return { error: error.message, ...(!expected && error.loading ? { loading: true } : {}) };
     }
 }

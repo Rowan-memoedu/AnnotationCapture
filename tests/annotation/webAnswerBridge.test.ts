@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
 import { expect, it, vi } from "vitest";
 import {
@@ -12,6 +13,37 @@ import {
     formatWebAnswers,
     selectWebAnswerFields,
 } from "../../src/main/webAnswerFormats";
+
+it("waits for the browser to reconnect without changing the capture timestamp", async () => {
+    const bridge = new WebAnswerBridge();
+    const transport = bridge as unknown as {
+        attach(peer: Socket): void;
+        send: (peer: Socket, message: object) => Promise<unknown>;
+    };
+    const peer = new EventEmitter() as Socket;
+    const context = { question: "Fill [[s1]]", fields: [] };
+    const send = vi.spyOn(transport, "send").mockResolvedValue({
+        token: "test-binding",
+        context,
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(100);
+    try {
+        const pending = bridge.bind({ x: 200, y: 300 });
+        expect(send).not.toHaveBeenCalled();
+        now.mockReturnValue(400);
+        transport.attach(peer);
+        await expect(pending).resolves.toMatchObject({ peer, context });
+        expect(send).toHaveBeenCalledWith(
+            peer,
+            expect.objectContaining({ capturedAt: 100, action: "bind" }),
+            expect.any(Number),
+        );
+    } finally {
+        peer.emit("close");
+        bridge.close();
+        now.mockRestore();
+    }
+});
 
 it("selects guided entries among existing answers and otherwise uses the remaining blanks", () => {
     const context: WebQuestionContext = {

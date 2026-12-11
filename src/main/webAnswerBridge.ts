@@ -79,6 +79,7 @@ export type WebAnswerTarget = {
 export class WebAnswerBridge {
     private server = createServer((socket) => this.attach(socket));
     private peers = new Set<Socket>();
+    private peerWaiters = new Set<() => void>();
     private requests = new Map<
         string,
         { peer: Socket; finish: (result: unknown, error?: string) => void }
@@ -162,11 +163,13 @@ export class WebAnswerBridge {
         }
     }
     close() {
+        for (const finish of this.peerWaiters) finish();
         for (const socket of this.peers) socket.destroy();
         if (this.server.listening) this.server.close();
     }
     private attach(socket: Socket) {
         this.peers.add(socket);
+        for (const finish of this.peerWaiters) finish();
         let buffer: Buffer = Buffer.alloc(0);
         socket.on("error", () => socket.destroy());
         socket.on("close", () => {
@@ -232,6 +235,18 @@ export class WebAnswerBridge {
         });
     }
     async bind(point: { x: number; y: number }): Promise<WebAnswerTarget> {
+        const capturedAt = Date.now();
+        if (!this.peers.size && !this.problem) {
+            await new Promise<void>((resolve) => {
+                const finish = () => {
+                    clearTimeout(timer);
+                    this.peerWaiters.delete(finish);
+                    resolve();
+                };
+                const timer = setTimeout(finish, 950);
+                this.peerWaiters.add(finish);
+            });
+        }
         if (!this.peers.size)
             throw Error(
                 this.problem ||
@@ -241,8 +256,14 @@ export class WebAnswerBridge {
             [...this.peers].map(async (peer) => {
                 const r = await this.send<Omit<WebAnswerTarget, "peer">>(
                     peer,
-                    { action: "bind", point, partial: true, dropdown: true },
-                    1400,
+                    {
+                        action: "bind",
+                        point,
+                        capturedAt,
+                        partial: true,
+                        dropdown: true,
+                    },
+                    1900,
                 );
                 if (
                     typeof r?.token !== "string" ||
