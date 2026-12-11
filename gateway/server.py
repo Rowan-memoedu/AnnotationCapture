@@ -2517,6 +2517,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if package is None:
                 return self.send_json(404, {"error": "update_not_found"})
             with package:
+                # The proxy can pause reads while a slow client drains its socket.
+                # Allow more time for this stream than for ordinary API traffic.
+                self.connection.settimeout(75)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Length", str(os.fstat(package.fileno()).st_size))
