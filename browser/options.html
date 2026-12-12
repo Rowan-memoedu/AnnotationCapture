@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Math Academy 扩展设置</title>
+    <link rel="stylesheet" href="options.css">
+    <script type="module" src="options.mjs"></script>
+</head>
+<body>
+    <main>
+        <h1>Math Academy 扩展设置</h1>
+        <label class="option">
+            <span>
+                <strong>专注模式</strong>
+                <span id="focus-description">完成 Topic 后自动进入下一项，跳过 XP 结算页。</span>
+            </span>
+            <input id="focus-mode" type="checkbox" role="switch" aria-label="专注模式"
+                aria-describedby="focus-description" checked disabled>
+        </label>
+        <p id="save-status" role="status"></p>
+    </main>
+</body>
+</html>

@@ -1,7 +1,22 @@
-export function installAcademyNextTopic() {
+export function installAcademyNextTopic(focusMode, newDocument) {
     const task = /^\/tasks\/(\d+)\/(?:topics\/\d+\/[a-z-]+|multisteps\/\d+|tests\/\d+\/completed)\/?$/
         .exec(location.pathname);
     if (!task) return;
+    const controller = Symbol.for("AnnotationCapture.MathAcademy.nextTopic");
+    if (window[controller]) {
+        window[controller](focusMode, newDocument);
+        return;
+    }
+    let enableInitialResult;
+    let cancelAutomatic;
+    window[controller] = (enabled, fresh) => {
+        focusMode = enabled;
+        if (!enabled) cancelAutomatic?.();
+        if (fresh && !newDocument) {
+            newDocument = true;
+            enableInitialResult?.();
+        }
+    };
 
     async function read(path) {
         const response = await fetch(path, {
@@ -53,10 +68,15 @@ export function installAcademyNextTopic() {
 
     function mount() {
         const id = "annotationcapture-next-topic";
-        if (document.getElementById(id)) return;
         const screen = document.getElementById("finalScreen");
         const done = screen?.querySelector('#finalScreen-doneButton, a[href="/learn"]');
-        if (!done) return;
+        if (!done) return false;
+        const previous = document.getElementById(id);
+        if (previous) {
+            const previousStatus = previous.nextElementSibling;
+            if (previousStatus?.matches('div[role="status"]')) previousStatus.remove();
+            previous.remove();
+        }
 
         const next = document.createElement("button");
         next.id = id;
@@ -65,34 +85,95 @@ export function installAcademyNextTopic() {
         next.style.cssText = "margin-inline-start:12px;min-height:40px;padding:0 1em;font:inherit;border-radius:16px";
         const status = document.createElement("div");
         status.setAttribute("role", "status");
-        next.addEventListener("click", async () => {
+        const progress = document.createElement("div");
+        progress.setAttribute("role", "status");
+        progress.hidden = true;
+        progress.style.cssText = "margin:2rem auto;width:min(calc(100% - 2rem),36rem);text-align:center;font:inherit";
+        screen.after(progress);
+        done.after(next, status);
+
+        let advancing;
+        let display;
+        let exitReport;
+        function restoreResult(message = "") {
+            advancing = undefined;
+            if (display) {
+                screen.style.setProperty("display", ...display);
+                display = undefined;
+            }
+            progress.hidden = true;
+            progress.textContent = "";
+            status.textContent = message;
+            next.disabled = false;
+        }
+
+        async function advance(automatic) {
+            if (advancing) return;
+            const request = { automatic };
+            advancing = request;
             next.disabled = true;
-            status.textContent = "Finding the next task…";
+            const feedback = automatic ? progress : status;
+            if (automatic) {
+                display = [screen.style.getPropertyValue("display"), screen.style.getPropertyPriority("display")];
+                screen.style.setProperty("display", "none", "important");
+                progress.hidden = false;
+            }
+            feedback.textContent = "Finding the next task…";
             try {
                 const target = await nextTaskLink();
+                if (advancing !== request) return;
                 if (!target) {
-                    status.textContent = "No next task is available yet. You can try again.";
-                    next.disabled = false;
+                    restoreResult("No next task is available yet. You can try again.");
                     return;
                 }
                 if (!/\/completed\/?$/.test(location.pathname) && typeof TaskEvent !== "undefined") {
-                    await TaskEvent.postSync("task", "onExit", Number(task[1]));
+                    exitReport ??= TaskEvent.postSync("task", "onExit", Number(task[1])).catch(error => {
+                        exitReport = undefined;
+                        throw error;
+                    });
+                    await exitReport;
                 }
-                status.textContent = "Opening the next task…";
-                location.assign(target);
+                if (advancing !== request) return;
+                feedback.textContent = "Opening the next task…";
+                if (automatic) location.replace(target);
+                else location.assign(target);
             } catch {
-                status.textContent = "Could not open the next task. Try again.";
-                next.disabled = false;
+                if (advancing === request) restoreResult("Could not open the next task. Try again.");
             }
+        }
+
+        const isVisible = () => screen.getClientRects().length > 0 && getComputedStyle(screen).visibility === "visible";
+        let wasVisible = isVisible();
+        let resultObserved = false;
+        function observeResult() {
+            if (resultObserved || !isVisible()) return;
+            resultObserved = true;
+            if (focusMode) void advance(true);
+        }
+        const reveal = new MutationObserver(() => {
+            const visible = isVisible();
+            const justShown = visible && !wasVisible;
+            wasVisible = visible;
+            if (justShown) observeResult();
         });
+        reveal.observe(screen, { attributes: true, attributeFilter: ["style", "hidden", "class"] });
+        enableInitialResult = observeResult;
+        cancelAutomatic = () => { if (advancing?.automatic) restoreResult(); };
+        if (newDocument) observeResult();
+
+        next.addEventListener("click", () => { void advance(false); });
         window.addEventListener("pageshow", event => {
-            if (!event.persisted) return;
-            next.disabled = false;
-            status.textContent = "";
+            if (event.persisted) restoreResult();
         });
-        done.after(next, status);
+        return true;
     }
 
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, { once: true });
-    else mount();
+    if (!mount() && document.readyState === "loading") {
+        const loading = new MutationObserver(() => { if (mount()) loading.disconnect(); });
+        loading.observe(document, { childList: true, subtree: true });
+        document.addEventListener("DOMContentLoaded", () => {
+            loading.disconnect();
+            if (!document.getElementById("annotationcapture-next-topic")) mount();
+        }, { once: true });
+    }
 }
