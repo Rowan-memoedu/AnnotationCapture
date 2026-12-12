@@ -1,3 +1,4 @@
+import { installAcademyNextTopic } from "./math-academy/next-topic.mjs";
 import { academyQuestion } from "./math-academy/question.mjs";
 
 const sites = [
@@ -5,6 +6,7 @@ const sites = [
         id: "math-academy",
         hosts: ["mathacademy.com", "www.mathacademy.com"],
         question: academyQuestion,
+        nextTopic: installAcademyNextTopic,
     },
 ];
 

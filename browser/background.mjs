@@ -187,21 +187,26 @@ const wake = () => {
         void connect().catch(scheduleReconnect);
     }
 };
-async function installKeyboard(tab) {
+async function installPageFeatures(tab) {
     const site = siteAdapter(tab?.url);
     if (!site || tab.id === undefined) return;
-    await chrome.scripting.executeScript({
+    const target = {
         target: { tabId: tab.id },
         injectImmediately: true,
         world: "MAIN",
+    };
+    const keyboard = chrome.scripting.executeScript({
+        ...target,
         func: site.question,
         args: [null, [], false, { keyboard: true }],
     });
+    const nextTopic = site.nextTopic && chrome.scripting.executeScript({ ...target, func: site.nextTopic });
+    await Promise.all([keyboard, nextTopic]);
 }
 
-function installOpenTabKeyboards() {
+function installOpenTabFeatures() {
     void chrome.tabs.query({ url: siteMatches })
-        .then(tabs => Promise.allSettled(tabs.map(installKeyboard)))
+        .then(tabs => Promise.allSettled(tabs.map(installPageFeatures)))
         .catch(() => {});
 }
 
@@ -209,7 +214,7 @@ chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
     if (change.url || change.status === "complete") {
         wake();
-        void installKeyboard(tab).catch(() => {});
+        void installPageFeatures(tab).catch(() => {});
     }
 });
 chrome.windows.onFocusChanged.addListener((id) => {
@@ -227,12 +232,12 @@ chrome.windows.onFocusChanged.addListener((id) => {
 chrome.alarms.onAlarm.addListener(wake);
 chrome.runtime.onInstalled.addListener(() => {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
-    installOpenTabKeyboards();
+    installOpenTabFeatures();
     wake();
 });
 chrome.runtime.onStartup.addListener(() => {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
-    installOpenTabKeyboards();
+    installOpenTabFeatures();
     wake();
 });
 void browserWindow().catch(() => {});
