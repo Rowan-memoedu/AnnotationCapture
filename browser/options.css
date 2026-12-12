@@ -1,0 +1,48 @@
+:root {
+    color-scheme: light dark;
+    --surface: Canvas;
+    --ink: CanvasText;
+    --accent: AccentColor;
+    --system-font: system-ui, sans-serif;
+    --line: color-mix(in srgb, var(--ink) 23%, var(--surface));
+}
+
+body {
+    margin: 0;
+    padding: clamp(20px, 5vw, 56px);
+    background: var(--surface);
+    color: var(--ink);
+    font: 1rem/1.55 var(--system-font);
+}
+
+main { max-width: 34rem; margin-inline: auto; }
+h1 { margin: 0 0 1.25rem; font-size: 1.5rem; }
+
+.option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+    cursor: pointer;
+}
+
+.option strong, #focus-description { display: block; }
+#focus-description, #save-status { font-size: .9rem; }
+#save-status { margin: .65rem 0; min-block-size: 1.55em; }
+
+.option input {
+    margin: 0;
+    accent-color: var(--accent);
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    flex: none;
+    cursor: inherit;
+}
+
+.option:hover, .option:focus-within { border-color: var(--ink); }
+.option:active { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
+.option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.option input:disabled { cursor: wait; }
