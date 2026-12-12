@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { FormulaDisplayPart } from "../../lib/annotation";
 
 type SharedCalculator = {
     warmCalculator: (module: string) => Promise<unknown>;
@@ -41,6 +42,23 @@ export async function calculateWhiteboardFormula(
     decimalPlaces?: number,
     latex = false,
 ) {
+    const result = await calculateWhiteboardResult(
+        expression,
+        cas,
+        decimalPlaces,
+        latex,
+    );
+    if (!latex) return result.text;
+    if (!result.latex) throw Error("公式格式不兼容");
+    return result.latex;
+}
+
+export async function calculateWhiteboardResult(
+    expression: string,
+    cas: boolean,
+    decimalPlaces?: number,
+    includeLatex = true,
+): Promise<FormulaDisplayPart> {
     try {
         const engine = await calculatorEngine();
         expression = engine.withCalculationBindings(expression);
@@ -50,13 +68,15 @@ export async function calculateWhiteboardFormula(
                 cas,
                 exact: true,
                 decimalPlaces,
-                latex,
+                latex: includeLatex,
             });
-            if (!latex) return result.text;
-            if (!result.latex) throw Error("公式格式不兼容");
-            return result.label
-                ? `${result.label} = ${result.latex}`
-                : result.latex;
+            return {
+                text: result.text,
+                latex:
+                    result.label && result.latex
+                        ? `${result.label} = ${result.latex}`
+                        : result.latex,
+            };
         }
         const [center, margin, extra] = expression.split("±");
         if (margin === undefined) return await evaluate(center);
@@ -66,12 +86,19 @@ export async function calculateWhiteboardFormula(
             evaluate(center),
             evaluate(margin),
         ]);
-        const groupedWidth = /[+-]/.test(width)
-            ? latex
-                ? `\\left(${width}\\right)`
-                : `(${width})`
-            : width;
-        return `${midpoint}${latex ? " \\pm " : " ± "}${groupedWidth}`;
+        const group = (value: string, latex: boolean) =>
+            /[+-]/.test(value)
+                ? latex
+                    ? `\\left(${value}\\right)`
+                    : `(${value})`
+                : value;
+        return {
+            text: `${midpoint.text} ± ${group(width.text, false)}`,
+            latex:
+                midpoint.latex && width.latex
+                    ? `${midpoint.latex} \\pm ${group(width.latex, true)}`
+                    : undefined,
+        };
     } catch {
         throw new Error(
             cas

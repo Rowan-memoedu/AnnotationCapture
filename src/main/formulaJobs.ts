@@ -1,16 +1,21 @@
 import { randomUUID } from "node:crypto";
 import {
+    type FormulaDisplayPart,
     type FormulaResult,
     type OutputFormat,
     outputFormats,
     type PixelRect,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
-import type { FormulaProvider, Recognition } from "./formulaProvider";
+import {
+    type FormulaProvider,
+    type Recognition,
+    unwrapLatex,
+} from "./formulaProvider";
 import { mathAcademyOutput } from "./mathAcademy";
 import type { ResultClipboard } from "./resultClipboard";
 import {
-    calculateWhiteboardFormula,
+    calculateWhiteboardResult,
     warmWhiteboardCalculator,
 } from "./whiteboardCalculator";
 
@@ -27,6 +32,23 @@ function calculatorOutput(format: OutputFormat) {
         format === "calculatorCas" ||
         format === "calculatorDecimal"
     );
+}
+
+function displayPart(result: FormulaResult, text: string): FormulaDisplayPart {
+    const format = result.outputFormat ?? "latex";
+    const math =
+        format === "latex" ||
+        format === "inlineMath" ||
+        format === "markdown" ||
+        format === "mathAcademy" ||
+        format === "calculatorCas" ||
+        result.detectedType === "formula" ||
+        (calculatorOutput(format) && /\\[a-zA-Z]/.test(text));
+    return math ? { text, latex: unwrapLatex(text) } : { text };
+}
+
+function numericDisplay(text: string) {
+    return /^[+-]?\d+(?:\.\d+)?(?: ± [+-]?\d+(?:\.\d+)?)?$/.test(text);
 }
 
 export class FormulaJobs {
@@ -158,8 +180,8 @@ export class FormulaJobs {
     async captureResult(id: string) {
         const result = (await this.running.get(id)) ?? this.get(id);
         return result.status === "copied" || result.status === "review"
-            ? result.latex
-            : "";
+            ? { latex: result.latex, displayParts: result.displayParts }
+            : null;
     }
 
     private async recognize(
@@ -173,6 +195,7 @@ export class FormulaJobs {
         this.changed();
         const start = prepared?.startedAt ?? Date.now();
         let recognizedThisAttempt: string | undefined;
+        let sourceFormulas: string[] | undefined;
         let modelThisAttempt: string | undefined;
         let upstreamMs: number | undefined;
         try {
@@ -201,9 +224,18 @@ export class FormulaJobs {
                 recognized.formulas?.join(separator) ?? recognized.latex;
             result.recognizedLatex = recognized.latex;
             recognizedThisAttempt = recognized.latex;
+            sourceFormulas = recognized.sourceFormulas;
             modelThisAttempt = recognized.model;
             result.detectedType = recognized.detectedType;
             result.model = recognized.model;
+            result.displayParts =
+                recognized.sourceFormulas?.map((text) => ({
+                    text,
+                    latex: text,
+                })) ??
+                (recognized.formulas ?? [recognized.latex]).map((text) =>
+                    displayPart(result, text),
+                );
             if (calculatorOutput(format)) {
                 if (recognized.calculatorSupported === false) {
                     result.status = "review";
@@ -215,19 +247,26 @@ export class FormulaJobs {
                     const calculated = await Promise.all(
                         (recognized.formulas ?? [recognized.latex]).map(
                             (formula) =>
-                                calculateWhiteboardFormula(
+                                calculateWhiteboardResult(
                                     formula,
                                     format !== "calculator",
                                     decimalPlaces,
-                                    academy,
                                 ),
                         ),
                     );
-                    result.latex = calculated.join(separator);
-                    if (academy)
-                        result.latex = calculated
-                            .map(mathAcademyOutput)
-                            .join(separator);
+                    const parts = calculated.map(({ text, latex }) => {
+                        if (academy && !latex) throw Error("公式格式不兼容");
+                        const output =
+                            academy && latex ? mathAcademyOutput(latex) : text;
+                        return {
+                            text: output,
+                            latex: numericDisplay(output) ? undefined : latex,
+                        };
+                    });
+                    result.latex = parts
+                        .map(({ text }) => text)
+                        .join(separator);
+                    result.displayParts = parts;
                 } catch (error) {
                     result.status = "review";
                     result.message =
@@ -237,6 +276,7 @@ export class FormulaJobs {
             } else if (result.outputFormat === "mathAcademy") {
                 try {
                     result.latex = mathAcademyOutput(recognized.latex);
+                    result.displayParts = [displayPart(result, result.latex)];
                 } catch (error) {
                     result.status = "review";
                     result.outputIssue =
@@ -282,6 +322,7 @@ export class FormulaJobs {
                 ...(recognizedThisAttempt !== undefined
                     ? {
                           recognizedLatex: recognizedThisAttempt,
+                          sourceFormulas,
                           output: result.latex,
                           model: modelThisAttempt,
                       }
@@ -320,6 +361,8 @@ export class FormulaJobs {
                 ? mathAcademyOutput(text)
                 : text;
         await this.copyResultText(output);
+        if (result.latex !== output)
+            result.displayParts = [displayPart(result, output)];
         result.latex = output;
         result.outputIssue = undefined;
         result.status = "copied";

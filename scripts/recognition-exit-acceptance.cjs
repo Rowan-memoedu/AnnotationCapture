@@ -177,7 +177,8 @@ async function savePanelSetting(panel, checked) {
             if (!url.endsWith('/recognize')) throw new Error('Unexpected recognition fixture URL');
             const index = ++calls;
             if (index === 1) await first;
-            return Response.json({ latex: `x=${index}`, model: 'fixture' });
+            const latex = ['\\frac{1}{2}', '\\sqrt{3}', 'sqrt(2*8)', 'sqrt(3)*x'][index - 1];
+            return Response.json({ latex, model: 'fixture' });
         };
     });
     const login = await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:login', 'fixture'));
@@ -193,26 +194,65 @@ async function savePanelSetting(panel, checked) {
         if (index === 1) await app.evaluate(({ clipboard }) => clipboard.writeText('external copy'));
         await recognize(capture, false);
     }
-    await rail.getByRole('button', { name: 'x=2', exact: true }).waitFor();
-    assert.deepEqual(await results.allTextContents(), ['x=2']);
-    assert.equal(await readClipboard(), 'x=2');
+    const rendered = rail.locator('.ac-recognition-math');
+    const move = capture.locator('#draw_select_draw');
+    await rendered.first().waitFor();
+    assert.deepEqual(await results.allTextContents(), ['']);
+    assert.equal(await readClipboard(), '\\sqrt{3}');
+    await capture.locator('#draw_select').hover();
+    await move.click();
+    assert.equal(await capture.locator('#ac-completion').getAttribute('data-tool'), 'move');
+    await rail.waitFor({ state: 'visible' });
     await app.evaluate(({ clipboard }) => clipboard.writeText('another external copy'));
     await app.evaluate(() => globalThis.releaseFirstRecognition());
-    await rail.getByRole('button', { name: 'x=1', exact: true }).waitFor();
-    assert.deepEqual(await results.allTextContents(), ['x=1', 'x=2']);
-    assert.equal(await readClipboard(), 'x=1');
+    await rendered.nth(1).waitFor();
+    assert.deepEqual(await results.allTextContents(), ['', '']);
+    assert.equal(await readClipboard(), '\\frac{1}{2}');
     const railBounds = await rail.boundingBox();
     assert.ok(railBounds.x > (await capture.locator('body').boundingBox()).width / 2);
     await results.nth(1).click();
     await capture.waitForFunction(() => document.querySelectorAll('.ac-capture-result')[1]?.dataset.copy === 'success');
-    assert.equal(await readClipboard(), 'x=2');
+    assert.equal(await readClipboard(), '\\sqrt{3}');
+    assert.ok(await rendered.first().evaluate(node => getComputedStyle(node).maskImage.includes('data:image/svg+xml')));
+    await panel.locator('.ac-card[data-job-id] .ac-recognition-math').first().waitFor();
+    assert.equal(await panel.locator('.ac-card[data-job-id] textarea').first().isVisible(), false);
+    for (const expected of ['4', '']) {
+        await openSelection(capture);
+        await capture.locator('#ac-output-format').selectOption('calculatorDecimal');
+        await recognize(capture, false);
+        const card = results.nth(expected ? 2 : 3);
+        if (expected) await card.getByText(expected, { exact: true }).waitFor();
+        else await card.locator('.ac-recognition-math').waitFor();
+    }
     await capture.screenshot({ path: path.join(profile, 'recognition-results.png') });
-    await capture.locator('#draw_free').click();
-    await rail.waitFor({ state: 'hidden' });
+    const checkedTools = [];
+    async function checkTool(tool, trigger) {
+        if (trigger) await capture.locator(trigger).hover();
+        await capture.locator(tool).click();
+        await rail.waitFor({ state: 'visible' });
+        assert.equal(await results.count(), 4);
+        checkedTools.push(tool);
+    }
+    for (const tool of ['rect', 'free', 'draw', 'lasso'])
+        await checkTool(`#draw_select_${tool}`, '#draw_select');
+    for (const tool of ['pencil', 'eraser', 'spray'])
+        await checkTool(`#draw_free_${tool}`, '#draw_free');
+    for (const tool of ['rect', 'ellipse', 'diamond', 'circle', 'line', 'arrow', 'polyline', 'polygon', 'text', 'number', 'mask'])
+        await checkTool(`#draw_shapes_${tool}`, '#draw_shapes');
+    for (const tool of ['pixelate', 'blur', 'brightness', 'contrast', 'saturation', 'hue', 'gamma', 'noise',
+        'invert', 'sepia', 'bw', 'brownie', 'vintage', 'koda', 'techni', 'polaroid'])
+        await checkTool(`#draw_filters_${tool}`, '#draw_filters');
+    await checkTool('#ac-formula-pen');
+    await checkTool('#draw_whiteboard_center', '#ac-whiteboard');
+    await checkTool('#draw_whiteboard_rect', '#ac-whiteboard');
+    await checkTool('#draw_whiteboard_free', '#ac-whiteboard');
+    await checkTool('#draw_submit_settings', '#tool_web_answer_submit');
+    await checkTool('#draw_free');
     await openSelection(capture);
+    assert.equal(await capture.locator('#ac-formula-dialog #ac-capture-results').count(), 1);
     await rail.waitFor({ state: 'visible' });
-    assert.deepEqual(await results.allTextContents(), ['x=1', 'x=2']);
-    console.log('RECOGNITION_RESULTS: each selection has its own result; external changes overwritten; per-result copy confirmed');
+    assert.deepEqual(await results.allTextContents(), ['', '', '4', '']);
+    console.log(`RECOGNITION_RESULTS: ${checkedTools.length} tool switches preserved the rendered results and numeric output; original copy values verified`);
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

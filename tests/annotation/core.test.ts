@@ -423,6 +423,9 @@ describe("formula task boundaries", () => {
             expect(cas.status).toBe("copied");
             expect(cas.latex).toBe("\\frac{3}{8}");
             expect(cas.recognizedLatex).toBe("3/8");
+            expect(plain.displayParts).toEqual([
+                { text: "3/8", latex: "\\frac{3}{8}" },
+            ]);
             expect(writes).toEqual(["\\frac{3}{8}", "3/8"]);
         } finally {
             vi.unstubAllEnvs();
@@ -470,7 +473,10 @@ describe("formula task boundaries", () => {
         await vi.waitFor(() => expect(job.status).toBe("recognizing"));
         changeClipboard();
         resolve({ latex: "x", model: "test" });
-        await expect(jobs.captureResult(job.id)).resolves.toBe("x");
+        await expect(jobs.captureResult(job.id)).resolves.toEqual({
+            latex: "x",
+            displayParts: [{ text: "x", latex: "x" }],
+        });
         await running;
         expect(job.status).toBe("copied");
         expect(writes).toEqual(["x"]);

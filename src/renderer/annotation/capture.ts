@@ -18,6 +18,7 @@ import {
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
 import { encodeCanvasPng } from "./canvasPng";
+import { recognitionPreview } from "./recognitionPreview";
 import { annotationStyles } from "./styles";
 
 const { ipcRenderer } = require("electron") as typeof import("electron");
@@ -133,7 +134,6 @@ export function installCompletion(
         | { png: string; metadata: string; record: ArchiveRecord }
         | undefined;
     let selectionOpen = false;
-    let recognitionActive = false;
     const results = ele("aside")
         .attr({
             id: "ac-capture-results",
@@ -142,21 +142,26 @@ export function installCompletion(
             hidden: true,
         })
         .addInto();
-    function setRecognitionActive(active: boolean) {
-        recognitionActive = active;
-        results.el.hidden = !active || !results.el.querySelector("button");
-    }
     async function showResult(id: string) {
         const slot = view().attr({ hidden: true }).addInto(results);
-        const text = await invoke("captureFormulaResult", id).catch(() => "");
-        if (!text) {
+        const result = await invoke("captureFormulaResult", id).catch(
+            () => null,
+        );
+        if (!result?.latex) {
             slot.remove();
             return;
         }
+        const { latex: text, displayParts } = result;
         const copyLabel = t("复制");
         const copyButton = ele("button")
             .class("ac-button", "ac-capture-result")
-            .attr({ type: "button", textContent: text })
+            .attr({ type: "button" })
+            .add(
+                recognitionPreview(
+                    displayParts ?? [{ text }],
+                    toolConfig()?.formulaFont,
+                ),
+            )
             .addInto(slot);
         copyButton.el.title = copyLabel;
         copyButton.on("click", async () => {
@@ -175,7 +180,7 @@ export function installCompletion(
             }
         });
         slot.el.hidden = false;
-        setRecognitionActive(recognitionActive);
+        results.el.hidden = false;
     }
     ipcRenderer.on(
         "annotation:exitAfterRecognitionChanged",
@@ -734,7 +739,7 @@ export function installCompletion(
             (cancel ?? exitAfterRecognition).el.focus();
         });
     }
-    return { finish, submitAnswer, toolbar, status, setRecognitionActive };
+    return { finish, submitAnswer, toolbar, status };
 }
 
 function recognitionFormatControls(

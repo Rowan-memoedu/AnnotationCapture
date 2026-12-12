@@ -289,6 +289,32 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(response["formulas"], [
             r"\begin{gathered}a+1\\a=2\end{gathered}", r"\begin{gathered}a+1\\a=7\end{gathered}"])
 
+    def test_shared_calculator_preserves_dotted_products_and_independent_entries(self):
+        token = self.login()
+        sources = [
+            r"\sqrt{\frac{0.36}{4}\cdot\frac{5}{9}}",
+            r"\sqrt{\frac{0.36}{4}}\cdot\frac{5}{9}",
+            r"\frac{3}{5}.\sqrt{7}",
+            r"\frac{3}{5}",
+            r"\sqrt{7}",
+        ]
+        self.upstream.content = json.dumps({"formulas": [{"latex": source} for source in sources]})
+        status, result = self.request("/recognize", {
+            "png": png(), "formulaMode": "shared", "multipleFormulas": True, "outputFormat": "calculator",
+        }, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["sourceFormulas"], sources)
+        self.assertEqual(result["formulas"], [
+            "sqrt(((0.36)/(4))*((5)/(9)))",
+            "sqrt(((0.36)/(4)))*((5)/(9))",
+            "((3)/(5))*sqrt(7)",
+            "((3)/(5))",
+            "sqrt(7)",
+        ])
+        prompt = self.upstream.requests[-1]["body"]["messages"][0]["content"]
+        for visual_check in ("decimal point", "whitespace", "comma", "right endpoint"):
+            self.assertIn(visual_check, prompt)
+
     def test_explicit_fields_can_replace_an_answer_and_leave_other_blanks_untouched(self):
         token = self.login()
         context = {"question": "x = [[s1]], y = [[s2]], z = [[s3]]",
@@ -1101,6 +1127,8 @@ class GatewayTests(unittest.TestCase):
             (r"\operatorname{mod}(17,5)", "mod(17,5)"),
             (r"17 \bmod 5", "17 mod 5"),
             (r"\alpha x\leq X", "α*x<=X"),
+            ("0.25⋅3+0.5∙2+1.5·6", "0.25*3+0.5*2+1.5*6"),
+            ("2 . 5 + .5", "2*5+.5"),
         ):
             with self.subTest(latex=latex):
                 self.assertEqual(calculator_notation(latex), expected)

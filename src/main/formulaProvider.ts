@@ -3,6 +3,7 @@ import type { InkRecognitionMode, OutputFormat } from "../../lib/annotation";
 export type Recognition = {
     latex: string;
     formulas?: string[];
+    sourceFormulas?: string[];
     prefixLatex?: string;
     suffixLatex?: string;
     calculation?: string;
@@ -68,7 +69,7 @@ export function normalizeOutput(
     return `\`\`\`mermaid\n${code}\n\`\`\``;
 }
 
-export function normalizeLatex(text: string): string {
+export function unwrapLatex(text: string): string {
     let value = text
         .trim()
         .replace(/^```(?:latex|tex|math)?\s*/i, "")
@@ -82,6 +83,11 @@ export function normalizeLatex(text: string): string {
         value = value.slice(2, -2).trim();
     else if (value.startsWith("$") && value.endsWith("$"))
         value = value.slice(1, -1).trim();
+    return value;
+}
+
+export function normalizeLatex(text: string): string {
+    const value = unwrapLatex(text);
     if (!value || value === "UNREADABLE" || value.length > 10000)
         throw new Error("未能得到清晰公式，请检查选区后重试");
     return value;

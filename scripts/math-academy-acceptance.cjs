@@ -112,6 +112,7 @@ async function createJob(source, format = 'mathAcademy') {
     await panel.locator(`#copy-${review.id}`).click();
     await panel.waitForFunction(() => document.querySelector('#ac-panel-status').textContent.includes('Math Academy'));
     assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), 'keep-this-clipboard');
+    await panel.locator(`#edit-result-${review.id}`).click();
     await panel.locator(`#result-${review.id}`).scrollIntoViewIfNeeded();
     await panel.screenshot({ path: path.join(root, 'unsupported-preserved.png') });
     await panel.locator(`#result-${review.id}`).fill('\\dfrac{a}{b}'); await panel.locator(`#copy-${review.id}`).click();

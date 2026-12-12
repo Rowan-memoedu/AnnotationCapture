@@ -76,6 +76,8 @@ let app;const errors=[];
     let manualCorrectionVerified=false;
     if(process.env.ANNOTATION_TEST_CORRECTION==='1'&&result.latex){
         const corrected='x^{2}-1=0';
+        const edit = panel.locator(`#edit-result-${result.id}`);
+        if (await edit.count()) await edit.click();
         await panel.locator(`#result-${result.id}`).fill(corrected);
         await panel.locator(`#copy-${result.id}`).click();
         const current=await app.evaluate(async({clipboard})=>await clipboard.readText());assert.equal(current,corrected);
