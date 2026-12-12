@@ -187,34 +187,57 @@ const wake = () => {
         void connect().catch(scheduleReconnect);
     }
 };
-async function installPageFeatures(tab) {
+async function installKeyboard(tab) {
     const site = siteAdapter(tab?.url);
     if (!site || tab.id === undefined) return;
-    const target = {
+    await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         injectImmediately: true,
         world: "MAIN",
-    };
-    const keyboard = chrome.scripting.executeScript({
-        ...target,
         func: site.question,
         args: [null, [], false, { keyboard: true }],
     });
-    const nextTopic = site.nextTopic && chrome.scripting.executeScript({ ...target, func: site.nextTopic });
-    await Promise.all([keyboard, nextTopic]);
 }
 
-function installOpenTabFeatures() {
-    void chrome.tabs.query({ url: siteMatches })
-        .then(tabs => Promise.allSettled(tabs.map(installPageFeatures)))
-        .catch(() => {});
+const taskMatches = siteMatches.map(match => match.replace(/\*$/, "tasks/*"));
+let focusModeRevision = 0;
+
+async function installNextTopic(tab, documentId) {
+    const site = siteAdapter(tab.url);
+    if (!site?.nextTopic || tab.id === undefined) return;
+    const revision = focusModeRevision;
+    const { academyFocusMode } = await chrome.storage.local.get({ academyFocusMode: true });
+    if (revision !== focusModeRevision) return;
+    await chrome.scripting.executeScript({
+        target: documentId ? { tabId: tab.id, documentIds: [documentId] } : { tabId: tab.id },
+        injectImmediately: true,
+        world: "MAIN",
+        func: site.nextTopic,
+        args: [academyFocusMode !== false, Boolean(documentId)],
+    });
 }
 
+function installInOpenTabs(matches, install) {
+    void chrome.tabs.query({ url: matches }).then(tabs => Promise.allSettled(
+        tabs.map(tab => install(tab)),
+    )).catch(() => {});
+}
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+    if (message !== "academy-task-document" || sender.frameId !== 0 ||
+        !sender.documentId || !sender.tab) return;
+    void installNextTopic({ id: sender.tab.id, url: sender.url }, sender.documentId).catch(() => {});
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.academyFocusMode) return;
+    focusModeRevision++;
+    installInOpenTabs(taskMatches, installNextTopic);
+});
 chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
     if (change.url || change.status === "complete") {
         wake();
-        void installPageFeatures(tab).catch(() => {});
+        void installKeyboard(tab).catch(() => {});
     }
 });
 chrome.windows.onFocusChanged.addListener((id) => {
@@ -230,15 +253,13 @@ chrome.windows.onFocusChanged.addListener((id) => {
     }
 });
 chrome.alarms.onAlarm.addListener(wake);
-chrome.runtime.onInstalled.addListener(() => {
+function installOpenTabFeatures() {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
-    installOpenTabFeatures();
+    installInOpenTabs(siteMatches, installKeyboard);
+    installInOpenTabs(taskMatches, installNextTopic);
     wake();
-});
-chrome.runtime.onStartup.addListener(() => {
-    chrome.alarms.create("reconnect", { periodInMinutes: 1 });
-    installOpenTabFeatures();
-    wake();
-});
+}
+chrome.runtime.onInstalled.addListener(installOpenTabFeatures);
+chrome.runtime.onStartup.addListener(installOpenTabFeatures);
 void browserWindow().catch(() => {});
 wake();

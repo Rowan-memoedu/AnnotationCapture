@@ -12,6 +12,8 @@ const manifest = JSON.parse(
 
 test("the site registry uses exactly the hosts granted by the shared manifest", () => {
     assert.deepEqual(siteMatches.toSorted(), manifest.host_permissions.toSorted());
+    assert.deepEqual(manifest.content_scripts[0].matches.toSorted(),
+        siteMatches.map(match => match.replace(/\*$/, "tasks/*")).toSorted());
     for (const url of [
         "https://mathacademy.com/tasks/fixture",
         "https://www.mathacademy.com/tasks/fixture",
@@ -77,9 +79,11 @@ test("the worker reconnects after the native host closes and keeps only the late
             },
         },
         alarms: { onAlarm: event() },
+        storage: { local: { async get(defaults) { return defaults; } }, onChanged: event() },
         runtime: {
             onInstalled: event(),
             onStartup: event(),
+            onMessage: event(),
             connectNative() {
                 const channel = {
                     onDisconnect: event(),

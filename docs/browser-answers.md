@@ -20,4 +20,6 @@ Math Academy 键盘导航复用当前题目的识别入口，在页面加载及�
 
 Math Academy 的完成页提供「THE NEXT TOPIC」。点击时重新读取学习主页的待学列表，直接在当前标签页打开首项的原站 Start 或 Resume 入口。Review、Listen／Lesson 和 Quiz 都沿用主页顺序，Quiz 进入原站的测验开始页。任务尚未生成或读取失败时可以重试，也可使用原有 Continue。
 
+网页填答扩展从 1.3.8 起默认开启专注模式。在 Chrome 或 Edge 的扩展详情中打开「扩展程序选项」，可关闭或重新开启。开启后，Math Academy 保存完成记录后直接打开待学列表首项，跳过 XP 结算页。当前没有下一项或查询失败时会显示原完成页。关闭后，完成页继续提供「THE NEXT TOPIC」和原有 Continue。
+
 Windows 桌面版已更新而 Edge 仍显示旧扩展版本时，先确认 Edge 使用的配置档。用原 Windows 用户运行桌面程序目录下的 `resources/repair-edge-extension.ps1`。脚本读取 Edge 已登记的扩展路径，校验桌面包内的文件。Edge 使用独立 ZIP 解压目录时，脚本在原路径更新扩展并保留旧目录备份。用 `-Profile 'Profile 1'` 指定非默认配置档，自定义数据目录可用 `-EdgeUserDataRoot` 指定。完成后在 `edge://extensions` 重新加载批注工具扩展，核对显示版本和实际填答；脚本回执中的 `fileVersion` 是磁盘版本。
