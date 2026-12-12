@@ -440,6 +440,8 @@ export class AnnotationAuth {
                     model: string;
                     upstreamMs?: unknown;
                     calculatorSupported?: boolean;
+                    sourceLatex?: unknown;
+                    sourceFormulas?: unknown;
                     detectedType?: import("./formulaProvider").Recognition["detectedType"];
                 };
                 if (!sharedFormula && provider && value?.provider !== provider)
@@ -469,6 +471,15 @@ export class AnnotationAuth {
                     !formulas
                 )
                     throw new Error("识别服务返回的公式列表无效");
+                const source = value.sourceFormulas;
+                const sourceFormulas =
+                    Array.isArray(source) &&
+                    source.length === formulas?.length &&
+                    source.every((entry) => typeof entry === "string")
+                        ? source.map((entry) => normalizeOutput(entry, "latex"))
+                        : typeof value.sourceLatex === "string"
+                          ? [normalizeOutput(value.sourceLatex, "latex")]
+                          : undefined;
                 this.state = {
                     ...this.state,
                     verified: true,
@@ -487,6 +498,7 @@ export class AnnotationAuth {
                                   value.detectedType,
                               )),
                     ...(formulas ? { formulas } : {}),
+                    ...(sourceFormulas ? { sourceFormulas } : {}),
                     model: value.model,
                     ...(mode ? { prefixLatex: value.prefixLatex } : {}),
                     ...(mode === "completion" &&

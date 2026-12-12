@@ -15,6 +15,7 @@ import { invoke } from "../../../lib/annotationIpc";
 import store from "../../../lib/store/renderStore";
 import { t } from "../../../lib/translate/translate";
 import { initStyle } from "../root/root";
+import { recognitionPreview } from "./recognitionPreview";
 import { annotationStyles } from "./styles";
 import {
     mergeToolChanges,
@@ -393,7 +394,7 @@ async function refreshClipboardStatus() {
     }
 }
 
-function resultCard(result: FormulaResult) {
+function resultCard(result: FormulaResult, font: PublicConfig["formulaFont"]) {
     const output = textarea()
         .class("ac-field")
         .attr({
@@ -404,6 +405,18 @@ function resultCard(result: FormulaResult) {
         });
     output.el.setAttribute("aria-describedby", `result-status-${result.id}`);
     output.el.value = result.latex;
+    const rendered = result.displayParts?.some(({ latex }) => latex)
+        ? recognitionPreview(result.displayParts, font)
+        : null;
+    const editor = rendered
+        ? ele("details").add([
+              ele("summary").attr({
+                  id: `edit-result-${result.id}`,
+                  textContent: t("编辑"),
+              }),
+              output,
+          ])
+        : output;
     const preview = ele("img")
         .attr({
             src: `file:///${result.path.replaceAll("\\", "/")}`,
@@ -429,7 +442,9 @@ function resultCard(result: FormulaResult) {
                         ? "ac-error"
                         : "ac-status",
                 ),
-            result.latex ? output : p(t("识别结果将在这里显示")),
+            ...(result.latex
+                ? [rendered ?? "", editor]
+                : [p(t("识别结果将在这里显示"))]),
             result.outputFormat === "mathAcademy"
                 ? p(
                       t(
@@ -511,7 +526,7 @@ async function refresh(settings = false) {
         : t("未登录；仍可截图、批注和归档");
     loginForm.el.style.display = state.login.loggedIn ? "none" : "flex";
     accountActions.el.style.display = state.login.loggedIn ? "flex" : "none";
-    const signature = JSON.stringify(state.jobs);
+    const signature = JSON.stringify([state.config.formulaFont, state.jobs]);
     if (signature !== previousResults) {
         previousResults = signature;
         copiedResults = state.jobs.filter(
@@ -521,7 +536,9 @@ async function refresh(settings = false) {
             .clear()
             .add(
                 state.jobs.length
-                    ? state.jobs.map(resultCard)
+                    ? state.jobs.map((result) =>
+                          resultCard(result, state.config.formulaFont),
+                      )
                     : p(t("完成批注后选择公式，识别结果会在这里显示。")),
             );
         void refreshClipboardStatus();

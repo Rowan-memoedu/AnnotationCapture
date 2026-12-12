@@ -911,6 +911,8 @@
     "ac-lasso-pointed-paste": "Cut or copy the selection, then point to the target and paste",
     "ac-completion-hint": "Pause to see a suggestion, then tap it to insert",
     "ac-completion-reading": "Reading the handwriting and preparing a suggestion…",
+    "ac-recognition-typesetting": "Typesetting the formula…",
+    "ac-recognition-typesetting-error": "Unable to display the formula",
     "actool01": "Tool defaults",
     "actool02": "Invalid tool setting",
     "actool03": "Hold to snap shapes",

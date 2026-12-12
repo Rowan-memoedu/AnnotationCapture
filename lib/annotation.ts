@@ -188,6 +188,7 @@ export type FormulaState =
     | "copied"
     | "review"
     | "error";
+export type FormulaDisplayPart = { text: string; latex?: string };
 export type FormulaResult = {
     id: string;
     archiveId: string;
@@ -195,6 +196,7 @@ export type FormulaResult = {
     rect: PixelRect;
     status: FormulaState;
     latex: string;
+    displayParts?: FormulaDisplayPart[];
     recognizedLatex?: string;
     attempts?: {
         startedAt: string;
@@ -204,6 +206,7 @@ export type FormulaResult = {
         status: FormulaState;
         message: string;
         recognizedLatex?: string;
+        sourceFormulas?: string[];
         output?: string;
         model?: string;
     }[];
@@ -461,7 +464,9 @@ export type AnnotationMessages = {
         preparedId?: string;
         decimalPlaces?: number;
     }) => FormulaResult;
-    captureFormulaResult: (id: string) => string;
+    captureFormulaResult: (
+        id: string,
+    ) => Pick<FormulaResult, "latex" | "displayParts"> | null;
     copyCaptureFormulaResult: (text: string) => void;
     state: () => AppState;
     clipboardStatus: () => { available: boolean; confirmedIds: string[] };

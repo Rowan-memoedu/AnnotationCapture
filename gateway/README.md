@@ -43,7 +43,7 @@ node scripts/gateway-admin.cjs configure-provider
 
 命令从用户环境变量读取，不依赖旧进程继承，不打印凭据。配置经 SSH 标准输入传输，写入服务器 root 专用的 `/etc/annotationcapture/provider.env`，仅重启网关，失败时恢复原配置。上游必须支持 `image_url` 图片消息；不支持图片的纯文本 API 无法完成公式识别。不会回退到旧 DeepSeek 配置。
 
-桌面显式公式格式与网站圈选公式传入 `formulaMode: "shared"`。网关优先用已配置的 DeepSeek Flash 非推理模式转写一次 LaTeX，在本地派生行内公式、Markdown 公式和计算器表达式。计算器格式同时返回 `sourceLatex`，供网站保留转写时的公式排版。未配置 DeepSeek 时，该模式使用网关默认提供方。整页空白检测使用单独的并发名额。
+桌面显式公式格式与网站圈选公式传入 `formulaMode: "shared"`。网关优先用已配置的 DeepSeek Flash 非推理模式转写一次 LaTeX，在本地派生行内公式、Markdown 公式和计算器表达式。计算器格式同时返回单式的 `sourceLatex` 或多式的 `sourceFormulas`，供客户端排版和复核原式。转写保留式间中点、逗号和根号、分数线覆盖范围，由脚本转换运算符，客户端计算器根据该结构求值。未配置 DeepSeek 时，该模式使用网关默认提供方。整页空白检测使用单独的并发名额。
 
 桌面公式画笔停笔后向 `/recognize` 传入 `formulaMode: "completion"` 和只含当前行及邻近上下文笔迹的 PNG。网关一次返回前文 `latex`、已写部分 `prefixLatex` 和可追加的 `suffixLatex`。当 `prefixLatex` 以等号结尾且左侧可转换时，另返回 `calculation`，供客户端用内置计算器优先求精确结果。旧桌面版继续使用 `formulaMode: "derivation"` 读取两行转写。
 

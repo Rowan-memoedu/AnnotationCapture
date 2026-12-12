@@ -5628,7 +5628,6 @@ function toolSettingsChanged(tool: string) {
 function setActiveTool(tool: string) {
     selectedTool = tool;
     if (!captureOptions) return;
-    completion.setRecognitionActive(tool === "recognition");
     completion.toolbar.el.dataset.tool = tool;
     optionEditor = toolFields(
         tool,

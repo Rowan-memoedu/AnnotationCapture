@@ -153,6 +153,21 @@ export function annotationStyles() {
         ".ac-capture-result[data-copy='error']": {
             borderColor: "var(--ac-error-color)",
         },
+        ".ac-recognition-preview": {
+            display: "grid",
+            gap: "0.4em",
+            minWidth: "0",
+            width: "100%",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+        },
+        ".ac-recognition-math": {
+            maxWidth: "100%",
+            backgroundColor: "currentColor",
+            maskSize: "contain",
+            maskRepeat: "no-repeat",
+            maskPosition: "left center",
+        },
         ".ac-toolbar": {
             position: "fixed",
             right: "20px",

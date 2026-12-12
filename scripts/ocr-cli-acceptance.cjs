@@ -172,6 +172,8 @@ async function main() {
         const status = card.getByRole("status");
         await status.filter({ hasText: "识别结果已复制到剪贴板" }).waitFor();
         const edited = "Edited OCR fixture";
+        const edit = card.locator("summary");
+        if (await edit.count()) await edit.click();
         await card.locator("textarea").fill(edited);
         await app.evaluate(({ clipboard }) => clipboard.writeText("External replacement"));
         await panel.evaluate(() => window.dispatchEvent(new Event("focus")));
