@@ -1,3 +1,4 @@
+import { graspRoot, openPageAnnotation } from "./grasp-annotation.js";
 import { siteAdapter, siteMatches } from "./sites.mjs";
 
 let port;
@@ -49,10 +50,16 @@ async function execute(channel, message) {
         const win = await chrome.windows.getLastFocused();
         if (!win.focused) return false;
         const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-        if (!tab || port !== channel || Date.now() >= message.until) return false;
-        // Only the site-specific content script can acknowledge this message.
-        return chrome.tabs.sendMessage(tab.id,
-            { action: "annotatePage", until: message.until }, { frameId: 0 }).catch(() => false);
+        if (!tab?.url?.startsWith(graspRoot) || port !== channel || Date.now() >= message.until) return false;
+        // Open tabs lose their static message listeners when the extension reloads.
+        const [frame] = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            injectImmediately: true,
+            world: "ISOLATED",
+            func: openPageAnnotation,
+            args: [graspRoot, message.until],
+        }).catch(() => []);
+        return frame?.result === true;
     }
     const generation = message.action === "bind" ? ++bindingGeneration : bindingGeneration;
     if (message.action === "bind") binding = undefined;
