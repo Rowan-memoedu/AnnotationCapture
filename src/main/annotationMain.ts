@@ -47,6 +47,7 @@ import {
 import { derivationSuffix } from "./derivationCompletion";
 import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
+import { watchGraspWindow, yieldGraspShortcut } from "./graspShortcut";
 import { prepareFrameReader } from "./nativeFrames";
 import { clipboardDigest, ResultClipboard } from "./resultClipboard";
 import { screenshotSource } from "./screenshotSource";
@@ -634,6 +635,7 @@ function advanceQueuedWebAnswer() {
 }
 
 function quitImmediately() {
+    stopGraspWatch?.();
     globalShortcut.unregisterAll();
     tray?.destroy();
     app.exit(0);
@@ -655,9 +657,12 @@ function updateWorkInProgress() {
 
 type ShortcutEntry = { key: string; mode: CaptureMode };
 let registeredShortcuts: ShortcutEntry[] = [];
+let stopGraspWatch: (() => void) | undefined;
+const isGraspShortcut = (entry: ShortcutEntry) =>
+    entry.mode === "full" && /^(alt|option)\+w$/i.test(entry.key);
 let routingAnnotation = false;
 async function runShortcut(entry: ShortcutEntry) {
-    if (entry.mode === "full" && /^(alt|option)\+w$/i.test(entry.key)) {
+    if (isGraspShortcut(entry)) {
         if (routingAnnotation) return;
         routingAnnotation = true;
         try {
@@ -670,17 +675,36 @@ async function runShortcut(entry: ShortcutEntry) {
 }
 function registerEntry(entry: ShortcutEntry) {
     if (!entry.key) return;
-    if (
-        !globalShortcut.register(entry.key, () => {
+    const register = () =>
+        globalShortcut.register(entry.key, () => {
             void runShortcut(entry);
-        })
-    )
-        throw new Error(
-            `${entry.mode === "full" ? "全屏批注" : entry.mode === "ocr" ? "区域 OCR" : "区域截图"}快捷键 ${entry.key} 已被占用，请更换组合`,
+        });
+    const error = `${entry.mode === "full" ? "全屏批注" : entry.mode === "ocr" ? "区域 OCR" : "区域截图"}快捷键 ${entry.key} 已被占用，请更换组合`;
+    if (!register()) throw new Error(error);
+    if (process.platform === "win32" && isGraspShortcut(entry)) {
+        const priority = yieldGraspShortcut(
+            () => globalShortcut.unregister(entry.key),
+            register,
+            (occupied) => {
+                const errors = shortcutError
+                    .split("；")
+                    .filter((item) => item && item !== error);
+                if (occupied) errors.push(error);
+                shortcutError = errors.join("；");
+                changed();
+            },
         );
+        const stop = watchGraspWindow(frameHelper, priority.update);
+        stopGraspWatch = () => {
+            stop();
+            priority.dispose();
+            stopGraspWatch = undefined;
+        };
+    }
     registeredShortcuts.push(entry);
 }
 function setShortcuts(entries: ShortcutEntry[]) {
+    stopGraspWatch?.();
     for (const entry of registeredShortcuts)
         globalShortcut.unregister(entry.key);
     registeredShortcuts = [];
@@ -1375,6 +1399,7 @@ else {
         for (const reader of frameReaders.values()) reader.stop();
         updater?.dispose();
         retention?.dispose();
+        stopGraspWatch?.();
         globalShortcut.unregisterAll();
         tray?.destroy();
     });

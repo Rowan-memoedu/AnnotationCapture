@@ -140,6 +140,8 @@ internal static class ScreenFrame
     {
         try
         {
+            if (options.Length == 1 && options[0] == "--watch-grasp")
+                return GraspWindow.Watch();
             if (options.Length == 1 && options[0] == "--clipboard-snapshot")
                 return ClipboardSnapshot();
             if (options.Length == 1 && options[0] == "--clipboard-sequence")

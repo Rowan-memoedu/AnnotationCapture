@@ -7,7 +7,12 @@ if (process.platform === 'win32') {
     mkdirSync(path.dirname(target), {recursive:true});
     const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
     execFileSync(compiler, ['/nologo', '/target:exe', '/optimize+', '/unsafe', '/platform:x64',
-        '/reference:System.Drawing.dll', '/out:' + target, path.resolve('native/ScreenFrame.cs')], {stdio:'inherit', windowsHide:true});
+        '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/out:' + target,
+        path.resolve('native/ScreenFrame.cs'), path.resolve('native/GraspWindow.cs')], {stdio:'inherit', windowsHide:true});
+    const test = path.resolve('out/native/TestGraspWindow.exe');
+    execFileSync(compiler, ['/nologo', '/target:exe', '/reference:System.Windows.Forms.dll',
+        '/out:' + test, path.resolve('native/GraspWindow.cs'), path.resolve('scripts/test-grasp-window.cs')], {stdio:'inherit', windowsHide:true});
+    execFileSync(test, [], {stdio:'inherit', windowsHide:true});
     execFileSync(compiler, ['/nologo', '/target:exe', '/optimize+', '/platform:x64',
         '/out:' + path.resolve('out/native/MathAcademyHost.exe'), path.resolve('native/MathAcademyHost.cs')], {stdio:'inherit', windowsHide:true});
 } else if (process.platform === 'darwin') {
