@@ -45,6 +45,15 @@ async function readQuestion(tab, site, partial, dropdown, stillCurrent) {
 }
 
 async function execute(channel, message) {
+    if (message.action === "annotatePage") {
+        const win = await chrome.windows.getLastFocused();
+        if (!win.focused) return false;
+        const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+        if (!tab || port !== channel || Date.now() >= message.until) return false;
+        // Only the site-specific content script can acknowledge this message.
+        return chrome.tabs.sendMessage(tab.id,
+            { action: "annotatePage", until: message.until }, { frameId: 0 }).catch(() => false);
+    }
     const generation = message.action === "bind" ? ++bindingGeneration : bindingGeneration;
     if (message.action === "bind") binding = undefined;
     const [win, [tab]] = await Promise.all([

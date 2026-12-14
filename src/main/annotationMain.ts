@@ -655,11 +655,24 @@ function updateWorkInProgress() {
 
 type ShortcutEntry = { key: string; mode: CaptureMode };
 let registeredShortcuts: ShortcutEntry[] = [];
+let routingAnnotation = false;
+async function runShortcut(entry: ShortcutEntry) {
+    if (entry.mode === "full" && /^(alt|option)\+w$/i.test(entry.key)) {
+        if (routingAnnotation) return;
+        routingAnnotation = true;
+        try {
+            if (await webAnswers.annotatePage()) return;
+        } finally {
+            routingAnnotation = false;
+        }
+    }
+    void capture(undefined, entry.mode);
+}
 function registerEntry(entry: ShortcutEntry) {
     if (!entry.key) return;
     if (
         !globalShortcut.register(entry.key, () => {
-            void capture(undefined, entry.mode);
+            void runShortcut(entry);
         })
     )
         throw new Error(
