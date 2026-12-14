@@ -273,6 +273,11 @@ function installOpenTabFeatures() {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
     installInOpenTabs(siteMatches, installKeyboard);
     installInOpenTabs(taskMatches, installNextTopic);
+    const xp = chrome.runtime.getManifest().content_scripts.find(script =>
+        script.js.includes("math-academy/daily-xp.js"));
+    installInOpenTabs(xp.matches, tab => chrome.scripting.executeScript({
+        target: { tabId: tab.id }, files: xp.js,
+    }));
     wake();
 }
 chrome.runtime.onInstalled.addListener(installOpenTabFeatures);

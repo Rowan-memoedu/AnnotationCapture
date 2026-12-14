@@ -70,6 +70,8 @@
 
 Math Academy 题目页上，按一次 Enter 聚焦当前可用的 Submit 按钮，松开后再按一次执行提交。在填空内，左、上方向键移向上一空，右、下方向键移向下一空。光标先在答案内移动，到达该方向可离开当前空的位置时才换空。Quiz 整卷提交沿用 Math Academy 原有操作。
 
+在 Math Academy 的单个 Topic 学习页，点击右侧边缘的「XP」即可查看今天累计获得的 XP。每次展开都读取学习主页 Today 栏的最新值。点击浮块外或按 Esc 收起。需要网页填答扩展 1.3.11 或更新版本。
+
 完成 Math Academy Topic 后，点击「THE NEXT TOPIC」可直接打开学习主页待学列表的首项。Review、Listen／Lesson 和 Quiz 均沿用原站的 Start 或 Resume 入口。此功能需要网页填答扩展 1.3.7 或更新版本。
 
 网页填答扩展 1.3.8 起默认开启「专注模式」。完成 Topic 后会跳过 XP 结算页并自动打开下一项。可在扩展详情的「扩展程序选项」中关闭，恢复原完成页及「THE NEXT TOPIC」按钮。
