@@ -132,6 +132,22 @@ test("the worker reconnects after the native host closes and keeps only the late
         await filled;
         assert.deepEqual(channels[1].messages.at(-1), { id: "fill", result: { filled: 2 } });
 
+        const until = Date.now() + 10000;
+        const annotate = () => channels[1].onMessage.emit({ action: "annotatePage", id: "page", until });
+        let sent = 0;
+        chrome.tabs.sendMessage = async (tabId, message, target) => {
+            assert.equal(tabId, 1);
+            assert.deepEqual(target, { frameId: 0 });
+            assert.deepEqual(message, { action: "annotatePage", until });
+            sent++;
+            return true;
+        };
+        await annotate();
+        assert.equal(channels[1].messages.at(-1).result, true);
+        focused = false;
+        await annotate();
+        assert.equal(channels[1].messages.at(-1).result, false);
+        assert.equal(sent, 1);
         const capturedAt = Date.now();
         focused = false;
         await chrome.windows.onFocusChanged.emit(chrome.windows.WINDOW_ID_NONE);
@@ -154,5 +170,36 @@ test("the worker reconnects after the native host closes and keeps only the late
         assert.equal(executions.length, 5);
     } finally {
         delete globalThis.chrome;
+    }
+});
+
+test("only the focused, visible GraspMemoEdu page may accept a live request", async () => {
+    assert.deepEqual(manifest.content_scripts[1].matches, ["https://memoedu.github.io/GraspMemoEdu-Pages/*"]);
+    let listener;
+    globalThis.chrome = { runtime: { onMessage: { addListener(fn) { listener = fn; } } } };
+    globalThis.window = new EventTarget();
+    globalThis.document = { visibilityState: "visible", hasFocus: () => true };
+    try {
+        await import("../browser/grasp-annotation.js");
+        let calls = 0;
+        const request = (until = Date.now() + 10000) => {
+            let result;
+            listener({ action: "annotatePage", until }, {}, value => { result = value; });
+            return result;
+        };
+        assert.equal(request(), false);
+        window.addEventListener("graspmemoedu:annotate-page", event => { calls++; event.preventDefault(); });
+        assert.equal(request(), true);
+        assert.equal(request(1), false);
+        document.visibilityState = "hidden";
+        assert.equal(request(), false);
+        document.visibilityState = "visible";
+        document.hasFocus = () => false;
+        assert.equal(request(), false);
+        assert.equal(calls, 1);
+    } finally {
+        delete globalThis.chrome;
+        delete globalThis.window;
+        delete globalThis.document;
     }
 });

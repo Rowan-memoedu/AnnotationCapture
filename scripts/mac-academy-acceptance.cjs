@@ -34,6 +34,9 @@ async function main() {
                     ? '<div id="step-dropdown">Answer <span id="dropdown"><i style="display:inline-block;width:50px;height:20px"></i></span><button disabled>Submit</button></div>'
                     : '<div id="step-current">A <input> B <input value="0"> C <input><button disabled>Submit</button></div>' });
             }
+            if (new URL(route.request().url()).host === "memoedu.github.io") {
+                return route.fulfill({ contentType: "text/html", body: "<main>Fixture</main>" });
+            }
             return route.abort();
         });
         const page = await browser.newPage();
@@ -99,7 +102,23 @@ async function main() {
         assert.deepEqual(dropdown.context.fields[0].optionLabels, ["$1.5$", "$2.5$"]);
         assert.equal((await bridge.fill(dropdown, [{id:"s1",value:"o2"}])).filled, 1);
         assert.equal(await page.locator("#dropdown i").textContent(), "$2.5$");
-        console.log("Mac native messaging verified: extension, Math Academy dropdowns, multi-field readback, occupied field, stale document and manual grading");
+        assert.equal(await bridge.annotatePage(), false);
+        const site = await browser.newPage();
+        await site.goto("https://memoedu.github.io/GraspMemoEdu-Pages/#/");
+        await site.bringToFront();
+        assert.equal(await bridge.annotatePage(), false);
+        await site.evaluate(() => {
+            window.calls = 0;
+            window.addEventListener("graspmemoedu:annotate-page", event => {
+                window.calls++;
+                event.preventDefault();
+            });
+        });
+        assert.equal(await bridge.annotatePage(), true);
+        await page.bringToFront();
+        assert.equal(await bridge.annotatePage(), false);
+        assert.equal(await site.evaluate(() => window.calls), 1);
+        console.log("Mac native messaging verified: GraspMemoEdu foreground handoff, extension, Math Academy dropdowns, multi-field readback, occupied field, stale document and manual grading");
     } finally {
         await browser.close();
         bridge.close();

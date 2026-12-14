@@ -161,3 +161,26 @@ it("projects actual browser blanks into the submitted ink crop across a scaled s
         ["s2", 0, 0, 100, 100],
     ]);
 });
+
+it("falls back unless a connected browser explicitly accepts the annotation", async () => {
+    const bridge = new WebAnswerBridge();
+    const transport = bridge as unknown as {
+        peers: Set<Socket>;
+        send: (peer: Socket, message: object) => Promise<unknown>;
+    };
+    await expect(bridge.annotatePage()).resolves.toBe(false);
+    transport.peers.add({} as Socket);
+    transport.peers.add({} as Socket);
+    const send = vi
+        .spyOn(transport, "send")
+        .mockRejectedValue(Error("offline"));
+    send.mockResolvedValueOnce({ filled: 1 });
+    await expect(bridge.annotatePage()).resolves.toBe(false);
+    send.mockResolvedValueOnce(true);
+    await expect(bridge.annotatePage()).resolves.toBe(true);
+    expect(send).toHaveBeenCalledWith(
+        expect.anything(),
+        { action: "annotatePage", until: expect.any(Number) },
+        500,
+    );
+});

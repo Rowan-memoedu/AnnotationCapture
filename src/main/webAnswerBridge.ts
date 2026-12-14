@@ -234,6 +234,22 @@ export class WebAnswerBridge {
                 });
         });
     }
+    async annotatePage(): Promise<boolean> {
+        // Leave time for the acknowledgement before falling back to a screenshot.
+        const until = Date.now() + 350;
+        const replies = await Promise.allSettled(
+            [...this.peers].map((peer) =>
+                this.send<boolean>(
+                    peer,
+                    { action: "annotatePage", until },
+                    500,
+                ),
+            ),
+        );
+        return replies.some(
+            (reply) => reply.status === "fulfilled" && reply.value === true,
+        );
+    }
     async bind(point: { x: number; y: number }): Promise<WebAnswerTarget> {
         const capturedAt = Date.now();
         if (!this.peers.size && !this.problem) {

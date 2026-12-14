@@ -1199,6 +1199,26 @@ function connect(event: MessageEvent) {
     window.removeEventListener("message", connect);
     const port = event.ports[0];
     selectionPort = port;
+    if (event.data.pageAnnotationShortcut === true) {
+        document.addEventListener(
+            "keydown",
+            (key) => {
+                if (
+                    !key.altKey ||
+                    key.ctrlKey ||
+                    key.shiftKey ||
+                    key.metaKey ||
+                    key.isComposing ||
+                    key.code !== "KeyW"
+                )
+                    return;
+                key.preventDefault();
+                key.stopImmediatePropagation();
+                if (!key.repeat) port.postMessage({ annotatePage: true });
+            },
+            true,
+        );
+    }
     if (event.data.overlay === true)
         enableOverlay(port, event.data.referenceViewportWidth);
     let reportGeometry = false;
