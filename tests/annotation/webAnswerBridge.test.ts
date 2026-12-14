@@ -181,6 +181,6 @@ it("falls back unless a connected browser explicitly accepts the annotation", as
     expect(send).toHaveBeenCalledWith(
         expect.anything(),
         { action: "annotatePage", until: expect.any(Number) },
-        500,
+        1250,
     );
 });

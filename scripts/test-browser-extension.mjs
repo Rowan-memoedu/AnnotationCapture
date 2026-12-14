@@ -1,3 +1,4 @@
+import { graspRoot, openPageAnnotation } from "../browser/grasp-annotation.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -11,7 +12,7 @@ const manifest = JSON.parse(
 );
 
 test("the site registry uses exactly the hosts granted by the shared manifest", () => {
-    assert.deepEqual(siteMatches.toSorted(), manifest.host_permissions.toSorted());
+    assert.deepEqual([...siteMatches, graspRoot + "*"].toSorted(), manifest.host_permissions.toSorted());
     assert.deepEqual(manifest.content_scripts[0].matches.toSorted(),
         siteMatches.map(match => match.replace(/\*$/, "tasks/*")).toSorted());
     for (const url of [
@@ -134,20 +135,27 @@ test("the worker reconnects after the native host closes and keeps only the late
 
         const until = Date.now() + 10000;
         const annotate = () => channels[1].onMessage.emit({ action: "annotatePage", id: "page", until });
-        let sent = 0;
-        chrome.tabs.sendMessage = async (tabId, message, target) => {
-            assert.equal(tabId, 1);
-            assert.deepEqual(target, { frameId: 0 });
-            assert.deepEqual(message, { action: "annotatePage", until });
-            sent++;
-            return true;
-        };
-        await annotate();
+        const questionUrl = url;
+        for (url of [undefined, questionUrl, "https://memoedu.github.io/other/", graspRoot.slice(0, -1) + "-copy/"]) {
+            await annotate();
+            assert.equal(channels[1].messages.at(-1).result, false);
+        }
+        url = graspRoot + "pwa-free-study/#/";
+        const opening = annotate();
+        await setImmediate();
+        const request = executions.pop();
+        assert.deepEqual(request.details, {
+            target: { tabId: 1 }, injectImmediately: true, world: "ISOLATED",
+            func: openPageAnnotation, args: [graspRoot, until],
+        });
+        request.resolve([{ result: true }]);
+        await opening;
         assert.equal(channels[1].messages.at(-1).result, true);
         focused = false;
         await annotate();
         assert.equal(channels[1].messages.at(-1).result, false);
-        assert.equal(sent, 1);
+        assert.equal(executions.length, 3);
+        url = questionUrl;
         const capturedAt = Date.now();
         focused = false;
         await chrome.windows.onFocusChanged.emit(chrome.windows.WINDOW_ID_NONE);
@@ -174,19 +182,13 @@ test("the worker reconnects after the native host closes and keeps only the late
 });
 
 test("only the focused, visible GraspMemoEdu page may accept a live request", async () => {
-    assert.deepEqual(manifest.content_scripts[1].matches, ["https://memoedu.github.io/GraspMemoEdu-Pages/*"]);
-    let listener;
-    globalThis.chrome = { runtime: { onMessage: { addListener(fn) { listener = fn; } } } };
+    assert.equal(graspRoot, "https://memoedu.github.io/GraspMemoEdu-Pages/");
+    globalThis.location = { href: graspRoot + "#/subjects" };
     globalThis.window = new EventTarget();
     globalThis.document = { visibilityState: "visible", hasFocus: () => true };
     try {
-        await import("../browser/grasp-annotation.js");
         let calls = 0;
-        const request = (until = Date.now() + 10000) => {
-            let result;
-            listener({ action: "annotatePage", until }, {}, value => { result = value; });
-            return result;
-        };
+        const request = (until = Date.now() + 10000) => openPageAnnotation(graspRoot, until);
         assert.equal(request(), false);
         window.addEventListener("graspmemoedu:annotate-page", event => { calls++; event.preventDefault(); });
         assert.equal(request(), true);
@@ -196,9 +198,12 @@ test("only the focused, visible GraspMemoEdu page may accept a live request", as
         document.visibilityState = "visible";
         document.hasFocus = () => false;
         assert.equal(request(), false);
+        document.hasFocus = () => true;
+        location.href = "https://memoedu.github.io/other/";
+        assert.equal(request(), false);
         assert.equal(calls, 1);
     } finally {
-        delete globalThis.chrome;
+        delete globalThis.location;
         delete globalThis.window;
         delete globalThis.document;
     }

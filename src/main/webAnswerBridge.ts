@@ -236,13 +236,13 @@ export class WebAnswerBridge {
     }
     async annotatePage(): Promise<boolean> {
         // Leave time for the acknowledgement before falling back to a screenshot.
-        const until = Date.now() + 350;
+        const until = Date.now() + 1000;
         const replies = await Promise.allSettled(
             [...this.peers].map((peer) =>
                 this.send<boolean>(
                     peer,
                     { action: "annotatePage", until },
-                    500,
+                    1250,
                 ),
             ),
         );

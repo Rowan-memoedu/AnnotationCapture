@@ -107,14 +107,21 @@ async function main() {
         await site.goto("https://memoedu.github.io/GraspMemoEdu-Pages/#/");
         await site.bringToFront();
         assert.equal(await bridge.annotatePage(), false);
-        await site.evaluate(() => {
+        const acceptAnnotation = () => site.evaluate(() => {
             window.calls = 0;
             window.addEventListener("graspmemoedu:annotate-page", event => {
                 window.calls++;
                 event.preventDefault();
             });
         });
+        await acceptAnnotation();
         assert.equal(await bridge.annotatePage(), true);
+        // Enter the app without document_start, as on a tab predating the extension.
+        await site.goto("https://memoedu.github.io/other/");
+        await acceptAnnotation();
+        assert.equal(await bridge.annotatePage(), false);
+        await site.evaluate(() => history.replaceState(null, "", "/GraspMemoEdu-Pages/#/"));
+        assert.equal(await bridge.annotatePage(), true, "Existing document without content script");
         await page.bringToFront();
         assert.equal(await bridge.annotatePage(), false);
         assert.equal(await site.evaluate(() => window.calls), 1);
