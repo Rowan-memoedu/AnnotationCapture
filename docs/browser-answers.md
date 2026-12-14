@@ -18,6 +18,8 @@ Chrome 和 Edge 使用同一个扩展 ID。桌面版在 Windows 按当前用户�
 
 Math Academy 键盘导航复用当前题目的识别入口，在页面加载及扩展重载后安装。方向键到达编辑边界时按空位顺序切换。普通题型的 Enter 先聚焦原站 Submit，再由下一次独立按键触发。按住 Enter、切题、离焦及禁用按钮都不能沿用旧的确认。Quiz 支持换空，整卷提交沿用网站原操作。
 
+网页填答扩展 1.3.11 起在单个 Topic 的 Lesson、Listen 和 Review 页面提供右侧「XP」按钮。展开时从同源 `/learn` 的 `#dailyGoalPoints` 读取 Today 栏中已获得的 XP，按 `42XP` 显示。每日目标、单项奖励和排行榜分数不计入读取范围。点击外部、再次点击按钮或按 Esc 收起。读取失败时收起再展开即可重试。此功能与专注模式独立，不保存学习记录。
+
 Math Academy 的完成页提供「THE NEXT TOPIC」。点击时重新读取学习主页的待学列表，直接在当前标签页打开首项的原站 Start 或 Resume 入口。Review、Listen／Lesson 和 Quiz 都沿用主页顺序，Quiz 进入原站的测验开始页。任务尚未生成或读取失败时可以重试，也可使用原有 Continue。
 
 网页填答扩展从 1.3.8 起默认开启专注模式。在 Chrome 或 Edge 的扩展详情中打开「扩展程序选项」，可关闭或重新开启。开启后，Math Academy 保存完成记录后直接打开待学列表首项，跳过 XP 结算页。当前没有下一项或查询失败时会显示原完成页。关闭后，完成页继续提供「THE NEXT TOPIC」和原有 Continue。
