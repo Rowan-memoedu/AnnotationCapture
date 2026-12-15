@@ -126,6 +126,50 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(self.gateway.update_mirror.current(), (digest, len(package), upstream))
             self.assertEqual(fetch.call_args_list, [call(CHANNEL_API, CHANNEL_API_MEDIA_TYPE), call(CHANNEL, None)])
 
+    def test_windows_update_continues_after_request_timeout(self):
+        mirror = self.gateway.update_mirror
+        package = b"slow but complete release"
+        digest = hashlib.sha256(package).hexdigest()
+        route = f"/updates/windows/{digest}.zip"
+        resume = threading.Event()
+
+        def slow_fetch(*args):
+            if not resume.wait(10):
+                raise TimeoutError("test did not release the download")
+            return io.BytesIO(package)
+
+        release = (digest, len(package), "https://github.com/example")
+        with patch.object(mirror, "current", return_value=release), \
+                patch.object(mirror, "fetch_package", side_effect=slow_fetch) as fetch, \
+                patch("windows_update.REQUEST_WAIT", 0.05):
+            try:
+                for _ in range(2):
+                    self.assertEqual(self.request(route)[0], 503)
+                    self.assertFalse((mirror.directory / f"{digest}.zip").exists())
+                self.assertEqual(mirror.retry_at, 0)
+            finally:
+                resume.set()
+                mirror.worker.join(5)
+            with mirror.open(digest) as result:
+                self.assertEqual(result.read(), package)
+            fetch.assert_called_once()
+
+    def test_windows_update_accepts_progress_past_old_download_limit(self):
+        mirror = self.gateway.update_mirror
+        package = b"two blocks received over a slow connection"
+        digest = hashlib.sha256(package).hexdigest()
+        path = mirror.directory / f"{digest}.zip"
+        with patch("windows_update.time") as clock:
+            class SlowPackage(io.BytesIO):
+                def read1(self, size):
+                    clock.monotonic.return_value += 80
+                    return super().read1(min(size, 24))
+
+            clock.monotonic.return_value = 0
+            with patch.object(mirror, "fetch_package", return_value=SlowPackage(package)):
+                mirror.store(path, digest, len(package), "https://github.com/example")
+            self.assertEqual(path.read_bytes(), package)
+
     def test_windows_update_uses_its_own_socket_timeout(self):
         package = b"cached Windows update"
         digest = hashlib.sha256(package).hexdigest()

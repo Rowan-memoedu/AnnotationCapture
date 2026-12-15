@@ -19,6 +19,8 @@ CHANNEL_API = f"{REPO_API}/contents/current.json?ref=release-channel"
 CHANNEL_API_MEDIA_TYPE = "application/vnd.github.raw+json"
 PACKAGE_HASH = re.compile(r"[a-f0-9]{64}")
 BINARY_CONTENT_TYPES = {"application/octet-stream", "application/zip"}
+CACHE_FILL_TIMEOUT = 25 * 60
+REQUEST_WAIT = 135
 
 
 class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
@@ -38,6 +40,7 @@ class WindowsUpdateMirror:
         self.directory = directory
         self.opener = urllib.request.build_opener(ReleaseRedirect())
         self.lock = threading.Lock()
+        self.worker = None
         self.refresh_at = 0
         self.release = None
         self.retry_at = 0
@@ -114,7 +117,7 @@ class WindowsUpdateMirror:
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         hash_state = hashlib.sha256()
         written = 0
-        deadline = time.monotonic() + 135
+        deadline = time.monotonic() + CACHE_FILL_TIMEOUT
         with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".part", delete=False) as output:
             temp = output.name
             try:
@@ -155,7 +158,15 @@ class WindowsUpdateMirror:
             if prior != path and PACKAGE_HASH.fullmatch(prior.stem):
                 prior.unlink(missing_ok=True)
 
+    def _fill(self, path, release):
+        try:
+            self.store(path, *release)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
+            with self.lock:
+                self.retry_at = time.monotonic() + 30
+
     def open(self, digest):
+        deadline = time.monotonic() + REQUEST_WAIT
         path = self.directory / f"{digest}.zip"
         with self.lock:
             if path.is_file():
@@ -168,8 +179,14 @@ class WindowsUpdateMirror:
                     raise OSError("Release channel is temporarily unavailable")
                 if release[0] != digest:
                     return None
-                self.store(path, *release)
-                return path.open("rb")
+                # One download may outlive the requesting proxy connection.
+                if self.worker is None or not self.worker.is_alive():
+                    self.worker = threading.Thread(target=self._fill, args=(path, release), daemon=True)
+                    self.worker.start()
+                worker = self.worker
             except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
                 self.retry_at = time.monotonic() + 30
                 raise
+        worker.join(max(0, deadline - time.monotonic()))
+        # Only store() can publish a fully validated file at this path.
+        return path.open("rb")
