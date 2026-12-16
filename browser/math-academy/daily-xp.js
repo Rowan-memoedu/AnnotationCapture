@@ -61,7 +61,9 @@
                 font-variant-numeric: tabular-nums;
             }
             output[aria-busy=true] { color: #606060; }
-            output[data-error] { color: #a32722; }
+            output[data-change] { color: #606060; font-weight: bold; }
+            output[data-change=gain] { color: green; }
+            output[data-error], output[data-change=loss] { color: #b3261e; }
         </style>
         <output id="today" hidden aria-live="polite"></output>
         <button type="button" aria-label="Today's XP" title="Today's XP"
@@ -76,19 +78,27 @@
         current = undefined;
         output.hidden = true;
         output.textContent = "";
+        output.removeAttribute("data-change");
+        output.removeAttribute("aria-label");
+        if (returning) {
+            if (!destination) host.remove();
+            return;
+        }
+        button.setAttribute("aria-label", "Today's XP");
+        button.title = "Today's XP";
         button.textContent = "XP";
         button.setAttribute("aria-expanded", "false");
     }
 
-    async function open() {
+    async function open(change) {
         const request = new AbortController();
         current = request;
         const { signal } = request;
-        button.setAttribute("aria-expanded", "true");
-        button.textContent = "";
+        if (!returning) {
+            button.setAttribute("aria-expanded", "true");
+            button.textContent = "";
+        }
         output.removeAttribute("data-error");
-        output.setAttribute("aria-busy", "true");
-        output.textContent = "…";
         output.hidden = false;
         document.addEventListener("click", event => {
             if (!event.composedPath().includes(host)) close();
@@ -98,6 +108,22 @@
         }, { capture: true, signal });
         window.addEventListener("pagehide", close, { signal });
 
+        if (change !== undefined) {
+            if (!returning) {
+                button.setAttribute("aria-label", "Close XP");
+                button.title = "Close XP";
+            }
+            output.setAttribute("aria-busy", "false");
+            output.dataset.change = change > 0 ? "gain" : change < 0 ? "loss" : "zero";
+            output.textContent = (change > 0 ? "+" : "") + change + " XP";
+            output.setAttribute("aria-label", "Previous Topic: " + output.textContent);
+            const timer = setTimeout(close, 5000);
+            signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+            return;
+        }
+
+        output.setAttribute("aria-busy", "true");
+        output.textContent = "…";
         const read = new AbortController();
         signal.addEventListener("abort", () => read.abort(), { once: true });
         const timeout = setTimeout(() => read.abort(), 12000);
@@ -126,10 +152,26 @@
     let destination;
     let revision = 0;
     let returning = false;
+    function takeTopicXP() {
+        const key = "annotationcapture.topicXP";
+        try {
+            const value = sessionStorage.getItem(key);
+            if (!value) return;
+            sessionStorage.removeItem(key);
+            const { path, time, points } = JSON.parse(value);
+            const age = Date.now() - time;
+            if (path === location.pathname && path.startsWith("/tasks/") &&
+                age >= 0 && age < 60000 && Number.isSafeInteger(points)) return points;
+        } catch {
+            // A missing or unreadable handoff leaves the normal XP control unchanged.
+        }
+    }
+
     function showReturn(path) {
         // Only a task with an actual study route can become a return destination.
         destination = typeof path === "string" && study.test(path) ? path : null;
-        if (!destination) {
+        button.hidden = !destination;
+        if (!destination && !current) {
             host.remove();
             return;
         }
@@ -147,22 +189,26 @@
         }
     }
 
-    function render() {
+    function render(change) {
         const version = ++revision;
         returning = false;
         destination = null;
         close();
         host.remove();
         if (study.test(location.pathname)) {
-            button.setAttribute("aria-label", "Today's XP");
+            button.hidden = false;
             button.setAttribute("aria-controls", "today");
-            button.title = "Today's XP";
             document.body.append(host);
             remember();
+            if (change !== undefined) open(change);
         } else if (/^\/(?:login|logout)\/?$/.test(location.pathname)) {
             void chrome.storage.local.remove(lastTopic).catch(() => {});
         } else if (!/^\/learn\/?$/.test(location.pathname)) {
             returning = true;
+            if (change !== undefined) {
+                open(change);
+                showReturn(null);
+            }
             void chrome.storage.local.get(lastTopic).then(values => {
                 if (revision === version) showReturn(values[lastTopic]);
             }).catch(() => {});
@@ -185,5 +231,5 @@
     window.navigation?.addEventListener("currententrychange", event => {
         if (new URL(event.from.url).pathname !== location.pathname) render();
     });
-    render();
+    render(takeTopicXP());
 })();

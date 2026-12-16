@@ -66,6 +66,39 @@ export function installAcademyNextTopic(focusMode, newDocument) {
         return taskLink(`${root}/topics/${pending.topic?.id}/${pending.type.toLowerCase()}`);
     }
 
+    function settledXP() {
+        // The site's settled amount already includes bonuses, partial credit and penalties.
+        const lesson = window.studentLesson;
+        const review = window.studentReview;
+        if (lesson?.taskId === Number(task[1])) return lesson.lesson?.pointsAwarded;
+        if (review?.taskId === Number(task[1])) return review.pointsAwarded;
+
+        // Some pages only expose the result message. Never count the possible score.
+        const message = document.getElementById("finalScreen-pointsMessage")?.textContent
+            .replace(/\s+/g, " ").trim();
+        if (!message) return;
+        if (message === "No XP were awarded.") return 0;
+        const penalty = /^You've been assigned a penalty of (-\d+) XP\b/.exec(message);
+        if (penalty) return Number(penalty[1]);
+        const partial = /^You've been awarded (\d+) of the task's \d+ XP\.$/.exec(message);
+        if (partial) return Number(partial[1]);
+        const full = /^You've been awarded all of the task's (\d+) XP(?:, plus a bonus of (\d+) XP[^.]*)?\.$/.exec(message);
+        if (full) return Number(full[1]) + Number(full[2] ?? 0);
+    }
+
+    function passTopicXP(target) {
+        if (!/^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/.test(location.pathname)) return;
+        try {
+            const points = settledXP();
+            if (!Number.isSafeInteger(points)) return;
+            sessionStorage.setItem("annotationcapture.topicXP", JSON.stringify({
+                path: new URL(target).pathname, points, time: Date.now(),
+            }));
+        } catch {
+            // Storage restrictions must not block the site's next task.
+        }
+    }
+
     function mount() {
         const id = "annotationcapture-next-topic";
         const screen = document.getElementById("finalScreen");
@@ -135,8 +168,10 @@ export function installAcademyNextTopic(focusMode, newDocument) {
                 }
                 if (advancing !== request) return;
                 feedback.textContent = "Opening the next task…";
-                if (automatic) location.replace(target);
-                else location.assign(target);
+                if (automatic) {
+                    passTopicXP(target);
+                    location.replace(target);
+                } else location.assign(target);
             } catch {
                 if (advancing === request) restoreResult("Could not open the next task. Try again.");
             }
