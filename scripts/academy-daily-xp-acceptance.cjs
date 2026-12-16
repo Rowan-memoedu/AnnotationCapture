@@ -125,7 +125,48 @@ async function main() {
         await check("1203XP");
         assert.equal(reads, 8);
         assert.deepEqual(errors, []);
-        console.log("Daily XP passed: scope, docking, totals, outside click, keyboard, errors and reopening.");
+        const back = page.getByRole("button", { name: "Return to last Topic" });
+        const returnFrom = async (paths, target) => {
+            for (const path of paths) {
+                await page.goto(host + path);
+                await back.waitFor();
+                assert.equal(await toggle.count(), 0);
+                assert.equal(await back.textContent(), "");
+                const box = await back.boundingBox();
+                assert.equal(box.x + box.width, page.viewportSize().width);
+                assert.equal(await panel.count(), 1);
+            }
+            await page.screenshot({ path: path.join(evidence, "return.png") });
+            await back.click();
+            await page.waitForURL(host + target);
+            await toggle.waitFor();
+            assert.equal(await back.count(), 0);
+        };
+        await returnFrom(["/topics/70/review", "/topics/42", "/courses/8/outline"], lesson);
+        const review = "/tasks/9/topics/8/review";
+        await page.goto(host + review);
+        await toggle.waitFor();
+        await page.goto(host + "/learn/?tab=tasks");
+        assert.equal(await panel.count(), 0);
+        await returnFrom(["/topics/2?brushUp=true", "/topics/3"], review);
+        await page.evaluate(() => history.pushState({}, "", "/topics/52"));
+        await back.waitFor();
+        await page.evaluate(() => history.pushState({}, "", "/learn"));
+        assert.equal(await panel.count(), 0);
+        await page.evaluate(() => history.pushState({}, "", "/courses"));
+        await back.waitFor();
+        await back.press("Enter");
+        await page.waitForURL(host + review);
+        await toggle.waitFor();
+        await page.goto(host + "/logout");
+        await page.goto(host + "/topics/4");
+        await worker.evaluate(async () => {
+            if ((await chrome.storage.local.get("academyLastTopic")).academyLastTopic) throw Error("stale return");
+        });
+        assert.equal(await panel.count(), 0);
+        assert.equal(reads, 8);
+        assert.deepEqual(errors, []);
+        console.log("Daily XP and return passed: study, home, read-only chains, latest task, history, sign-out and XP requests.");
     } finally {
         await context.close();
     }
