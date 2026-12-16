@@ -85,25 +85,49 @@ internal static class ScreenFrame
         IntPtr target, int x, int y, int width, int height, IntPtr source, int left, int top, uint operation);
     [DllImport("gdi32.dll")] private static extern bool GdiFlush();
 
+    // GDI desktop pixels are opaque. Keep ordinary RGBA for single pixels,
+    // and store the number of extra copies (1..254) in the alpha byte of runs.
+    internal static unsafe int PackPixels(uint* source, uint* target, int count)
+    {
+        int written = 0;
+        for (int i = 0; i < count;)
+        {
+            uint bgra = source[i++];
+            int start = i;
+            while (i < count && source[i] == bgra && i - start < 254) i++;
+            uint alpha = i == start ? 255u : (uint)(i - start);
+            target[written++] = (alpha << 24) | ((bgra & 0x0000ff) << 16)
+                | (bgra & 0x00ff00) | ((bgra & 0xff0000) >> 16);
+        }
+        return written * 4;
+    }
+
+    private static IntPtr bitmap, bits;
+    private static Rectangle surface;
+
     private static unsafe void WriteFrame(Rectangle bounds, Stream output, byte[] frame)
     {
         var screen = GetDC(IntPtr.Zero);
         if (screen == IntPtr.Zero) throw new IOException("Cannot open the screen");
         var target = IntPtr.Zero;
-        var bitmap = IntPtr.Zero;
         var previous = IntPtr.Zero;
+        int length;
         try
         {
             target = CreateCompatibleDC(screen);
-            var info = new BitmapInfo {
-                Size = (uint)Marshal.SizeOf(typeof(BitmapInfo)),
-                Width = bounds.Width,
-                Height = -bounds.Height, // Top-down rows match ImageData.
-                Planes = 1,
-                Bits = 32,
-            };
-            IntPtr bits;
-            bitmap = CreateDIBSection(screen, ref info, 0, out bits, IntPtr.Zero, 0);
+            if (bitmap == IntPtr.Zero || surface != bounds)
+            {
+                if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+                var info = new BitmapInfo {
+                    Size = (uint)Marshal.SizeOf(typeof(BitmapInfo)),
+                    Width = bounds.Width,
+                    Height = -bounds.Height, // Top-down rows match ImageData.
+                    Planes = 1,
+                    Bits = 32,
+                };
+                bitmap = CreateDIBSection(screen, ref info, 0, out bits, IntPtr.Zero, 0);
+                surface = bounds;
+            }
             if (target == IntPtr.Zero || bitmap == IntPtr.Zero || bits == IntPtr.Zero)
                 throw new IOException("Cannot allocate the screen frame");
             previous = SelectObject(target, bitmap);
@@ -113,26 +137,16 @@ internal static class ScreenFrame
                 || !GdiFlush())
                 throw new IOException("Cannot read the screen frame");
             fixed (byte* pixels = frame)
-            {
-                var source = (uint*)bits;
-                var rgba = (uint*)pixels;
-                int pixelCount = frame.Length / 4;
-                for (int i = 0; i < pixelCount; i++)
-                {
-                    uint bgra = source[i];
-                    rgba[i] = 0xff000000 | ((bgra & 0x0000ff) << 16)
-                        | (bgra & 0x00ff00) | ((bgra & 0xff0000) >> 16);
-                }
-            }
+                length = PackPixels((uint*)bits, (uint*)pixels, frame.Length / 4);
         }
         finally
         {
             if (previous != IntPtr.Zero && previous != new IntPtr(-1)) SelectObject(target, previous);
-            if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
             if (target != IntPtr.Zero) DeleteDC(target);
             ReleaseDC(IntPtr.Zero, screen);
         }
-        output.Write(frame, 0, frame.Length);
+        output.Write(BitConverter.GetBytes(length), 0, 4);
+        output.Write(frame, 0, length);
         output.Flush();
     }
 
@@ -168,5 +182,6 @@ internal static class ScreenFrame
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+        finally { if (bitmap != IntPtr.Zero) DeleteObject(bitmap); }
     }
 }

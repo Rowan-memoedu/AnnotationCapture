@@ -5,7 +5,10 @@ export type ScreenFrame = {
     bounds: PixelRect;
     scaleFactor: number;
     pointer?: { x: number; y: number };
-} & ({ rgba: Uint8Array; width: number; height: number } | { png: string });
+} & (
+    | { rgba: Uint8Array; width: number; height: number; packed?: boolean }
+    | { png: string }
+);
 export type CaptureMode = "region" | "full" | "ocr";
 export type WebQuestionContext = {
     question: string;

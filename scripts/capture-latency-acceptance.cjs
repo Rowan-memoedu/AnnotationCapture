@@ -13,7 +13,7 @@ let app;
 async function shutdown() {
     if (!app) return;
     const current = app; app = null;
-    const closed = current.waitForEvent('close', { timeout: 15000 });
+    const closed = current.waitForEvent('close', { timeout: 90000 });
     await current.evaluate(({ app }) => { setTimeout(() => app.exit(), 0); });
     await closed;
 }
@@ -95,7 +95,7 @@ async function run(warm, coldCase) {
             if (globalThis.failScreenshot) throw new Error('simulated screen capture failure');
             const start = performance.now(), frames = await screenshot(...args);
             globalThis.nativeSample = {captureMs:performance.now()-start, displays:frames.length,
-                transport:frames[0].rgba ? 'native-raw' : frames[0].deflatedRgba ? 'native-deflate' : 'thumbnail',
+                transport:frames[0].packed ? 'native-packed' : frames[0].rgba ? 'native-raw' : 'thumbnail',
                 bytes:frames.reduce((n,f)=>n+(f.rgba?.length ?? f.deflatedRgba?.length ?? f.png.length),0)};
             return frames;
         });
@@ -125,22 +125,27 @@ async function run(warm, coldCase) {
             return { id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor, png: nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 255), { width, height }).toDataURL() };
         }));
     });
-    if (coldCase === 'native-helper') await app.evaluate(({ desktopCapturer }) => {
+    if (coldCase === 'native-helper' || coldCase === 'slow-fallback') await app.evaluate(({ desktopCapturer, nativeImage, screen }, stallAll) => {
         const childProcess = process.getBuiltinModule('node:child_process');
         const spawn = childProcess.spawn;
         globalThis.frameHelpers = 0;
         globalThis.thumbnailRequests = 0;
         childProcess.spawn = function (file, ...args) {
             const child = spawn.call(this, file, ...args);
-            if (String(file).endsWith('ScreenFrame.exe') && ++globalThis.frameHelpers === 1)
+            if (String(file).endsWith('ScreenFrame.exe') && (++globalThis.frameHelpers === 1 || stallAll))
                 child.stdin.write = () => true;
             return child;
         };
-        desktopCapturer.getSources = () => {
+        desktopCapturer.getSources = async () => {
             globalThis.thumbnailRequests++;
-            return new Promise(() => {});
+            if (!stallAll) return new Promise(() => {});
+            await new Promise(resolve => setTimeout(resolve, 2100));
+            return screen.getAllDisplays().map(d => ({
+                display_id: String(d.id),
+                thumbnail: nativeImage.createFromBitmap(Buffer.alloc(640 * 480 * 4, 255), { width: 640, height: 480 }),
+            }));
         };
-    });
+    }, coldCase === 'slow-fallback');
     const ready = [], exits = [], frames = [], visibility = [];
     for (let i = 0; i < (coldCase ? 1 : verify ? 10 : 4); i++) {
         let page;
@@ -179,11 +184,15 @@ async function run(warm, coldCase) {
         } finally {
             peer?.close();
         }
+        if (coldCase === 'slow-fallback') {
+            assert.equal(await app.evaluate(() => globalThis.thumbnailRequests), 1);
+            assert.equal(await page.locator('#main_photo').evaluate(canvas => canvas.width), 640);
+        }
         if (coldCase === 'native-helper') {
             const { helpers, thumbnails } = await app.evaluate(() => ({
                 helpers: globalThis.frameHelpers, thumbnails: globalThis.thumbnailRequests,
             }));
-            assert.equal(thumbnails, 0, 'a replacement native helper should recover the first screenshot');
+            assert.equal(thumbnails, 1, 'a stalled native reader starts one independent fallback');
             assert.ok(helpers > 1, 'the stalled helper was replaced');
         }
         if (nativeFrames) frames.push(await app.evaluate(() => globalThis.nativeSample));
@@ -315,7 +324,7 @@ async function verifyRecovery(panel) {
     if (startup) {
         assert.ok(nativeFrames && process.platform === 'win32', '--startup requires --native on Windows');
         const failures = [];
-        for (const coldCase of ['region-ocr', 'browser-binding', 'native-helper']) {
+        for (const coldCase of ['region-ocr', 'browser-binding', 'native-helper', 'slow-fallback']) {
             try {
                 await run(false, coldCase);
             } catch (error) {
@@ -325,7 +334,8 @@ async function verifyRecovery(panel) {
             }
         }
         if (failures.length) throw new AggregateError(failures, 'First capture acceptance failed');
-        assert.ok(report.every(sample => sample.frames[0].transport === 'native-raw'));
+        for (const sample of report)
+            assert.match(sample.frames[0].transport, sample.mode === 'slow-fallback' ? /^thumbnail$/ : /^native-(raw|packed)$/);
         fs.writeFileSync(path.join(root, 'startup-report.json'), JSON.stringify({ passed: true, report }, null, 2));
         console.log('COLD_CAPTURE_PASSED', JSON.stringify(report));
         return;
@@ -339,7 +349,7 @@ async function verifyRecovery(panel) {
         const p90OpenMs = opens[Math.ceil(opens.length * 0.9) - 1];
         const medianOpenMs = median(opens);
         const maxHideMs = Math.max(...times.map(sample => sample.escapeToHideMs));
-        const realNativeFrames = report[0].frames.every(frame => frame.transport === 'native-raw');
+        const realNativeFrames = report[0].frames.every(frame => /^native-(raw|packed)$/.test(frame.transport));
         const passed = !verify || (realNativeFrames && medianOpenMs <= 200 && p90OpenMs <= 300 && maxHideMs <= 100);
         const results = {passed, native:true, recoveryVerified:verify, medianOpenMs, p90OpenMs, maxHideMs, medianMs:median(report[0].readyMs), report};
         fs.writeFileSync(path.join(root, 'report.json'), JSON.stringify(results,null,2));

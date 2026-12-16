@@ -385,7 +385,14 @@ function toCanvas(canvas: HTMLCanvasElement, img: ImageData) {
     canvas.getContext("2d")!.putImageData(img, 0, 0);
 }
 
-async function setScreen(i: (typeof allScreens)[0]) {
+function sizeCaptureCanvas(w: number, h: number) {
+    mainCanvas.width = w;
+    mainCanvas.height = h;
+    fabricCanvas.setDimensions({ width: w, height: h });
+    setClipSize(w, h);
+}
+
+async function setScreen(i: (typeof allScreens)[0], prepared = false) {
     whiteboard?.invalidate();
     let _img = screenShotCache.get(i.id);
     if (!_img) {
@@ -395,24 +402,24 @@ async function setScreen(i: (typeof allScreens)[0]) {
     const img = _img;
     const w = img.width;
     const h = img.height;
-    mainCanvas.width = w;
-    mainCanvas.height = h;
-    fabricCanvas.setDimensions({ width: w, height: h });
-    setClipSize(w, h);
+    const matches =
+        prepared && mainCanvas.width === w && mainCanvas.height === h;
+    if (!matches) sizeCaptureCanvas(w, h);
     toCanvas(mainCanvas, img);
     whiteboard?.setPointer(i.pointer);
     finalRect = [0, 0, mainCanvas.width, mainCanvas.height];
-    if (记忆框选)
+    if (!prepared && 记忆框选)
         if (记忆框选值?.[i.id]?.[2]) {
             finalRect = 记忆框选值[i.id];
             rectSelect = true;
             finalRectFix();
         } // 记忆框选边不为0时
-    drawClipRect();
+    if (!prepared) drawClipRect();
     nowScreenId = i.id;
 
     if (w < window.innerWidth || h < window.innerHeight)
         document.body.classList.add("editor_bg");
+    return matches;
 }
 
 function setEditorP(zoom: number, x: number, y: number) {
@@ -4373,22 +4380,38 @@ async function initializeCapture(
     mode: CaptureMode = "region",
 ) {
     entryMode = mode;
+    const nowScreen = displays.find((i) => i.id === mainId) || displays[0];
+    const prepare = !imgBuffer && process.platform === "win32";
+    const prepareTools = async () => {
+        const config = await invoke("captureConfig");
+        formulaInk?.setFont(config.formulaFont);
+        inkSelection?.setRule(config.lassoRule);
+        captureOptions = config;
+        sessionChanges = {};
+        freeColor = config.penColor;
+        shapePro.free = {
+            ...shapePro.free,
+            sc: config.penColor,
+            sw: config.penWidth,
+        };
+        showAnnotationMagnifier = config.showMagnifier;
+        if (prepare) {
+            sizeCaptureCanvas(
+                Math.round(nowScreen.size.width * nowScreen.scaleFactor),
+                Math.round(nowScreen.size.height * nowScreen.scaleFactor),
+            );
+            // Allocate the backing store while the screen is being read.
+            mainCanvasContext.putImageData(new ImageData(1, 1), 0, 0);
+            zoomW = nowScreen.size.width;
+            ratio = nowScreen.scaleFactor;
+            initializeCaptureTools();
+        }
+        return config;
+    };
     const [config, wx] = await Promise.all([
-        invoke("captureConfig"),
+        prepareTools(),
         screenShots(displays, imgBuffer),
     ]);
-    formulaInk?.setFont(config.formulaFont);
-    inkSelection?.setRule(config.lassoRule);
-    captureOptions = config;
-    sessionChanges = {};
-    freeColor = config.penColor;
-    shapePro.free = {
-        ...shapePro.free,
-        sc: config.penColor,
-        sw: config.penWidth,
-    };
-    showAnnotationMagnifier = config.showMagnifier;
-    setActiveTool(selectedTool);
     allScreens = wx.screen;
     const i = getNowScreen(mainId);
     if (!i) throw new Error("无法获取屏幕图像");
@@ -4397,8 +4420,8 @@ async function initializeCapture(
         w.rect.y -= i.bounds?.y ?? 0;
         return w;
     });
-    await setScreen(i);
-    const nowScreen = displays.find((i) => i.id === mainId) || displays[0]; // 非截屏，是屏幕
+    const matches = await setScreen(i, prepare);
+    const prepared = matches && i.scaleFactor === ratio && i.id === mainId;
     const xy = { x: 0, y: 0 };
     if (wx.type === "normal") {
         zoomW = i.size.width;
@@ -4425,7 +4448,7 @@ async function initializeCapture(
             zoomW = i.size.width;
             ratio = devicePixelRatio;
         }
-    setEditorP(1 / ratio, 0, 0);
+    if (!prepared) initializeCaptureTools();
 
     document.body.style.opacity = "";
 
@@ -4479,26 +4502,28 @@ async function initializeCapture(
         screensEl.el.style.display = "none";
     }
 
-    setDefaultAction("no");
-    finalRect = [0, 0, mainCanvas.width, mainCanvas.height];
-    rectSelect = entryMode === "full";
-    if (entryMode === "full") setEditType("draw", "free");
-    else setEditType("select", "rect");
-
     getWin();
-
-    drawClipRect();
     setTimeout(() => {
         whBar(finalRect);
     }, 0);
-    rightKey = false;
-    changeRightBar(false);
     document.body.dataset.acReady = "true";
     if (entryMode === "full") hideStationaryCursor();
     renderSend("clip_show", []);
     setTimeout(() => {
         void whiteboard?.initialize(config, entryMode === "full");
     }, 0);
+}
+
+function initializeCaptureTools() {
+    setDefaultAction("no");
+    finalRect = [0, 0, mainCanvas.width, mainCanvas.height];
+    rectSelect = entryMode === "full";
+    setEditorP(1 / ratio, 0, 0);
+    if (entryMode === "full") setEditType("draw", "free");
+    else setEditType("select", "rect");
+    drawClipRect();
+    rightKey = false;
+    changeRightBar(false);
 }
 
 renderOn("clip_stop_long", () => stopLong());
@@ -5061,7 +5086,9 @@ pointCenter.style.top = `${((colorSize - 1) / 2) * colorISize}px`;
 
 if (!store.get("鼠标跟随栏.显示")) mouseBarEl.style({ display: "none" });
 // 鼠标跟随栏
-const mainCanvasContext = mainCanvas.getContext("2d")!;
+const mainCanvasContext = mainCanvas.getContext("2d", {
+    willReadFrequently: process.platform === "win32",
+})!;
 
 // 复制坐标
 mouseBarXy.on("click", () => {

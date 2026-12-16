@@ -25,6 +25,7 @@ import minimist from "minimist";
 import {
     type CaptureMode,
     type OutputFormat,
+    type ScreenFrame,
     type WebAnswerLog,
     webAnswerImageBoxes,
     webAnswerModes,
@@ -48,7 +49,7 @@ import { derivationSuffix } from "./derivationCompletion";
 import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { watchGraspWindow, yieldGraspShortcut } from "./graspShortcut";
-import { prepareFrameReader } from "./nativeFrames";
+import { prepareFrameReader, withFrameFallback } from "./nativeFrames";
 import { clipboardDigest, ResultClipboard } from "./resultClipboard";
 import { screenshotSource } from "./screenshotSource";
 import {
@@ -896,65 +897,79 @@ async function takeScreenshots() {
                     : undefined,
         };
     }
-    if (process.platform === "win32") {
-        const timeout = captureUnderMemoryPressure() ? 3000 : undefined;
-        const frames = await Promise.allSettled(
+    async function nativeFrames(signal: AbortSignal) {
+        const timeout = constrained ? 3000 : undefined;
+        return Promise.all(
             displays.map(async (d) => {
                 const rect = screen.dipToScreenRect(null, d.bounds);
                 const reader = frameReader(d.id);
-                const rgba = await reader.read(rect, timeout).catch(() => {
-                    // Restart the native helper before waiting on desktopCapturer.
-                    reader.stop();
-                    return frameReader(d.id).read(rect, timeout);
-                });
+                const rgba = await reader
+                    .read(rect, timeout, signal)
+                    .catch(() => {
+                        signal.throwIfAborted();
+                        reader.stop();
+                        return frameReader(d.id).read(rect, timeout, signal);
+                    });
                 return {
                     ...frameInfo(d),
                     width: rect.width,
                     height: rect.height,
                     rgba,
+                    packed: rgba.length < rect.width * rect.height * 4,
                 };
             }),
         );
-        if (frames.every((frame) => frame.status === "fulfilled"))
-            return frames.map((frame) => frame.value);
-        // Remote sessions and secure desktops may not offer a readable GDI surface.
     }
-    const width = Math.max(
-        ...displays.map((d) => Math.round(d.size.width * d.scaleFactor)),
-    );
-    const height = Math.max(
-        ...displays.map((d) => Math.round(d.size.height * d.scaleFactor)),
-    );
-    // Request the first frame so macOS can present its system consent dialog.
-    const sources = await desktopCapturer
-        .getSources({
-            types: ["screen"],
-            thumbnailSize: { width, height },
-        })
-        .catch((error) => {
-            if (
-                process.platform === "darwin" &&
-                systemPreferences.getMediaAccessStatus("screen") === "denied"
-            )
-                return [];
-            throw error;
-        });
-    if (
-        process.platform === "darwin" &&
-        systemPreferences.getMediaAccessStatus("screen") === "denied"
-    )
-        throw Error(
-            "请在 macOS 系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 AnnotationCapture 录制屏幕，然后重新打开应用。",
+    const constrained =
+        process.platform === "win32" && captureUnderMemoryPressure();
+    if (process.platform === "win32")
+        return withFrameFallback<ScreenFrame[]>(
+            nativeFrames,
+            desktopFrames,
+            constrained ? 3000 : undefined,
         );
-    return displays.map((d) => {
-        const source = screenshotSource(d.id, displays.length, sources);
-        if (!source || source.thumbnail.isEmpty())
-            throw new Error("无法获取屏幕图像");
-        return {
-            ...frameInfo(d),
-            png: source.thumbnail.toDataURL(),
-        };
-    });
+    return desktopFrames();
+
+    async function desktopFrames(signal?: AbortSignal) {
+        const width = Math.max(
+            ...displays.map((d) => Math.round(d.size.width * d.scaleFactor)),
+        );
+        const height = Math.max(
+            ...displays.map((d) => Math.round(d.size.height * d.scaleFactor)),
+        );
+        // Request the first frame so macOS can present its system consent dialog.
+        const sources = await desktopCapturer
+            .getSources({
+                types: ["screen"],
+                thumbnailSize: { width, height },
+            })
+            .catch((error) => {
+                if (
+                    process.platform === "darwin" &&
+                    systemPreferences.getMediaAccessStatus("screen") ===
+                        "denied"
+                )
+                    return [];
+                throw error;
+            });
+        if (
+            process.platform === "darwin" &&
+            systemPreferences.getMediaAccessStatus("screen") === "denied"
+        )
+            throw Error(
+                "请在 macOS 系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 AnnotationCapture 录制屏幕，然后重新打开应用。",
+            );
+        signal?.throwIfAborted();
+        return displays.map((d) => {
+            const source = screenshotSource(d.id, displays.length, sources);
+            if (!source || source.thumbnail.isEmpty())
+                throw new Error("无法获取屏幕图像");
+            return {
+                ...frameInfo(d),
+                png: source.thumbnail.toDataURL(),
+            };
+        });
+    }
 }
 handle("screenshots", async () => {
     const opening = captureOpening;

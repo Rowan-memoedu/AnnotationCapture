@@ -1,11 +1,18 @@
 import type { Display } from "electron";
 import type { ScreenFrame } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
+import { unpackPixels } from "./unpackPixels";
 
 const { nativeImage } = require("electron") as typeof import("electron");
 function framePixels(shot: Extract<ScreenFrame, { rgba: Uint8Array }>) {
     const expected = shot.width * shot.height * 4;
     const raw = shot.rgba;
+    if (shot.packed)
+        return new ImageData(
+            unpackPixels(raw, expected / 4),
+            shot.width,
+            shot.height,
+        );
     if (raw.length !== expected) throw new Error("Incomplete screen frame");
     return new ImageData(
         new Uint8ClampedArray(
