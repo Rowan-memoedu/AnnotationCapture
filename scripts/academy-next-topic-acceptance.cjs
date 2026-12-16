@@ -159,7 +159,10 @@ async function main() {
             await page.screenshot({ path: path.join(profile, "..", "loss.png") });
         }
         await page.getByRole("button", { name: "Close XP" }).click();
+        assert.equal(await worker.evaluate(async () =>
+            (await chrome.storage.local.get("academyDailyXP")).academyDailyXP?.value), "149XP");
         await page.getByRole("button", { name: "Today's XP" }).click();
+        await panel.locator('output[aria-busy=false]').waitFor();
         await output.getByText("149XP", { exact: true }).waitFor();
         assert.equal(await output.getAttribute("data-change"), null);
         assert.equal(reads, 2);

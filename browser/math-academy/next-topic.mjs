@@ -2,6 +2,30 @@ export function installAcademyNextTopic(focusMode, newDocument) {
     const task = /^\/tasks\/(\d+)\/(?:topics\/\d+\/[a-z-]+|multisteps\/\d+|tests\/\d+\/completed)\/?$/
         .exec(location.pathname);
     if (!task) return;
+    // MA binds this method when it creates the help menu on hover. Keep its
+    // question-specific event, but let the extension select the destination tab.
+    function installBrushUp() {
+        if (typeof HelpMenu === "undefined") return;
+        const original = HelpMenu.prototype.onMouseDownReviewTopic;
+        const installed = Symbol.for("AnnotationCapture.MathAcademy.brushUp");
+        if (typeof original !== "function" || original[installed]) return;
+        function brushUp(event) {
+            if (this.taskType !== "Review" || !event?.isTrusted || event.button !== 0 ||
+                event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+                this.reviewTopicItem.dispatchEvent(new Event("annotationcapture-brush-up", {
+                    bubbles: true, cancelable: true,
+                }))) return original.call(this, event);
+            this.hide();
+            return TaskEvent.postSync(this.context.type, "onReferenceTopic", this.context.id);
+        }
+        brushUp[installed] = true;
+        HelpMenu.prototype.onMouseDownReviewTopic = brushUp;
+    }
+    if (/\/topics\/\d+\/review\/?$/.test(location.pathname)) {
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", installBrushUp, { once: true });
+        } else installBrushUp();
+    }
     const controller = Symbol.for("AnnotationCapture.MathAcademy.nextTopic");
     if (window[controller]) {
         window[controller](focusMode, newDocument);
@@ -44,6 +68,8 @@ export function installAcademyNextTopic(focusMode, newDocument) {
     async function nextTaskLink() {
         const home = document.createElement("template");
         home.innerHTML = await (await read("/learn")).text();
+        const today = home.content.querySelector("#dailyGoalPoints")?.textContent;
+        if (today) document.dispatchEvent(new CustomEvent("annotationcapture-today-xp", { detail: today }));
         const list = home.content.querySelector("#incompleteTasks");
         if (!list) throw Error("Missing Math Academy task list");
 

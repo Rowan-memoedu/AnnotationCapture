@@ -60,7 +60,7 @@
                 white-space: nowrap;
                 font-variant-numeric: tabular-nums;
             }
-            output[aria-busy=true] { color: #606060; }
+            output[data-loading] { color: #606060; }
             output[data-change] { color: #606060; font-weight: bold; }
             output[data-change=gain] { color: green; }
             output[data-error], output[data-change=loss] { color: #b3261e; }
@@ -72,13 +72,74 @@
     const button = root.querySelector("button");
     const output = root.querySelector("output");
 
+    const cacheKey = "academyDailyXP";
+    const shareCache = !chrome.extension.inIncognitoContext;
+    let cached;
+    let pending;
     let current;
+    const today = () => new Date().toDateString();
+    const cachedXP = () => cached?.day === today() ? cached.value : undefined;
+
+    function showXP(value) {
+        output.removeAttribute("data-loading");
+        output.removeAttribute("data-error");
+        if (output.textContent !== value) output.textContent = value;
+    }
+
+    function acceptCache(entry) {
+        if (entry && (entry.day !== today() || !/^\d+XP$/.test(entry.value) ||
+            !Number.isFinite(entry.time) || entry.time < (cached?.time ?? 0))) return;
+        cached = entry;
+        if (current && !output.hasAttribute("data-change") && cachedXP()) showXP(cached.value);
+    }
+
+    function savePoints(text, time = Date.now()) {
+        const earned = /^(\d{1,3}(?:,\d{3})*|\d+)(?:\s*\/\s*[\d,]+)?\s*XP$/i.exec(text?.trim())?.[1];
+        if (!earned || new Date(time).toDateString() !== today()) return false;
+        if (time < (cached?.time ?? 0)) return true;
+        const entry = { day: today(), time, value: earned.replaceAll(",", "") + "XP" };
+        acceptCache(entry);
+        if (shareCache) void chrome.storage.local.set({ [cacheKey]: entry }).catch(() => {});
+        return true;
+    }
+
+    async function refreshXP(request) {
+        const timeout = setTimeout(() => request.controller.abort(), 12000);
+        try {
+            const response = await fetch("/learn", {
+                mode: "same-origin", redirect: "error", cache: "no-store", signal: request.controller.signal,
+            });
+            if (response.status !== 200) return false;
+            const home = document.createElement("template");
+            home.innerHTML = await response.text();
+            if (request.controller.signal.aborted) return false;
+            return savePoints(home.content.querySelector("#dailyGoalPoints")?.textContent, request.time);
+        } catch {
+            return false;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    function prepareXP() {
+        if (pending && (!pending.done || Date.now() - pending.time < 3000)) return pending;
+        pending = { time: Date.now(), controller: new AbortController() };
+        const read = pending;
+        read.result = refreshXP(read).then(ok => {
+            read.done = true;
+            if (!ok && pending === read) pending = undefined;
+            return ok;
+        });
+        return pending;
+    }
+
     function close() {
         current?.abort();
         current = undefined;
         output.hidden = true;
         output.textContent = "";
         output.removeAttribute("data-change");
+        output.removeAttribute("data-loading");
         output.removeAttribute("aria-label");
         if (returning) {
             if (!destination) host.remove();
@@ -123,30 +184,22 @@
         }
 
         output.setAttribute("aria-busy", "true");
-        output.textContent = "…";
-        const read = new AbortController();
-        signal.addEventListener("abort", () => read.abort(), { once: true });
-        const timeout = setTimeout(() => read.abort(), 12000);
-        try {
-            const response = await fetch("/learn", {
-                mode: "same-origin", redirect: "error", cache: "no-store", signal: read.signal,
-            });
-            if (response.status !== 200) throw Error();
-            const home = document.createElement("template");
-            home.innerHTML = await response.text();
-            const points = home.content.querySelector("#dailyGoalPoints")?.textContent.trim();
-            const earned = /^(\d{1,3}(?:,\d{3})*|\d+)(?:\s*\/\s*[\d,]+)?\s*XP$/i.exec(points)?.[1];
-            if (!earned) throw Error();
-            if (current === request) output.textContent = earned.replaceAll(",", "") + "XP";
-        } catch {
-            if (current === request) {
-                output.setAttribute("data-error", "");
-                output.textContent = "XP unavailable";
-            }
-        } finally {
-            clearTimeout(timeout);
-            if (current === request) output.setAttribute("aria-busy", "false");
+        if (cachedXP()) showXP(cached.value);
+        else {
+            output.setAttribute("data-loading", "");
+            output.textContent = "…";
         }
+        const read = prepareXP();
+        pending = undefined;
+        signal.addEventListener("abort", () => read.controller.abort(), { once: true });
+        const ok = await read.result;
+        if (current !== request) return;
+        if (!ok && !cachedXP()) {
+            output.removeAttribute("data-loading");
+            output.setAttribute("data-error", "");
+            output.textContent = "XP unavailable";
+        }
+        output.setAttribute("aria-busy", "false");
     }
 
     let destination;
@@ -191,6 +244,8 @@
 
     function render(change) {
         const version = ++revision;
+        pending?.controller.abort();
+        pending = undefined;
         returning = false;
         destination = null;
         close();
@@ -200,10 +255,16 @@
             button.setAttribute("aria-controls", "today");
             document.body.append(host);
             remember();
+            if (shareCache) void chrome.storage.local.get(cacheKey).then(values => {
+                if (version === revision && values[cacheKey]) acceptCache(values[cacheKey]);
+            }).catch(() => {});
             if (change !== undefined) open(change);
         } else if (/^\/(?:login|logout)\/?$/.test(location.pathname)) {
-            void chrome.storage.local.remove(lastTopic).catch(() => {});
-        } else if (!/^\/learn\/?$/.test(location.pathname)) {
+            cached = undefined;
+            void chrome.storage.local.remove(shareCache ? [lastTopic, cacheKey] : lastTopic).catch(() => {});
+        } else if (/^\/learn\/?$/.test(location.pathname)) {
+            savePoints(document.getElementById("dailyGoalPoints")?.textContent);
+        } else {
             returning = true;
             if (change !== undefined) {
                 open(change);
@@ -216,14 +277,43 @@
     }
 
     chrome.storage.onChanged.addListener((changes, area) => {
+        if (shareCache && area === "local" && changes[cacheKey]) {
+            const entry = changes[cacheKey].newValue;
+            if (!entry) {
+                pending?.controller.abort();
+                pending = undefined;
+                if (current && !output.hasAttribute("data-change")) close();
+            }
+            acceptCache(entry);
+        }
         if (area === "local" && changes[lastTopic] && returning) {
             revision++;
             showReturn(changes[lastTopic].newValue);
         }
     });
-    button.addEventListener("click", () => {
-        if (destination) location.assign(location.origin + destination);
-        else if (current) close();
+    button.addEventListener("pointerenter", () => {
+        if (!current && !returning && study.test(location.pathname)) prepareXP();
+    });
+    document.addEventListener("annotationcapture-today-xp", event => {
+        if (typeof event.detail === "string" && study.test(location.pathname)) savePoints(event.detail);
+    });
+    document.addEventListener("annotationcapture-brush-up", event => {
+        if (event.target.id !== "helpMenu-reviewTopic" || !navigator.userActivation.isActive ||
+            !chrome.runtime.id || !/^\/tasks\/\d+\/topics\/\d+\/review\/?$/.test(location.pathname)) return;
+        void chrome.runtime.sendMessage("academy-brush-up").catch(() => {});
+        event.preventDefault();
+    });
+    button.addEventListener("click", async () => {
+        if (destination) {
+            button.disabled = true;
+            try {
+                await chrome.runtime.sendMessage("academy-return-topic");
+            } catch {
+                // Keep the read-only page intact if the extension was reloaded.
+            } finally {
+                button.disabled = false;
+            }
+        } else if (current) close();
         else open();
     });
     document.addEventListener("visibilitychange", remember);

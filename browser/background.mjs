@@ -239,10 +239,49 @@ function installInOpenTabs(matches, install) {
     )).catch(() => {});
 }
 
-chrome.runtime.onMessage.addListener((message, sender) => {
-    if (message !== "academy-task-document" || sender.frameId !== 0 ||
-        !sender.documentId || !sender.tab) return;
-    void installNextTopic({ id: sender.tab.id, url: sender.url }, sender.documentId).catch(() => {});
+async function switchTopicTab(sender, brushUp) {
+    const source = sender.tab;
+    const from = new URL(sender.url);
+    let path;
+    if (brushUp) {
+        const review = /^\/tasks\/\d+\/topics\/(\d+)\/review\/?$/.exec(from.pathname);
+        if (!review) return false;
+        path = "/topics/" + review[1];
+        await chrome.storage.local.set({ academyLastTopic: from.pathname });
+    } else {
+        path = (await chrome.storage.local.get("academyLastTopic")).academyLastTopic;
+        if (typeof path !== "string" || !/^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/.test(path)) return false;
+    }
+    const target = path.replace(/\/$/, "");
+    const tabs = await chrome.tabs.query({ url: siteMatches });
+    const matches = tabs.filter(tab => {
+        if (tab.id === source.id || tab.incognito !== source.incognito) return false;
+        const url = tab.pendingUrl || tab.url;
+        return siteAdapter(url) && new URL(url).pathname.replace(/\/$/, "") === target;
+    });
+    const existing = matches.find(tab => tab.windowId === source.windowId) ?? matches[0];
+    if (existing) {
+        await chrome.tabs.update(existing.id, { active: true });
+        if (existing.windowId !== source.windowId) {
+            await chrome.windows.update(existing.windowId, { focused: true });
+        }
+    } else {
+        await chrome.tabs.create({
+            windowId: source.windowId, active: true, url: from.origin + path,
+        });
+    }
+    return true;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (sender.frameId !== 0 || !sender.documentId || !sender.tab || !siteAdapter(sender.url)) return;
+    if (message === "academy-return-topic" || message === "academy-brush-up") {
+        switchTopicTab(sender, message === "academy-brush-up").then(respond, () => respond(false));
+        return true;
+    }
+    if (message === "academy-task-document") {
+        void installNextTopic({ id: sender.tab.id, url: sender.url }, sender.documentId).catch(() => {});
+    }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.academyFocusMode) return;
