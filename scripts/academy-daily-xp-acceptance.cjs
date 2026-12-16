@@ -218,13 +218,28 @@ async function main() {
         };
         await returnFrom(["/topics/70/review", "/topics/42", "/courses/8/outline"], lesson);
         const review = "/tasks/9/topics/8/review";
+        // A teacher tab can share extension storage with a student's active task.
+        const teacher = await context.newPage();
+        await teacher.goto("https://mathacademy.com/students/7/settings/course");
+        const teacherPanel = teacher.locator("#annotationcapture-daily-xp");
+        assert.equal(await worker.evaluate(async () =>
+            (await chrome.storage.local.get("academyLastTopic")).academyLastTopic), lesson);
+        assert.equal(await teacherPanel.count(), 0);
         await page.goto(host + review);
         await toggle.waitFor();
+        await page.goto(host + "/students");
+        assert.equal(await worker.evaluate(async () =>
+            (await chrome.storage.local.get("academyLastTopic")).academyLastTopic), review);
+        assert.equal(await teacherPanel.count(), 0);
+        assert.equal(await panel.count(), 0);
+        await teacher.close();
         await page.goto(host + "/learn/?tab=tasks");
         assert.equal(await panel.count(), 0);
         await returnFrom(["/topics/2?brushUp=true", "/topics/3"], review);
         await page.evaluate(() => history.pushState({}, "", "/topics/52"));
         await back.waitFor();
+        await page.evaluate(() => history.pushState({}, "", "/students/7/activity"));
+        assert.equal(await panel.count(), 0);
         await page.evaluate(() => history.pushState({}, "", "/learn"));
         assert.equal(await panel.count(), 0);
         await page.evaluate(() => history.pushState({}, "", "/courses"));

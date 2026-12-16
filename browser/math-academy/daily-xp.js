@@ -1,5 +1,6 @@
 (() => {
     const study = /^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/;
+    const returnPage = /^\/(?:topics\/\d+(?:\/(?:lesson|listen|review))?|courses(?:\/\d+(?:\/outline)?)?)\/?$/;
     const lastTopic = "academyLastTopic";
 
     const id = "annotationcapture-daily-xp";
@@ -264,15 +265,16 @@
             void chrome.storage.local.remove(shareCache ? [lastTopic, cacheKey] : lastTopic).catch(() => {});
         } else if (/^\/learn\/?$/.test(location.pathname)) {
             savePoints(document.getElementById("dailyGoalPoints")?.textContent);
-        } else {
+        } else if (returnPage.test(location.pathname)) {
             returning = true;
-            if (change !== undefined) {
-                open(change);
-                showReturn(null);
-            }
             void chrome.storage.local.get(lastTopic).then(values => {
                 if (revision === version) showReturn(values[lastTopic]);
             }).catch(() => {});
+        } else if (change !== undefined) {
+            // A task such as a quiz can receive the XP popup without a return button.
+            returning = true;
+            open(change);
+            showReturn(null);
         }
     }
 
@@ -286,7 +288,7 @@
             }
             acceptCache(entry);
         }
-        if (area === "local" && changes[lastTopic] && returning) {
+        if (area === "local" && changes[lastTopic] && returning && returnPage.test(location.pathname)) {
             revision++;
             showReturn(changes[lastTopic].newValue);
         }
