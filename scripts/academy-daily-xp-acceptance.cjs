@@ -8,6 +8,26 @@ const extension = path.resolve(process.env.ANNOTATION_EXTENSION_SOURCE || "brows
 const evidence = process.env.ANNOTATION_EVIDENCE;
 const host = "https://www.mathacademy.com";
 const lesson = "/tasks/1/topics/2/lesson";
+const reviewHelp = `
+    <div class="questionWidget-helpButton">?</div>
+    <script>
+        const events = [];
+        const TaskEvent = { postSync: async (...args) => events.push(args) };
+        class HelpMenu {
+            taskType = "Review";
+            context = { type: "question", id: 67 };
+            show() {
+                this.reviewTopicItem = document.createElement("div");
+                this.reviewTopicItem.id = "helpMenu-reviewTopic";
+                this.reviewTopicItem.textContent = "Review topic to brush up";
+                this.reviewTopicItem.onmousedown = this.onMouseDownReviewTopic.bind(this);
+                document.body.append(this.reviewTopicItem);
+            }
+            hide() { this.reviewTopicItem.remove(); }
+            onMouseDownReviewTopic() { events.push("original"); }
+        }
+        document.querySelector(".questionWidget-helpButton").onmouseover = () => new HelpMenu().show();
+    </script>`;
 const points = value => `<table><tr><td id="dailyGoalPoints">
     ${value}
 </td></tr></table><div class="taskPoints">999 XP</div>`;
@@ -41,12 +61,14 @@ async function main() {
             }
             return route.fulfill({ contentType: "text/html", body:
                 '<style>button{display:none}body{height:200vh}</style>' +
-                '<input id="answer" placeholder="Answer"><a href="#next">Continue</a>' });
+                '<input id="answer" placeholder="Answer"><a href="#next">Continue</a>' +
+                (url.pathname.match(/\/review\/?$/) ? reviewHelp : "") });
         });
         const panel = page.locator("#annotationcapture-daily-xp");
         const toggle = page.getByRole("button", { name: "Today's XP" });
         const output = panel.locator("output");
-        const check = async text => {
+        const check = async (text, busy = false) => {
+            await panel.locator('output[aria-busy="' + busy + '"]').waitFor();
             await output.getByText(text, { exact: true }).waitFor();
             assert.equal(await output.textContent(), text);
             assert.equal(await toggle.getAttribute("aria-expanded"), "true");
@@ -84,8 +106,12 @@ async function main() {
         await assertDocked();
         await page.screenshot({ path: path.join(evidence, "closed.png") });
         home = { body: points("42/30 XP") };
+        const startHover = page.waitForRequest(host + "/learn");
+        await toggle.hover();
+        await startHover;
         await toggle.click();
         await check("42XP");
+        assert.equal(reads, 1, "Hover and click share the same read");
         await page.screenshot({ path: path.join(evidence, "open.png") });
         await output.click();
         await check("42XP");
@@ -101,7 +127,7 @@ async function main() {
             { body: "<div>123 XP</div>" }, { status: 302, headers: { location: "/login" } }]) {
             home = reply;
             await toggle.click();
-            await check("XP unavailable");
+            await check("0XP");
             await toggle.click();
             await closed();
         }
@@ -112,7 +138,7 @@ async function main() {
         try {
             await toggle.click();
             await started;
-            await check("…");
+            await check("0XP", true);
             await page.locator("#answer").click();
             await closed();
             pending = undefined;
@@ -124,8 +150,57 @@ async function main() {
         }
         await check("1203XP");
         assert.equal(reads, 8);
+        await toggle.click();
+        await page.reload();
+        await toggle.waitFor();
+        pending = new Promise(resolve => { release = resolve; });
+        try {
+            await toggle.click();
+            await check("1203XP", true);
+            await output.evaluate(el => {
+                window.firstText = el.firstChild;
+            });
+        } finally {
+            pending = undefined;
+            release();
+        }
+        await check("1203XP");
+        assert.ok(await output.evaluate(el => el.firstChild === window.firstText), "Unchanged XP keeps its text node");
+        await toggle.click();
+        home = { body: points("1199/100 XP") };
+        await toggle.click();
+        await check("1199XP");
+        await toggle.click();
+        assert.equal(reads, 10);
         assert.deepEqual(errors, []);
         const back = page.getByRole("button", { name: "Return to last Topic" });
+        const checkActive = async url => {
+            const active = await worker.evaluate(async expected => {
+                let current;
+                for (let attempt = 0; attempt < 100; attempt++) {
+                    current = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url;
+                    if (current === expected) break;
+                    await new Promise(resolve => setTimeout(resolve, 30));
+                }
+                return current;
+            }, url);
+            assert.equal(active, url);
+        };
+        const returnInNewTab = async (target, keyboard = false) => {
+            const original = page.url();
+            await page.locator("#answer").fill("reading position");
+            const created = context.waitForEvent("page", { timeout: 6000 });
+            if (keyboard) await back.press("Enter");
+            else await back.click();
+            const studyTab = await created;
+            await studyTab.waitForURL(host + target, { timeout: 6000 });
+            await studyTab.getByRole("button", { name: "Today's XP" }).waitFor();
+            await checkActive(host + target);
+            assert.equal(page.url(), original);
+            assert.equal(await page.locator("#answer").inputValue(), "reading position");
+            assert.equal(context.pages().length, 2);
+            return studyTab;
+        };
         const returnFrom = async (paths, target) => {
             for (const path of paths) {
                 await page.goto(host + path);
@@ -137,10 +212,9 @@ async function main() {
                 assert.equal(await panel.count(), 1);
             }
             await page.screenshot({ path: path.join(evidence, "return.png") });
-            await back.click();
-            await page.waitForURL(host + target);
-            await toggle.waitFor();
-            assert.equal(await back.count(), 0);
+            const studyTab = await returnInNewTab(target);
+            await studyTab.close();
+            await page.bringToFront();
         };
         await returnFrom(["/topics/70/review", "/topics/42", "/courses/8/outline"], lesson);
         const review = "/tasks/9/topics/8/review";
@@ -155,18 +229,72 @@ async function main() {
         assert.equal(await panel.count(), 0);
         await page.evaluate(() => history.pushState({}, "", "/courses"));
         await back.waitFor();
-        await back.press("Enter");
-        await page.waitForURL(host + review);
-        await toggle.waitFor();
+        const studyTab = await returnInNewTab(review, true);
+        const actual = "https://mathacademy.com" + review + "/?resume=1#step3";
+        await studyTab.goto(actual);
+        await studyTab.locator("#answer").fill("unfinished answer");
+        await page.bringToFront();
+        await page.goto(host + "/topics/8?brushUp=true");
+        await back.waitFor();
+        await page.locator("#answer").fill("notes");
+        await page.evaluate(() => scrollTo(0, 170));
+        await back.click();
+        await checkActive(actual);
+        assert.equal(context.pages().length, 2);
+        assert.equal(studyTab.url(), actual);
+        assert.equal(await studyTab.locator("#answer").inputValue(), "unfinished answer");
+        assert.equal(page.url(), host + "/topics/8?brushUp=true");
+        assert.equal(await page.locator("#answer").inputValue(), "notes");
+        assert.equal(await page.evaluate(() => scrollY), 170);
+        const brushUp = async () => {
+            await studyTab.locator(".questionWidget-helpButton").hover();
+            await studyTab.locator("#helpMenu-reviewTopic").click();
+            await studyTab.locator("#helpMenu-reviewTopic").waitFor({ state: "detached", timeout: 3000 });
+        };
+        await brushUp();
+        await checkActive(host + "/topics/8?brushUp=true");
+        assert.equal(context.pages().length, 2);
+        assert.equal(await page.locator("#answer").inputValue(), "notes");
+        assert.equal(await page.evaluate(() => scrollY), 170);
+        await back.click();
+        await checkActive(actual);
+        await page.goto(host + "/topics/80");
+        await studyTab.bringToFront();
+        const created = context.waitForEvent("page", { timeout: 6000 });
+        await brushUp();
+        const reading = await created;
+        const readonly = "https://mathacademy.com/topics/8";
+        await reading.waitForURL(readonly, { timeout: 6000 });
+        await checkActive(readonly);
+        assert.equal(context.pages().length, 3);
+        assert.equal(page.url(), host + "/topics/80");
+        assert.equal(studyTab.url(), actual);
+        assert.equal(await studyTab.locator("#answer").inputValue(), "unfinished answer");
+        assert.deepEqual(await studyTab.evaluate(() => events), [
+            ["question", "onReferenceTopic", 67], ["question", "onReferenceTopic", 67],
+        ]);
+        await reading.getByRole("button", { name: "Return to last Topic" }).click();
+        await checkActive(actual);
+        await reading.close();
+        await studyTab.close();
+        await page.bringToFront();
         await page.goto(host + "/logout");
         await page.goto(host + "/topics/4");
         await worker.evaluate(async () => {
-            if ((await chrome.storage.local.get("academyLastTopic")).academyLastTopic) throw Error("stale return");
+            const values = await chrome.storage.local.get(["academyLastTopic", "academyDailyXP"]);
+            if (values.academyLastTopic || values.academyDailyXP) throw Error("stale return or daily XP");
         });
         assert.equal(await panel.count(), 0);
-        assert.equal(reads, 8);
+        assert.equal(reads, 10);
+        await worker.evaluate(() => chrome.storage.local.set({
+            academyDailyXP: { value: "99XP", day: new Date(0).toDateString(), time: 0 },
+        }));
+        await page.goto(host + lesson);
+        home = { status: 503, body: "" };
+        await toggle.click();
+        await check("XP unavailable");
         assert.deepEqual(errors, []);
-        console.log("Daily XP and return passed: study, home, read-only chains, latest task, history, sign-out and XP requests.");
+        console.log("Daily XP, Brush Up and return passed: tab reuse, new tabs, preserved input and scroll, history, sign-out and XP requests.");
     } finally {
         await context.close();
     }
