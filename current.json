@@ -1,45 +1,45 @@
 {
   "desktop": {
-    "tag_name": "v0.10.66",
+    "tag_name": "v0.10.68",
     "draft": false,
     "prerelease": false,
-    "source": "9f04053581d3dfcc3887f5cadccd96a3bd699c60",
+    "source": "f87a3b82836cea7594ee41e51ca2c39b2d105d5a",
     "assets": [
       {
-        "name": "AnnotationCapture-0.10.66-windows-x64.zip",
-        "size": 159300772,
-        "digest": "sha256:4d1d6a24e3fc01bfde63be7fc0393f3cac3d710585d15d9c55b710461e8dbe2a",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.66/AnnotationCapture-0.10.66-windows-x64.zip"
+        "name": "AnnotationCapture-0.10.68-windows-x64.zip",
+        "size": 159300954,
+        "digest": "sha256:3400a86d94f136afa046a1b84cb2f3a11ffb9ee3e2e636c8dfb6e78692d3fe26",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.68/AnnotationCapture-0.10.68-windows-x64.zip"
       },
       {
-        "name": "AnnotationCapture-0.10.66-source.zip",
-        "size": 3274890,
-        "digest": "sha256:a8d83aced59333ee5f7ad6300c897d4c1398955f306b9f96d9b1c312cf90df80",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.66/AnnotationCapture-0.10.66-source.zip"
+        "name": "AnnotationCapture-0.10.68-source.zip",
+        "size": 3274097,
+        "digest": "sha256:0f3267cd89663e007d181add279ae409cf53477ae55c3dc23e3357891a162b49",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.68/AnnotationCapture-0.10.68-source.zip"
       },
       {
-        "name": "AnnotationCapture-0.10.66-chrome-edge-extension.zip",
-        "size": 33542,
-        "digest": "sha256:be9d4e5dcf7aa486b74993cea79d602c65a300ba216aac151f839affbcdc91e5",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.66/AnnotationCapture-0.10.66-chrome-edge-extension.zip"
+        "name": "AnnotationCapture-0.10.68-chrome-edge-extension.zip",
+        "size": 33365,
+        "digest": "sha256:cb6d4ab01a121f7c1e57d4bde392e4b6f4538cf1a80be377858548eb32ce21f8",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.68/AnnotationCapture-0.10.68-chrome-edge-extension.zip"
       },
       {
         "name": "build-info.json",
         "size": 806,
-        "digest": "sha256:a7af46269d11a1d3b7e7b256f48ee38ba963f6321c43f579855fc4e3b6251fca",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.66/build-info.json"
+        "digest": "sha256:d72dd7b7bbb7564816a6df9f13e944a4596ed29feb8b2ef12e6e95a3f51ea343",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.68/build-info.json"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 329,
-        "digest": "sha256:d044bee7701e1d6e4232bbfd2fb90bcce703f95bb3507bb87977b13438c527f9",
-        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.66/SHA256SUMS.txt"
+        "digest": "sha256:da4a4b7239ee580de7d683ae2a8e3a243ec4c89b029e2caacf32f9bcbd443532",
+        "browser_download_url": "https://github.com/Rowan-memoedu/AnnotationCapture/releases/download/v0.10.68/SHA256SUMS.txt"
       }
     ]
   },
   "schema": 1,
-  "version": "0.10.67",
-  "source": "19861bc72469ef37344f272192be4ac46afb92a5",
+  "version": "0.10.68",
+  "source": "f87a3b82836cea7594ee41e51ca2c39b2d105d5a",
   "whiteboard": {
     "source": "27c461e5d1822bc49f6505931f145d178fd198ee",
     "url": "https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/web/27c461e5d1822bc49f6505931f145d178fd198ee/whiteboard.html",
