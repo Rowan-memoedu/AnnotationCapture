@@ -72,6 +72,8 @@ Math Academy 题目页上，按一次 Enter 聚焦当前可用的 Submit 按钮�
 
 在 Math Academy 的单个 Topic 学习页，点击右侧边缘的「XP」即可查看今天累计获得的 XP。每次展开都读取学习主页 Today 栏的最新值。点击浮块外或按 Esc 收起。需要网页填答扩展 1.3.11 或更新版本。
 
+从扩展 1.3.12 起，选题主页隐藏浮块。通过 Brush Up 查看只读 Topic、连看几个前置知识或浏览目录时，右侧同一位置显示返回箭头。点击箭头直接回到最近学习的 Topic。首次进入学习页之前没有返回目标，箭头会隐藏。
+
 完成 Math Academy Topic 后，点击「THE NEXT TOPIC」可直接打开学习主页待学列表的首项。Review、Listen／Lesson 和 Quiz 均沿用原站的 Start 或 Resume 入口。此功能需要网页填答扩展 1.3.7 或更新版本。
 
 网页填答扩展 1.3.8 起默认开启「专注模式」。完成 Topic 后会跳过 XP 结算页并自动打开下一项。可在扩展详情的「扩展程序选项」中关闭，恢复原完成页及「THE NEXT TOPIC」按钮。

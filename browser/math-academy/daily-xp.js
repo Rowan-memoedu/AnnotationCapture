@@ -1,10 +1,11 @@
 (() => {
-    if (!/^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/.test(location.pathname)) return;
+    const study = /^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/;
+    const lastTopic = "academyLastTopic";
 
     const id = "annotationcapture-daily-xp";
     const previous = document.getElementById(id);
     // An extension update leaves the old DOM behind but replaces the isolated world.
-    if (previous && previous === globalThis[id]) return;
+    if (globalThis[id]) return;
     previous?.remove();
     const host = document.createElement("div");
     host.id = id;
@@ -68,7 +69,6 @@
     `;
     const button = root.querySelector("button");
     const output = root.querySelector("output");
-    document.body.append(host);
 
     let current;
     function close() {
@@ -123,5 +123,67 @@
         }
     }
 
-    button.addEventListener("click", () => current ? close() : open());
+    let destination;
+    let revision = 0;
+    let returning = false;
+    function showReturn(path) {
+        // Only a task with an actual study route can become a return destination.
+        destination = typeof path === "string" && study.test(path) ? path : null;
+        if (!destination) {
+            host.remove();
+            return;
+        }
+        button.removeAttribute("aria-expanded");
+        button.removeAttribute("aria-controls");
+        button.setAttribute("aria-label", "Return to last Topic");
+        button.title = "Return to last Topic";
+        button.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" style="display:block;margin:auto" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h12a6 6 0 0 1 6 6v3" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg>';
+        if (!host.isConnected) document.body.append(host);
+    }
+
+    function remember() {
+        if (study.test(location.pathname) && !document.hidden && chrome.runtime.id) {
+            void chrome.storage.local.set({ [lastTopic]: location.pathname }).catch(() => {});
+        }
+    }
+
+    function render() {
+        const version = ++revision;
+        returning = false;
+        destination = null;
+        close();
+        host.remove();
+        if (study.test(location.pathname)) {
+            button.setAttribute("aria-label", "Today's XP");
+            button.setAttribute("aria-controls", "today");
+            button.title = "Today's XP";
+            document.body.append(host);
+            remember();
+        } else if (/^\/(?:login|logout)\/?$/.test(location.pathname)) {
+            void chrome.storage.local.remove(lastTopic).catch(() => {});
+        } else if (!/^\/learn\/?$/.test(location.pathname)) {
+            returning = true;
+            void chrome.storage.local.get(lastTopic).then(values => {
+                if (revision === version) showReturn(values[lastTopic]);
+            }).catch(() => {});
+        }
+    }
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && changes[lastTopic] && returning) {
+            revision++;
+            showReturn(changes[lastTopic].newValue);
+        }
+    });
+    button.addEventListener("click", () => {
+        if (destination) location.assign(location.origin + destination);
+        else if (current) close();
+        else open();
+    });
+    document.addEventListener("visibilitychange", remember);
+    window.addEventListener("pageshow", event => { if (event.persisted) render(); });
+    window.navigation?.addEventListener("currententrychange", event => {
+        if (new URL(event.from.url).pathname !== location.pathname) render();
+    });
+    render();
 })();
