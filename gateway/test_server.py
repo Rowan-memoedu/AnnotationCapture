@@ -1163,6 +1163,43 @@ class GatewayTests(unittest.TestCase):
                              (200, previous, prefix, suffix if prefix else "", calculation))
         self.assertEqual(len(self.upstream.requests), 5)
 
+    def test_logarithms_with_implicit_arguments(self):
+        for text, expected in (
+            ("ln2", "ln(2)"), ("ln 12.5", "ln(12.5)"),
+            (r"3\ln 5+e", "3*ln(5)+e"), (r"\ln\,\pi", "ln(π)"),
+            (r"\ln x^2", "ln(x^(2))"), (r"\ln{2}^3", "ln(2)^(3)"),
+            (r"\ln\left(4+1\right)", "ln(4+1)"), (r"\log_{3} 81", "log_3(81)"),
+            (r"\operatorname{ln}\sqrt{3}", "ln(sqrt(3))"),
+            (r"\ln\frac{4}{3}", "ln(((4)/(3)))"),
+            (r"\ln 5/\ln 3", "ln(5)/ln(3)"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(calculator_selection_notation(text), expected)
+        for text in (r"\ln", r"\ln +2", r"\ln 2x", r"\ln 2^", r"\ln()"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                calculator_notation(text)
+
+    def test_logarithm_calculation_shared_by_selection_and_submission(self):
+        token = self.login()
+        source = r"\frac{\ln 5}{0.25}"
+        expected = "((ln(5))/(0.25))"
+        self.upstream.content = source
+        status, preview = self.request("/recognize", {"png": png(), "outputFormat": "calculator",
+                                                      "formulaMode": "shared"}, token)
+        self.assertEqual((status, preview["latex"]), (200, expected))
+        self.upstream.content = json.dumps({"formulas": [{"latex": source}, {"latex": "ln2"}]})
+        status, batch = self.request("/recognize", {"png": png(), "outputFormat": "calculator",
+                                                    "formulaMode": "shared", "multipleFormulas": True}, token)
+        self.assertEqual((status, batch["formulas"]), (200, [expected, "ln(2)"]))
+        self.upstream.content = json.dumps({"candidates": [{"text": source, "rows": [[source]]}], "preferred": 0})
+        context = {"question": "Enter the value.\n[[s1]]",
+                   "fields": [{"id": "s1", "format": "latex", "current": ""}]}
+        status, result = self.request("/answer-fields", {"png": png(), "context": context,
+                                                         "includeCalculation": True}, token)
+        self.assertEqual((status, result["status"]), (200, "ready"))
+        self.assertEqual(result["answers"][0]["calculation"], expected)
+        self.assertEqual(result["answers"][0]["value"], source)
+
     def test_shared_calculator_notation_keeps_grouping(self):
         for latex, expected in (
             (r"2x_2+\sqrt{(x+1)^2}", "2*x_2+sqrt((x+1)^(2))"),
