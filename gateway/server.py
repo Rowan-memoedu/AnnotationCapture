@@ -1559,6 +1559,7 @@ CALCULATOR_FUNCTIONS = frozenset(
     "sin cos tan sec csc cot sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt binom factorial sum product".split()
 )
 CALCULATOR_TOKEN = re.compile(
+    r"(?<![A-Za-z_])(?:ln|log)(?=\s*[0-9.{\\π]|\s+[a-zA-Z])|"
     r"\\[A-Za-z]+|\\.|(?<![A-Za-z_])(?:" + "|".join(sorted(CALCULATOR_FUNCTIONS)) +
     r")(?=\s*\()|[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[^\s]"
 )
@@ -1664,7 +1665,7 @@ def calculator_notation(latex: str) -> str:
         name = "sum" if command == r"\sum" else "product"
         return f"{name}({term},{binding[1]},{binding[2]},{limits['^']})"
 
-    def sequence(end=None, depth=0, *, matrix_entry=False, display=False, indexed_term=False):
+    def sequence(end=None, depth=0, *, matrix_entry=False, display=False, indexed_term=False, log_argument=False):
         if depth > 64:
             raise ValueError("Formula nesting limit")
         parts = []
@@ -1686,6 +1687,22 @@ def calculator_notation(latex: str) -> str:
         alignment_seen = False
         while index < len(tokens) and tokens[index] not in endings:
             next_token = tokens[index]
+            if log_argument:
+                # Bind one ungrouped operand (including its power), never a trailing sum or quotient.
+                if parts and next_token not in ("^", "_", "!"):
+                    if next_token not in CALCULATOR_OPERATORS and next_token not in (
+                            "+", "-", "*", "/", "=", "<", ">", ",", ")", "]", "}", "&", r"\end", *CALCULATOR_ROW_BREAKS):
+                        raise ValueError("Ambiguous logarithm argument")
+                    break
+                if not parts and not (re.fullmatch(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[a-zA-Zα-ωΑ-Ω]", next_token)
+                                      or next_token.removeprefix("\\") in CALCULATOR_GREEK
+                                      or next_token in (r"\sqrt", r"\frac", r"\dfrac", r"\tfrac")):
+                    raise ValueError("Invalid logarithm argument")
+            if previous == "function" and parts[atom_start] in ("ln", "log") and next_token not in ("(", "{", "_"):
+                value = sequence(depth=depth + 1, log_argument=True)
+                append(f"({value})", "open")
+                previous = "close"
+                continue
             if indexed_term and (next_token in CALCULATOR_ROW_BREAKS or next_token in (")", "]", "}", "&", ",", "=", "<", ">", "±", r"\pm", r"\end") or
                                  next_token in ("+", "-", "−") and previous != "operator"):
                 break
