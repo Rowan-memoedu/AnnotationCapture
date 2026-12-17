@@ -51,8 +51,10 @@ import { isHeldShapePath, PressureBrush } from "../annotation/pressureBrush";
 import { isPressurePath, resizePressurePath } from "../annotation/pressureInk";
 import initScreenShots from "../annotation/screenshot";
 import {
+    bindCanvasClipboard,
+    fitScreenshot,
     pasteTranslation,
-    selectionShortcut,
+    screenshot,
     trackPastePointer,
 } from "../annotation/selectionShortcut";
 import { createArrow } from "../annotation/shapeGeometry";
@@ -4621,70 +4623,58 @@ hotkeys.filter = (event) => {
 };
 
 let selectionClipboard: ReturnType<DrawingCanvas["serializeSelection"]> = [];
-document.addEventListener(
-    "keydown",
-    (event) => {
-        const shortcut = selectionShortcut(event);
-        if (!shortcut) return;
-        const active = fabricCanvas.getActiveObject();
-        if (active instanceof IText && active.isEditing) return;
-        const allowed = inkSelection?.canClipboard(
-            event.target,
-            shortcut === "v",
-        );
-        // Some selection utilities inject Ctrl+C at the end of a pointer gesture.
-        if (!allowed && shortcut !== "c") return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!allowed || event.repeat || fabricCanvas.hasStroke) return;
-        if (shortcut !== "v") {
-            if (!active) return;
-            selectionClipboard = structuredClone(
-                fabricCanvas.serializeSelection(),
-            );
-            if (shortcut === "x") fabricDelete();
-        } else if (selectionClipboard.length) {
-            const pointer = currentPastePointer();
-            if (!pointer) return;
-            const rect = fabricCanvas.upperCanvasEl.getBoundingClientRect();
-            const target = new Point(
-                ((pointer.clientX - rect.left) * fabricCanvas.getWidth()) /
-                    rect.width,
-                ((pointer.clientY - rect.top) * fabricCanvas.getHeight()) /
-                    rect.height,
-            ).transform(util.invertTransform(fabricCanvas.viewportTransform));
-            const [x, y, w, h] = finalRect;
-            const area = { left: x, top: y, right: x + w, bottom: y + h };
-            const snapshot = selectionClipboard;
-            pendingCanvasWork = pendingCanvasWork
-                .then(async () => {
-                    const objects =
-                        await util.enlivenObjects<FabricObject>(snapshot);
-                    await fabricCanvas.waitForStrokeEnd();
-                    if (
-                        !inkSelection?.canClipboard(
-                            document.activeElement,
-                            true,
-                        )
-                    )
-                        return;
-                    if (!inkSelection.canClipboard(document.activeElement))
-                        inkSelection.enter();
-                    const bounds = boundsOf(
-                        objects.flatMap((object) => object.getCoords()),
+bindCanvasClipboard((event, shortcut, image) => {
+    const allowed = inkSelection?.canClipboard(event.target, shortcut === "v");
+    if (!allowed || fabricCanvas.hasStroke) return false;
+    if (shortcut !== "v") {
+        if (!fabricCanvas.getActiveObject()) return false;
+        selectionClipboard = structuredClone(fabricCanvas.serializeSelection());
+        if (shortcut === "x") fabricDelete();
+    } else if (image || selectionClipboard.length) {
+        const pointer = currentPastePointer();
+        if (!pointer) return false;
+        const rect = fabricCanvas.upperCanvasEl.getBoundingClientRect();
+        const target = new Point(
+            ((pointer.clientX - rect.left) * fabricCanvas.getWidth()) /
+                rect.width,
+            ((pointer.clientY - rect.top) * fabricCanvas.getHeight()) /
+                rect.height,
+        ).transform(util.invertTransform(fabricCanvas.viewportTransform));
+        const [x, y, w, h] = finalRect;
+        const area = { left: x, top: y, right: x + w, bottom: y + h };
+        const snapshot = selectionClipboard;
+        pendingCanvasWork = pendingCanvasWork
+            .then(async () => {
+                const objects: FabricObject[] = [];
+                if (image) {
+                    const raster = await screenshot(image);
+                    const object = new FabricImage(raster);
+                    object.scale(fitScreenshot(raster, area));
+                    objects.push(object);
+                } else {
+                    objects.push(
+                        ...(await util.enlivenObjects<FabricObject>(snapshot)),
                     );
-                    insertFabricCopy(
-                        objects,
-                        pasteTranslation(bounds, target, area),
-                    );
-                })
-                .catch((error) => {
-                    completion.status.el.textContent = String(error);
-                });
-        }
-    },
-    true,
-);
+                }
+                await fabricCanvas.waitForStrokeEnd();
+                if (!inkSelection?.canClipboard(document.activeElement, true))
+                    return;
+                if (!inkSelection.canClipboard(document.activeElement))
+                    inkSelection.enter();
+                const bounds = boundsOf(
+                    objects.flatMap((object) => object.getCoords()),
+                );
+                insertFabricCopy(
+                    objects,
+                    pasteTranslation(bounds, target, area),
+                );
+            })
+            .catch((error) => {
+                completion.status.el.textContent = String(error);
+            });
+    } else return false;
+    return true;
+});
 
 toHotkeyScope("normal");
 for (const k of tools) {

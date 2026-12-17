@@ -9,8 +9,10 @@ import {
 import { type PressurePoint, pressurePreviewPath } from "./pressureGeometry";
 import { readScribble, scribbleTargets } from "./scribbleErase";
 import {
+    bindCanvasClipboard,
+    fitScreenshot,
     pasteTranslation,
-    selectionShortcut,
+    screenshot,
     trackPastePointer,
 } from "./selectionShortcut";
 import {
@@ -39,7 +41,16 @@ type Label = {
 };
 type Formula = { svg: string; width: number; height: number };
 type Resize = { anchor: Position; handle: Position; factor: number };
-type Item = Stroke | Label;
+type Raster = { data: string };
+type Picture = Position & {
+    kind: "image";
+    color: string;
+    width: number;
+    height: number;
+    raster: Raster;
+};
+const images = new WeakMap<Raster, HTMLImageElement | HTMLCanvasElement>();
+type Item = Stroke | Label | Picture;
 type Tool = Stroke["kind"] | "lasso" | "erase";
 
 const board = document.querySelector<HTMLCanvasElement>("#board")!;
@@ -333,7 +344,15 @@ function draw(item: Item, highlighted = false, surface = context) {
     surface.fillStyle = surface.strokeStyle = highlighted
         ? "#2e67cf"
         : item.color;
-    if (item.kind === "text") {
+    if (item.kind === "image") {
+        surface.drawImage(
+            images.get(item.raster)!,
+            item.x,
+            item.y,
+            item.width,
+            item.height,
+        );
+    } else if (item.kind === "text") {
         if (item.formula) {
             const image = formulaImages.get(item.formula);
             if (image) {
@@ -435,6 +454,16 @@ function point(event: PointerEvent): PressurePoint {
 }
 
 function samples(item: Item): Position[] {
+    if (item.kind === "image") {
+        const { x, y, width, height } = item;
+        return [
+            { x, y },
+            { x: x + width, y },
+            { x: x + width, y: y + height },
+            { x, y: y + height },
+            { x, y },
+        ];
+    }
     if (item.kind === "text" && item.formula) {
         const scale = formulaScale(item);
         const left = item.x,
@@ -536,7 +565,13 @@ function matching(
         const geometry = itemGeometry(items[index]);
         if (
             overlaps(area, geometry.bounds) &&
-            polylineMatchesLasso(geometry.points, boundary, "intersect")
+            (polylineMatchesLasso(geometry.points, boundary, "intersect") ||
+                (items[index].kind === "image" &&
+                    polylineMatchesLasso(
+                        boundary,
+                        geometry.points,
+                        "intersect",
+                    )))
         )
             result.add(index);
     }
@@ -544,7 +579,8 @@ function matching(
 }
 
 function moved(item: Item, { x, y }: Position): Item {
-    if (item.kind === "text") return { ...item, x: item.x + x, y: item.y + y };
+    if (item.kind === "text" || item.kind === "image")
+        return { ...item, x: item.x + x, y: item.y + y };
     return {
         ...item,
         points: item.points.map(([px, py, pressure]) => [
@@ -558,6 +594,14 @@ function moved(item: Item, { x, y }: Position): Item {
 function scaled(item: Item, { anchor, factor }: Resize): Item {
     const x = (value: number) => anchor.x + (value - anchor.x) * factor;
     const y = (value: number) => anchor.y + (value - anchor.y) * factor;
+    if (item.kind === "image")
+        return {
+            ...item,
+            x: x(item.x),
+            y: y(item.y),
+            width: item.width * factor,
+            height: item.height * factor,
+        };
     if (item.kind === "text") {
         return {
             ...item,
@@ -766,6 +810,7 @@ function end(commit: boolean, duration?: number) {
             items.map((item, index) =>
                 selected.has(index) ? moved(item, delta) : item,
             ),
+            new Set(selected),
         );
     } else if (commit && start && tool === "erase") {
         const hits = new Set<number>();
@@ -780,6 +825,20 @@ function end(commit: boolean, duration?: number) {
         }
         remove(hits);
     } else if (commit && polygon.length > 2) select(matching(polygon));
+    else if (commit && start && tool === "lasso" && !movement && !resizing) {
+        const { x, y } = start;
+        const index = items.findLastIndex(
+            (item) =>
+                item.kind === "image" &&
+                overlaps(itemGeometry(item).bounds, {
+                    left: x,
+                    right: x,
+                    top: y,
+                    bottom: y,
+                }),
+        );
+        select(index < 0 ? new Set() : new Set([index]));
+    }
     movement = stroke = start = undefined;
     snapped = undefined;
     resizing = undefined;
@@ -822,38 +881,107 @@ function finishVertices() {
     render();
 }
 board.addEventListener("dblclick", finishVertices);
-document.addEventListener("keydown", (event) => {
-    const shortcut = selectionShortcut(event);
-    if (!shortcut || locked || event.repeat || pointer !== undefined) return;
-    if (shortcut === "v") {
-        const destination = currentPastePointer();
-        if (
-            !destination ||
-            vertices.length ||
-            !selectionClipboard.length ||
-            items.length + selectionClipboard.length > 1000
-        )
-            return;
-        const [x, y] = point(destination);
-        const delta = pasteTranslation(
-            selectionClipboardBounds,
-            { x, y },
+// Keep embedded images within the website's local scene archive budget.
+function imageBudget(scene: Item[]) {
+    let bytes = 0;
+    let pixels = 0;
+    for (const item of scene) {
+        if (item.kind !== "image") continue;
+        bytes += item.raster.data.length;
+        const source = images.get(item.raster)!;
+        pixels += source.width * source.height;
+    }
+    return bytes <= 10_000_000 && pixels <= 32_000_000;
+}
+
+const pasteError = document.createElement("output");
+tools.append(pasteError);
+function reportPasteError() {
+    pasteError.textContent = english
+        ? "Cannot paste image. Try a smaller screenshot."
+        : "图片无法粘贴，请尝试较小的截图。";
+    setTimeout(() => {
+        pasteError.textContent = "";
+    }, 4000);
+}
+
+function pasteItems(content: Item[], bounds: Bounds, target: Position) {
+    const delta = pasteTranslation(bounds, target, {
+        left: 0,
+        top: 0,
+        right: sceneSize.width,
+        bottom: sceneSize.height,
+    });
+    const inserted = content.map((item) => moved(item, delta));
+    const next = [...items, ...inserted];
+    if (!imageBudget(next)) return reportPasteError();
+    if (tool !== "lasso") choose("lasso");
+    const first = items.length;
+    update(next, new Set(inserted.map((_, index) => first + index)));
+}
+
+let generation = 0;
+async function pasteImage(file: File, target?: Position) {
+    const before = generation;
+    const canvas = await screenshot(file);
+    if (
+        before !== generation ||
+        locked ||
+        pointer !== undefined ||
+        vertices.length ||
+        items.length >= 1000
+    )
+        return;
+    const area = {
+        left: 0,
+        top: 0,
+        right: sceneSize.width,
+        bottom: sceneSize.height,
+    };
+    const scale = fitScreenshot(canvas, area);
+    const width = canvas.width * scale,
+        height = canvas.height * scale;
+    const raster = { data: canvas.toDataURL("image/png") };
+    if (raster.data.length > 3_000_000)
+        raster.data = canvas.toDataURL("image/webp", 0.95);
+    images.set(raster, canvas);
+    pasteItems(
+        [
             {
-                left: 0,
-                top: 0,
-                right: sceneSize.width,
-                bottom: sceneSize.height,
+                kind: "image",
+                raster,
+                width,
+                height,
+                x: 0,
+                y: 0,
+                color: color.value,
             },
-        );
-        const inserted = selectionClipboard.map((item) => moved(item, delta));
-        if (tool !== "lasso") choose("lasso");
-        const first = items.length;
-        update(
-            [...items, ...inserted],
-            new Set(inserted.map((_, index) => first + index)),
-        );
+        ],
+        { ...area, right: width, bottom: height },
+        target ?? {
+            x: (area.right - width) / 2,
+            y: (area.bottom - height) / 2,
+        },
+    );
+}
+
+bindCanvasClipboard((_event, shortcut, image) => {
+    if (locked || pointer !== undefined) return false;
+    if (shortcut === "v") {
+        if (vertices.length || items.length >= 1000) return false;
+        const destination = currentPastePointer();
+        const coordinates = destination && point(destination);
+        const target = coordinates && { x: coordinates[0], y: coordinates[1] };
+        if (image) void pasteImage(image, target).catch(reportPasteError);
+        else if (
+            target &&
+            selectionClipboard.length &&
+            items.length + selectionClipboard.length <= 1000
+        )
+            pasteItems(selectionClipboard, selectionClipboardBounds, target);
+        else return false;
     } else {
-        if (tool !== "lasso" || !selected.size) return;
+        if (tool !== "lasso" || !selected.size) return false;
         selectionClipboard = items.filter((_, index) => selected.has(index));
         selectionClipboardBounds = boundsOf(
             selectionClipboard.flatMap((item) => {
@@ -867,7 +995,7 @@ document.addEventListener("keydown", (event) => {
         if (shortcut === "x") remove(selected);
     }
     board.focus({ preventScroll: true });
-    event.preventDefault();
+    return true;
 });
 board.addEventListener("keydown", (event) => {
     if (locked) return;
@@ -901,6 +1029,7 @@ function inkBottom() {
         10,
         ...items.map((item) => {
             if (item.kind === "text") return item.y;
+            if (item.kind === "image") return item.y + item.height;
             return item.points.reduce(
                 (bottom, [, y]) => Math.max(bottom, y),
                 0,
@@ -965,11 +1094,38 @@ async function restore(scene: { version: number; items: Item[] }) {
         scene.items.length > 1000
     )
         throw Error("Invalid whiteboard scene");
+    generation++;
+    let imageBytes = 0,
+        pixels = 0;
     let formulaBytes = 0;
     for (const item of scene.items) {
         if (!item || !/^#[\da-f]{6}$/i.test(item.color))
             throw Error("Invalid ink");
-        if (item.kind === "text") {
+        if (item.kind === "image") {
+            const data = item.raster?.data;
+            if (typeof data !== "string") throw Error("Invalid image");
+            imageBytes += data.length;
+            if (
+                ![item.x, item.y, item.width, item.height].every(
+                    Number.isFinite,
+                ) ||
+                item.width <= 0 ||
+                item.height <= 0 ||
+                imageBytes > 10_000_000 ||
+                !/^data:image\/(png|webp);base64,[A-Za-z0-9+/]+=*$/.test(data)
+            )
+                throw Error("Invalid image");
+            const image = new Image();
+            image.src = data;
+            await image.decode();
+            pixels += image.naturalWidth * image.naturalHeight;
+            if (
+                Math.max(image.naturalWidth, image.naturalHeight) > 2560 ||
+                pixels > 32_000_000
+            )
+                throw Error("Image too large");
+            images.set(item.raster, image);
+        } else if (item.kind === "text") {
             if (
                 !Number.isFinite(item.x) ||
                 !Number.isFinite(item.y) ||
@@ -1015,6 +1171,7 @@ async function restore(scene: { version: number; items: Item[] }) {
 }
 
 function setLocked(value: boolean) {
+    if (value) generation++;
     if (value && pointer !== undefined) end(true);
     if (value && vertices.length) finishVertices();
     locked = value;
