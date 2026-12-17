@@ -536,6 +536,22 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(json.loads(text["text"])["previousReading"], fragments)
             self.assertEqual(image["image_url"]["url"], payload["png"])
 
+    def test_single_choice_uses_the_page_letter_without_a_second_model_call(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}
+        context = {"question": "Choose the graph. [[s1]]", "fields": [field]}
+        payload = {"context": context, "png": png()}
+        for ink, options, expected in (("C", ["a", "b", "c"], "c"), ("b", ["A", "B"], "B")):
+            field["options"] = options
+            self.upstream.content = json.dumps(handwritten(ink, in_blanks={"s1": ink}))
+            self.assertEqual(self.request("/answer-fields", payload, token),
+                             (200, {"status": "ready", "answers": [{"id": "s1", "value": expected}]}))
+        self.assertEqual(len(self.upstream.requests), 2)
+        field["options"] = ["a", "b"]
+        for ink in ("A+B", "C", "B=2"):
+            self.upstream.replies = map(json.dumps, (handwritten(ink), mapped({"s1": "a"})))
+            self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
     def test_intermediate_work_without_a_selected_option_stays_unfilled(self):
         token = self.login()
         context = {"question": "Choose the probability. [[s1]] Options: a) 0.4, b) 0.6.",
