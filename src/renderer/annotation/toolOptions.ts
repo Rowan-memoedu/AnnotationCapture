@@ -78,7 +78,8 @@ const drawingTools = [
 ] as const;
 
 export function drawingStyle(config: PublicConfig, key: string) {
-    const { styles, defaults } = inheritedStyles();
+    inherited ??= readInheritedStyles(store);
+    const { styles, defaults } = inherited;
     const legacy = styles[key as keyof typeof styles];
     const free = ["eraser", "spray", "free"].includes(key);
     return {
@@ -91,15 +92,14 @@ export function drawingStyle(config: PublicConfig, key: string) {
 }
 
 let inherited: ReturnType<typeof readInheritedStyles> | undefined;
-function readInheritedStyles() {
+function readInheritedStyles(source: Pick<typeof store, "get">) {
     return {
-        styles: store.get("图像编辑.形状属性"),
-        defaults: store.get("图像编辑.默认属性"),
+        styles: source.get("图像编辑.形状属性"),
+        defaults: source.get("图像编辑.默认属性"),
     };
 }
-function inheritedStyles() {
-    inherited ??= readInheritedStyles();
-    return inherited;
+export function initializeDrawingStyles(source: Pick<typeof store, "get">) {
+    inherited = readInheritedStyles(source);
 }
 
 function styleField<K extends keyof DrawingStyle>(

@@ -1,4 +1,4 @@
-import { Canvas, type TPointerEvent } from "fabric";
+import { Canvas, type FabricObject, type TPointerEvent } from "fabric";
 import { PressureBrush } from "./pressureBrush";
 
 function pointerEvent(type: "pointerdown" | "pointerup", sample: PointerEvent) {
@@ -19,12 +19,19 @@ export class DrawingCanvas extends Canvas {
     private contact?: PointerEvent;
     private pendingContact?: PointerEvent;
     private otherPresses = new Set<number>();
+    private previousStroke?: {
+        objects: FabricObject[];
+        snapshot: ReturnType<Canvas["toJSON"]>;
+    };
 
     constructor(
         element: string,
         options: ConstructorParameters<typeof Canvas>[1],
     ) {
         super(element, options);
+        this.on("object:modified", () => this.resetStrokeHistory());
+        this.on("object:removed", () => this.resetStrokeHistory());
+        this.on("selection:created", () => this.resetStrokeHistory());
         const upper = this.upperCanvasEl;
         document.addEventListener(
             "pointerdown",
@@ -82,6 +89,37 @@ export class DrawingCanvas extends Canvas {
         return this.getActiveObjects().map((object) =>
             this._toObject(object, "toObject", []),
         );
+    }
+
+    resetStrokeHistory() {
+        this.previousStroke = undefined;
+    }
+
+    // History snapshots stay immutable. Undo clones before rehydrating, and
+    // archival still serializes the live canvas independently.
+    historySnapshot(stroke?: FabricObject) {
+        const previous = this.previousStroke;
+        this.resetStrokeHistory();
+        if (!stroke || stroke.excludeFromExport || this.getActiveObject())
+            return structuredClone(this.toJSON());
+        const objects = this.getObjects();
+        const snapshot =
+            previous &&
+            objects.at(-1) === stroke &&
+            objects.length === previous.objects.length + 1 &&
+            previous.objects.every((item, index) => item === objects[index])
+                ? {
+                      ...previous.snapshot,
+                      objects: [
+                          ...previous.snapshot.objects,
+                          structuredClone(
+                              this._toObject(stroke, "toObject", []),
+                          ),
+                      ],
+                  }
+                : structuredClone(this.toJSON());
+        this.previousStroke = { objects, snapshot };
+        return snapshot;
     }
 
     override _isMainEvent(event: TPointerEvent) {

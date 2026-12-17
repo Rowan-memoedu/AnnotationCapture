@@ -64,6 +64,7 @@ import {
 import { installToolbarDock } from "../annotation/toolbarDock";
 import {
     drawingStyle,
+    initializeDrawingStyles,
     mergeToolChanges,
     mergeToolOptions,
     toolFields,
@@ -129,6 +130,7 @@ const store: typeof renderStore = {
     },
 };
 initStyle(store);
+initializeDrawingStyles(store);
 
 function iconEl(src: IconType) {
     return view().add(
@@ -2516,11 +2518,11 @@ function movePoly(
 /**
  * 保存历史
  */
-function hisPush() {
-    const snapshot = structuredClone({
-        rect: finalRect,
-        canvas: fabricCanvas.toJSON(),
-    });
+function hisPush(stroke?: FabricObject) {
+    const snapshot = {
+        rect: structuredClone(finalRect),
+        canvas: fabricCanvas.historySnapshot(stroke),
+    };
     if (undoIndex < undoStack.length - 1) undoStack.push(undoStack[undoIndex]);
     undoIndex = undoStack.push(snapshot) - 1;
 }
@@ -2531,6 +2533,7 @@ function hisPush() {
 function undo(v: boolean) {
     formulaInk?.cancel();
     pendingCanvasWork = pendingCanvasWork.then(async () => {
+        fabricCanvas.resetStrokeHistory();
         undoIndex = Math.min(
             undoStack.length - 1,
             Math.max(0, undoIndex + (v ? -1 : 1)),
@@ -2593,6 +2596,7 @@ function setEditType<T extends keyof EditType>(
     type: EditType[T],
 ): void {
     fabricCanvas.finishStroke();
+    fabricCanvas.resetStrokeHistory();
     whiteboard?.stopEditing();
     inkSelection?.cancel();
     formulaInk?.setActive(false);
@@ -5533,7 +5537,7 @@ fabricCanvas.on("path:created", ({ path }) => {
         hisPush();
     else if (formulaInk?.isActive() && !isHeldShapePath(path))
         formulaInk.pathCreated(path);
-    else hisPush();
+    else hisPush(brush instanceof PressureBrush ? path : undefined);
 });
 const completion = installCompletion(
     async (formula, fullInk) => {
