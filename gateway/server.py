@@ -1099,6 +1099,17 @@ class Provider:
                 return {"status": "clarify", "message": "未能确认每个下拉框对应的手写答案，请在对应框位写下选项值或完整公式。"}
             direct.update(selected)
         remaining = empty.keys() - direct.keys()
+        if len(empty) == len(remaining) == len(candidates) == 1:
+            key = next(iter(remaining))
+            field, candidate = empty[key], candidates[0]
+            letter = candidate["text"].strip()
+            if (field["format"] == "choice" and re.fullmatch(r"[A-Za-z]", letter)
+                    and not candidate.get("conditions") and candidate["rows"] in ([], [[letter]])
+                    and in_blanks.get(key, letter).strip().lower() == letter.lower()):
+                matches = [option for option in field["options"] if option.lower() == letter.lower()]
+                if len(matches) == 1:
+                    direct[key] = matches[0]
+                    remaining.remove(key)
         computed_choice = None
         if choice_spec and remaining:
             key, options, decimal_places = choice_spec
