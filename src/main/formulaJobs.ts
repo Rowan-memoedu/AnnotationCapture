@@ -34,6 +34,17 @@ function calculatorOutput(format: OutputFormat) {
     );
 }
 
+function academyFormula(result: FormulaResult) {
+    const format = result.outputFormat ?? "latex";
+    return (
+        format === "mathAcademy" ||
+        (result.academyStudy &&
+            (["inlineMath", "latex", "markdown"].includes(format) ||
+                (format === "auto" && result.detectedType === "formula") ||
+                calculatorOutput(format)))
+    );
+}
+
 function displayPart(result: FormulaResult, text: string): FormulaDisplayPart {
     const format = result.outputFormat ?? "latex";
     const math =
@@ -68,6 +79,7 @@ export class FormulaJobs {
         rect: PixelRect,
         outputFormat: OutputFormat = "latex",
         decimalPlaces?: number,
+        academyStudy = false,
     ) {
         if (!outputFormats.includes(outputFormat))
             throw new Error("识别输出格式无效");
@@ -100,6 +112,7 @@ export class FormulaJobs {
             path,
             rect,
             outputFormat,
+            academyStudy,
             decimalPlaces:
                 outputFormat === "calculatorDecimal"
                     ? decimalPlaces
@@ -129,6 +142,7 @@ export class FormulaJobs {
         const useCalculator = calculatorOutput(format);
         const multiple =
             useCalculator ||
+            format === "mathAcademy" ||
             format === "latex" ||
             format === "markdown" ||
             format === "inlineMath";
@@ -237,13 +251,15 @@ export class FormulaJobs {
                     displayPart(result, text),
                 );
             if (calculatorOutput(format)) {
+                const academy =
+                    format === "calculatorCas" || result.academyStudy;
                 if (recognized.calculatorSupported === false) {
                     result.status = "review";
                     result.message = "已识别原式，但计算器暂不支持这种写法";
+                    if (academy) result.outputIssue = result.message;
                     return result;
                 }
                 try {
-                    const academy = format === "calculatorCas";
                     const calculated = await Promise.all(
                         (recognized.formulas ?? [recognized.latex]).map(
                             (formula) =>
@@ -260,7 +276,11 @@ export class FormulaJobs {
                             academy && latex ? mathAcademyOutput(latex) : text;
                         return {
                             text: output,
-                            latex: numericDisplay(output) ? undefined : latex,
+                            latex: numericDisplay(output)
+                                ? undefined
+                                : academy
+                                  ? output
+                                  : latex,
                         };
                     });
                     result.latex = parts
@@ -271,12 +291,19 @@ export class FormulaJobs {
                     result.status = "review";
                     result.message =
                         error instanceof Error ? error.message : "计算未完成";
+                    if (academy) result.outputIssue = result.message;
                     return result;
                 }
-            } else if (result.outputFormat === "mathAcademy") {
+            } else if (academyFormula(result)) {
                 try {
-                    result.latex = mathAcademyOutput(recognized.latex);
-                    result.displayParts = [displayPart(result, result.latex)];
+                    const parts = (
+                        recognized.formulas ?? [recognized.latex]
+                    ).map(mathAcademyOutput);
+                    result.latex = parts.join(", ");
+                    result.displayParts = parts.map((text) => ({
+                        text,
+                        latex: text,
+                    }));
                 } catch (error) {
                     result.status = "review";
                     result.outputIssue =
@@ -291,8 +318,7 @@ export class FormulaJobs {
             if (outcome === "copied") {
                 result.status = "copied";
                 result.message =
-                    result.outputFormat === "mathAcademy" ||
-                    format === "calculatorCas"
+                    academyFormula(result) || format === "calculatorCas"
                         ? "Math Academy 公式已复制"
                         : "识别结果已复制到剪贴板";
             } else {
@@ -352,24 +378,32 @@ export class FormulaJobs {
         );
     }
 
+    async copyCaptureResult(id: string) {
+        const result = this.get(id);
+        if (result.outputIssue) throw Error(result.outputIssue);
+        if (result.status !== "copied" && result.status !== "review")
+            throw Error("识别结果尚未就绪");
+        await this.copyResultText(
+            academyFormula(result)
+                ? mathAcademyOutput(result.latex)
+                : result.latex,
+        );
+    }
+
     async copy(id: string, text: string) {
         const result = this.get(id);
         if (!result.latex || !text.trim() || text.length > 10000)
             throw new Error("没有可复制的公式");
-        const output =
-            result.outputFormat === "mathAcademy"
-                ? mathAcademyOutput(text)
-                : text;
+        const output = academyFormula(result) ? mathAcademyOutput(text) : text;
         await this.copyResultText(output);
         if (result.latex !== output)
             result.displayParts = [displayPart(result, output)];
         result.latex = output;
         result.outputIssue = undefined;
         result.status = "copied";
-        result.message =
-            result.outputFormat === "mathAcademy"
-                ? "Math Academy 公式已复制"
-                : "公式已复制到剪贴板";
+        result.message = academyFormula(result)
+            ? "Math Academy 公式已复制"
+            : "公式已复制到剪贴板";
         await this.archives.saveResult(result);
         this.changed();
         return result;

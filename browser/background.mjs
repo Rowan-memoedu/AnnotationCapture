@@ -1,5 +1,6 @@
 import { graspRoot, openPageAnnotation } from "./grasp-annotation.js";
 import { siteAdapter, siteMatches } from "./sites.mjs";
+import "./math-academy/task-path.js";
 
 let port;
 let binding;
@@ -30,7 +31,8 @@ function wasFocused(win, capturedAt) {
 
 async function readQuestion(tab, site, partial, dropdown, stillCurrent) {
     let frame;
-    for (const delay of [0, 80, 160, 320]) {
+    let step;
+    for (const delay of [0, 80, 160, 320, 480, 720, 960]) {
         if (delay) await new Promise(resolve => setTimeout(resolve, delay));
         if (!stillCurrent()) throw Error("批注请求已切换，请重新进入批注");
         [frame] = await chrome.scripting.executeScript({
@@ -40,14 +42,55 @@ async function readQuestion(tab, site, partial, dropdown, stillCurrent) {
             injectImmediately: true,
             world: "MAIN",
             func: site.question,
-            args: [null, [], false, { partial, dropdown }],
+            args: [null, [], false, { partial, dropdown, path: new URL(tab.url).pathname }],
         });
+        const observed = frame?.result?.snapshot?.step ?? frame?.result?.step;
+        if (step && observed && step !== observed) throw Error("加载期间已换题，请重新进入批注");
+        step ??= observed;
         if (!frame?.result?.loading) break;
     }
     return frame;
 }
 
+async function prepareQuestion(current, win, tab, site, stillCurrent) {
+    const { partial, dropdown } = current;
+    const [frame, zoom] = await Promise.all([
+        readQuestion(tab, site, partial, dropdown, stillCurrent),
+        chrome.tabs.getZoom(tab.id),
+    ]);
+    if (!stillCurrent())
+        throw Error("批注请求已切换，请重新进入批注");
+    if (!frame?.documentId || !frame?.result?.snapshot)
+        throw Error(frame?.result?.error || "当前题目未提供可填写的控件");
+    current.documentId = frame.documentId;
+    current.snapshot = frame.result.snapshot;
+    const {viewport, fieldBoxes} = frame.result;
+    const inset = viewport ? Math.max(0, (win.width - viewport.width * zoom) / 2) : 0;
+    return {
+        token: current.token,
+        siteId: current.siteId,
+        partial,
+        context: frame.result.fillContext ?? current.snapshot.context,
+        fieldBoxSpace: viewport ? "screen" : undefined,
+        fieldBoxes: viewport && fieldBoxes?.map(box => ({
+            id: box.id,
+            x: win.left + inset + box.x * zoom,
+            y: win.top + win.height - inset - (viewport.height - box.y) * zoom,
+            width: box.width * zoom,
+            height: box.height * zoom,
+        })),
+    };
+}
+
 async function execute(channel, message) {
+    if (message.action === "question" || message.action === "receipt") {
+        const current = binding;
+        if (!current || message.token !== current.token) throw Error("原题绑定已改变，请重新进入批注");
+        if (message.action === "question") return current.ready;
+        if (!message.operation || message.operation !== current.operation)
+            throw Error("未找到本次填写回执，请核对原题");
+        return current.receipt;
+    }
     if (message.action === "annotatePage") {
         const win = await chrome.windows.getLastFocused();
         if (!win.focused) return false;
@@ -87,39 +130,19 @@ async function execute(channel, message) {
         )
             throw Error("请将原题置于当前屏幕，再开始批注");
         const stillCurrent = () => port === channel && generation === bindingGeneration;
-        const [frame, zoom] = await Promise.all([
-            readQuestion(tab, site, partial, dropdown, stillCurrent),
-            chrome.tabs.getZoom(tab.id),
-        ]);
-        if (!stillCurrent())
-            throw Error("批注请求已切换，请重新进入批注");
-        if (!frame?.result?.snapshot)
-            throw Error(frame?.result?.error || "当前题目未提供可填写的控件");
-        binding = {
-            token: crypto.randomUUID(),
-            tabId: tab.id,
-            windowId: tab.windowId,
-            documentId: frame.documentId,
-            siteId: site.id,
-            snapshot: frame.result.snapshot,
-            partial,
-            dropdown,
+        if (!stillCurrent()) throw Error("批注请求已切换，请重新进入批注");
+        const current = binding = {
+            token: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId,
+            siteId: site.id, path: new URL(tab.url).pathname, partial, dropdown,
         };
-        const {viewport, fieldBoxes} = frame.result;
-        const inset = viewport ? Math.max(0, (win.width - viewport.width * zoom) / 2) : 0;
+        // Start the one immutable snapshot immediately. A slow page must not
+        // keep the native host waiting for its capture acknowledgement.
+        current.ready = prepareQuestion(current, win, tab, site, stillCurrent);
+        if (!message.deferred) return current.ready;
+        void current.ready.catch(() => {});
         return {
-            token: binding.token,
-            siteId: binding.siteId,
-            partial,
-            context: frame.result.fillContext ?? binding.snapshot.context,
-            fieldBoxSpace: viewport ? "screen" : undefined,
-            fieldBoxes: viewport && fieldBoxes?.map(box => ({
-                id: box.id,
-                x: win.left + inset + box.x * zoom,
-                y: win.top + win.height - inset - (viewport.height - box.y) * zoom,
-                width: box.width * zoom,
-                height: box.height * zoom,
-            })),
+            token: current.token, siteId: current.siteId, deferred: true,
+            studying: site.id === "math-academy" && academyTaskPath(current.path),
         };
     }
     const current = binding;
@@ -130,10 +153,22 @@ async function execute(channel, message) {
         message.token !== current.token ||
         tab.id !== current.tabId ||
         tab.windowId !== current.windowId ||
-        site.id !== current.siteId
+        site.id !== current.siteId ||
+        new URL(tab.url).pathname !== current.path ||
+        !current.snapshot || !current.documentId
     )
         throw Error("题目或标签页已切换，请重新进入批注");
-    const target = { tabId: tab.id, documentIds: [current.documentId] };
+    if (current.receipt && current.operation === message.operation && message.operation)
+        return current.receipt;
+    if (current.writing) throw Error("正在填写这道题");
+    current.operation = message.operation;
+    current.writing = true;
+    current.receipt = writeQuestion(current, site, message).finally(() => { current.writing = false; });
+    return current.receipt;
+}
+
+async function writeQuestion(current, site, message) {
+    const target = { tabId: current.tabId, documentIds: [current.documentId] };
     const [frame] = await chrome.scripting.executeScript({
         target,
         injectImmediately: true,
@@ -143,7 +178,8 @@ async function execute(channel, message) {
             current.snapshot,
             message.answers,
             message.detailed === true,
-            { partial: current.partial, dropdown: current.dropdown, overwriteIds: message.overwriteIds },
+            { partial: current.partial, dropdown: current.dropdown, overwriteIds: message.overwriteIds,
+                path: current.path, until: message.until },
         ],
     });
     if (frame?.result?.conflicts?.length) return frame.result;
@@ -248,6 +284,32 @@ function installInOpenTabs(matches, install) {
     )).catch(() => {});
 }
 
+const taskKey = tab => tab.incognito ? "academyPrivateTopic" : "academyLastTopic";
+const originKey = tab => taskKey(tab) + "." + tab.id;
+const taskStorage = tab => tab.incognito ? chrome.storage.session : chrome.storage.local;
+async function rememberTask(sender) {
+    const path = new URL(sender.url).pathname;
+    if (!academyTaskPath(path)) return;
+    const key = taskKey(sender.tab);
+    await Promise.all([
+        taskStorage(sender.tab).set({ [key]: path }),
+        chrome.storage.session.set({ [key + ".source"]: { id: sender.tab.id, path } }),
+    ]);
+}
+
+async function clearTasks(tab) {
+    const key = taskKey(tab);
+    const entries = await chrome.storage.session.get(null);
+    await chrome.storage.session.remove(Object.keys(entries).filter(id => id.startsWith(key + ".")));
+    await taskStorage(tab).remove(tab.incognito ? key : [key, "academyDailyXP"]);
+}
+
+async function lastTask(tab) {
+    const key = taskKey(tab);
+    const path = (await taskStorage(tab).get(key))[key];
+    return academyTaskPath(path) ? path : null;
+}
+
 async function switchTopicTab(sender, brushUp) {
     const source = sender.tab;
     const from = new URL(sender.url);
@@ -256,39 +318,73 @@ async function switchTopicTab(sender, brushUp) {
         const review = /^\/tasks\/\d+\/topics\/(\d+)\/review\/?$/.exec(from.pathname);
         if (!review) return false;
         path = "/topics/" + review[1];
-        await chrome.storage.local.set({ academyLastTopic: from.pathname });
+        await rememberTask(sender);
     } else {
-        path = (await chrome.storage.local.get("academyLastTopic")).academyLastTopic;
-        if (typeof path !== "string" || !/^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/.test(path)) return false;
+        path = await lastTask(source);
+        if (!path) return false;
+    }
+    const tabs = await chrome.tabs.query({ url: siteMatches });
+    if (!brushUp) {
+        // Follow the originating tab across Next Topic, including a navigation
+        // still pending at the time the user switches to the reference page.
+        const key = originKey(source);
+        const recentKey = taskKey(source) + ".source";
+        const records = await chrome.storage.session.get([key, recentKey]);
+        const saved = records[key];
+        const recent = records[recentKey];
+        const sourceId = saved?.id ?? source.openerTabId ?? (recent?.path === path ? recent.id : undefined);
+        const origin = tabs.find(tab => tab.id === sourceId &&
+            tab.id !== source.id && tab.incognito === source.incognito);
+        const url = origin?.pendingUrl || origin?.url;
+        if (siteAdapter(url) && academyTaskPath(new URL(url).pathname)) {
+            await activate(origin, source);
+            return true;
+        }
+        if (academyTaskPath(saved?.path)) path = saved.path;
     }
     const target = path.replace(/\/$/, "");
-    const tabs = await chrome.tabs.query({ url: siteMatches });
     const matches = tabs.filter(tab => {
         if (tab.id === source.id || tab.incognito !== source.incognito) return false;
         const url = tab.pendingUrl || tab.url;
         return siteAdapter(url) && new URL(url).pathname.replace(/\/$/, "") === target;
     });
     const existing = matches.find(tab => tab.windowId === source.windowId) ?? matches[0];
-    if (existing) {
-        await chrome.tabs.update(existing.id, { active: true });
-        if (existing.windowId !== source.windowId) {
-            await chrome.windows.update(existing.windowId, { focused: true });
-        }
-    } else {
-        await chrome.tabs.create({
-            windowId: source.windowId, active: true, url: from.origin + path,
+    const targetTab = existing ?? await chrome.tabs.create({
+        windowId: source.windowId, active: true, url: from.origin + path,
+        ...(brushUp ? { openerTabId: source.id } : {}),
+    });
+    if (brushUp) {
+        await chrome.storage.session.set({
+            [originKey(targetTab)]: { id: source.id, path: from.pathname },
         });
     }
+    if (existing) await activate(existing, source);
     return true;
 }
 
+async function activate(tab, source) {
+    await chrome.tabs.update(tab.id, { active: true });
+    if (tab.windowId !== source.windowId) await chrome.windows.update(tab.windowId, { focused: true });
+}
+
+chrome.tabs.onRemoved?.addListener(id => {
+    void chrome.storage.session.remove(["academyLastTopic." + id, "academyPrivateTopic." + id]);
+});
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.frameId !== 0 || !sender.documentId || !sender.tab || !siteAdapter(sender.url)) return;
+    if (message === "academy-remember-task" || message === "academy-last-task" ||
+        (message === "academy-clear-task" && /^\/(?:login|logout)\/?$/.test(new URL(sender.url).pathname))) {
+        const request = message === "academy-remember-task" ? rememberTask(sender)
+            : message === "academy-last-task" ? lastTask(sender.tab) : clearTasks(sender.tab);
+        request.then(respond, () => respond(null));
+        return true;
+    }
     if (message === "academy-return-topic" || message === "academy-brush-up") {
         switchTopicTab(sender, message === "academy-brush-up").then(respond, () => respond(false));
         return true;
     }
     if (message === "academy-task-document") {
+        if (sender.tab.active) void rememberTask(sender).catch(() => {});
         void installNextTopic({ id: sender.tab.id, url: sender.url }, sender.documentId).catch(() => {});
     }
 });
@@ -299,6 +395,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+    if (change.url && siteAdapter(change.url) && academyTaskPath(new URL(change.url).pathname))
+        void chrome.storage.session.remove(originKey(tab));
     if (change.url || change.status === "complete") {
         wake();
         void installKeyboard(tab).catch(() => {});

@@ -45,6 +45,66 @@ it("waits for the browser to reconnect without changing the capture timestamp", 
     }
 });
 
+it("recovers delayed snapshots and lost receipts without retargeting or repeating a write", async () => {
+    vi.useFakeTimers();
+    const bridge = new WebAnswerBridge();
+    const peer = new EventEmitter() as Socket;
+    const sent: { action: string; token?: string; operation?: string }[] = [];
+    const context = {
+        question: "[[s1]]",
+        fields: [{ id: "s1", format: "text", current: "" }],
+    };
+    peer.write = ((frame: Buffer) => {
+        const message = JSON.parse(frame.subarray(4).toString());
+        sent.push(message);
+        if (sent.length === 2 || message.action === "fill") return true;
+        const result =
+            message.action === "receipt"
+                ? { filled: 1 }
+                : {
+                      token: "original",
+                      siteId: "math-academy",
+                      studying: true,
+                      ...(message.action === "bind"
+                          ? { deferred: true }
+                          : { context }),
+                  };
+        const body = Buffer.from(JSON.stringify({ id: message.id, result }));
+        const header = Buffer.alloc(4);
+        header.writeUInt32LE(body.length);
+        peer.emit("data", header);
+        peer.emit("data", body);
+        return true;
+    }) as Socket["write"];
+    try {
+        (bridge as unknown as { attach(socket: Socket): void }).attach(peer);
+        const source = await bridge.capture({ x: 40, y: 40 });
+        expect(source.studying).toBe(true);
+        const slow = expect(source.read()).rejects.toThrow("题面读取");
+        await vi.advanceTimersByTimeAsync(4300);
+        await slow;
+        const target = await source.read();
+        const filling = bridge.fill(target, [{ id: "s1", value: "7" }]);
+        await vi.advanceTimersByTimeAsync(6600);
+        await expect(filling).resolves.toEqual({ filled: 1 });
+        expect(sent.map((item) => item.action)).toEqual([
+            "bind",
+            "question",
+            "question",
+            "fill",
+            "receipt",
+        ]);
+        expect(sent.slice(1).every((item) => item.token === "original")).toBe(
+            true,
+        );
+        expect(sent[4].operation).toBe(sent[3].operation);
+    } finally {
+        peer.emit("close");
+        bridge.close();
+        vi.useRealTimers();
+    }
+});
+
 it("selects guided entries among existing answers and otherwise uses the remaining blanks", () => {
     const context: WebQuestionContext = {
         question: "Values: [[s1]], [[s2]], [[s3]]",

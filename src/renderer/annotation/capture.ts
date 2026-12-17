@@ -169,7 +169,7 @@ export function installCompletion(
             copyButton.el.dataset.copy = "";
             copyButton.el.title = copyLabel;
             try {
-                await invoke("copyCaptureFormulaResult", text);
+                await invoke("copyCaptureFormulaResult", id);
                 copyButton.el.title = t("已复制到剪贴板");
                 copyButton.el.dataset.copy = "success";
             } catch {

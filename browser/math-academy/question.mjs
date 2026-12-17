@@ -173,9 +173,14 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         window.addEventListener("blur", discard);
     }
 
+    let identity;
     try {
+        if (options.path && options.path !== location.pathname)
+            throw Error("网页任务已切换，请重新进入批注");
         const started = performance.now();
         const { activity, assessment, quiz, step, questionId, root, part, quizParser, editors, widget } = currentQuestion();
+        if (questionId != null) identity = quiz ? `test/${assessment.testId}/${questionId}`
+            : part ? String(questionId) + "/" + part.id : String(questionId);
         if (
             !root ||
             (quiz && assessment.questionDiv !== root) ||
@@ -415,8 +420,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         )
             throw Error("题干或控件布局未能完整读取");
         const snapshot = {
-            step: quiz ? `test/${assessment.testId}/${questionId}`
-                : part ? String(questionId) + "/" + part.id : String(questionId),
+            step: identity,
             context: { question, fields },
         };
         if (!expected) {
@@ -524,6 +528,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             return previous && previous !== value && !allowed.has(c.id) ? [c.id] : [];
         });
         if (conflicts.length) return { conflicts };
+        if (Date.now() >= options.until) throw Error("网页填写请求已过期，未写入答案");
         const written = [];
         const writeStarted = performance.now();
         const stillCurrent = () =>
@@ -581,7 +586,15 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             if (!verify()) {
                 await new Promise((resolve, reject) => {
                     // Recheck both rendered controls and widgets that update only JavaScript state.
-                    const observer = new MutationObserver(() => check());
+                    // Some editors mutate the DOM while reporting answers. Yield
+                    // before reading again so the deadline cannot be starved.
+                    let scheduled;
+                    const observer = new MutationObserver(() => {
+                        scheduled ??= setTimeout(() => {
+                            scheduled = undefined;
+                            check();
+                        }, 0);
+                    });
                     const poll = setInterval(check, 60);
                     const deadline = setTimeout(() => check(true), 3000);
                     function check(expired = false) {
@@ -595,6 +608,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                             error = e;
                         }
                         observer.disconnect();
+                        clearTimeout(scheduled);
                         clearInterval(poll);
                         clearTimeout(deadline);
                         if (error) reject(error);
@@ -634,6 +648,6 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             throw error;
         }
     } catch (error) {
-        return { error: error.message, ...(!expected && error.loading ? { loading: true } : {}) };
+        return { error: error.message, ...(!expected && error.loading ? { loading: true, step: identity } : {}) };
     }
 }
