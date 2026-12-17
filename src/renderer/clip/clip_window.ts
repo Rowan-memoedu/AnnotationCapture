@@ -64,6 +64,7 @@ import {
 import { installToolbarDock } from "../annotation/toolbarDock";
 import {
     drawingStyle,
+    initializeDrawingStyles,
     mergeToolChanges,
     mergeToolOptions,
     toolFields,
@@ -129,6 +130,7 @@ const store: typeof renderStore = {
     },
 };
 initStyle(store);
+initializeDrawingStyles(store);
 
 function iconEl(src: IconType) {
     return view().add(
