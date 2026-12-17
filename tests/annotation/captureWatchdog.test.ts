@@ -6,6 +6,29 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
+it("allows one early renderer replacement without shortening the recovery or low-memory budget", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const expired = vi.fn();
+    for (const [retryRenderer, constrained, budget] of [
+        [true, false, 2000],
+        [false, false, 8000],
+        [true, true, 30_000],
+    ] as const) {
+        const watch = watchCaptureStartup({
+            constrained: () => constrained,
+            retryRenderer,
+            waiting: vi.fn(),
+            expired,
+        });
+        vi.advanceTimersByTime(budget - 1);
+        expect(expired).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(expired).toHaveBeenCalledWith("renderer", constrained);
+        expired.mockClear();
+        watch.stop();
+    }
+});
+
 it("recognizes low physical memory or Windows paging headroom", () => {
     expect(
         captureMemoryConstrained({ free: 615_000, swapTotal: 0, swapFree: 0 }),

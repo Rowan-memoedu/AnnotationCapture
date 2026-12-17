@@ -13,6 +13,7 @@ export function captureMemoryConstrained({
 
 export function watchCaptureStartup(options: {
     constrained: () => boolean;
+    retryRenderer?: boolean;
     waiting: () => void;
     expired: (phase: CaptureStartupPhase, constrained: boolean) => void;
 }) {
@@ -25,7 +26,11 @@ export function watchCaptureStartup(options: {
 
     function check() {
         constrained ||= options.constrained();
-        const budget = (constrained ? pressuredBudget : normalBudget)[phase];
+        const budget = constrained
+            ? pressuredBudget[phase]
+            : phase === "renderer" && options.retryRenderer
+              ? 2000
+              : normalBudget[phase];
         const remaining = budget - (performance.now() - phaseStarted);
         if (remaining > 0) {
             timer = setTimeout(check, remaining);

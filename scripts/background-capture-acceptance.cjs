@@ -50,7 +50,7 @@ async function drawStrokes(page) {
         let historyCopies = 0;
         const clone = window.structuredClone;
         window.structuredClone = (value, options) => {
-            if (value?.canvas && Array.isArray(value.rect)) historyCopies++;
+            historyCopies += value?.canvas?.objects?.length ?? value?.objects?.length ?? (value?.acPressure ? 1 : 0);
             return clone(value, options);
         };
         const sample = (type, x, y, pressure) => canvas.dispatchEvent(new PointerEvent(type, {
@@ -227,7 +227,7 @@ async function run(slowSettings) {
         if (drawn) {
             const archived = await app.evaluate(() => globalThis.result.archivedObjects);
             assert.equal(archived, strokes);
-            assert.ok(drawn.historyCopies <= strokes);
+            assert.equal(drawn.historyCopies, strokes);
             console.log('DRAWING_PERFORMANCE', JSON.stringify(drawn));
         }
         return { ...initial, ...result, cursor, drawn, slowSettings, pressureCase, timeoutDiagnostic };

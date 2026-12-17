@@ -329,7 +329,11 @@ pnpm run release:win
 
 `node scripts/background-capture-acceptance.cjs` 在 Windows 上验证仅托盘启动后的第一次全局快捷键。脚本同时检查设置读取延迟时的首次启动，以及固定笔迹序列的处理时间和撤销快照复制次数。加 `--pressure` 验证低内存下保留原画布启动、显示等待状态并恢复截图。加 `--timeouts` 验证取帧连续超时后仍能再次用快捷键打开。截图像素仅保存在验收进程内存中。
 
-截图超时或失败通过托盘和已打开的设置页显示。数据目录的 `last-capture-startup-error.json` 只记录失败阶段、耗时、版本和当时的可用内存。
+截图画布装好事件处理器后即可开始取帧。内存充足时，首次等待画布就绪超过 2 秒会重建一次空窗口，重试最多等 8 秒。Windows 内存紧张时保留原窗口，最多等 30 秒。后台预热超过 30 秒仍未就绪的空窗口会被回收。编辑中的画布不会因超时被关闭。
+
+截图超时或失败通过托盘和已打开的设置页显示。数据目录的 `last-capture-startup-error.json` 保存最近一次启动失败。`capture-events.jsonl` 记录预热异常、重试、恢复、窗口无响应等事件的时间、版本、阶段、加载状态、可用内存及启动耗时，达到 64 KiB 后从头记录。两者均不含题面、截图或笔迹。
+
+截图批注和快速白板连续书写时，撤销记录复用已保存的笔迹，只深拷贝新增笔画。切换工具、编辑已有对象或撤销后重新生成快照。归档仍从当前画布完整导出。`node scripts/capture-response-acceptance.cjs` 用合成压感笔迹检查 200 笔的复制量、抬笔耗时、撤销重做和归档，并模拟首次画布就绪信号丢失及编辑时的无响应通知。可用 `ANNOTATION_EVIDENCE` 指定测试目录。
 
 `scripts/upgrade-acceptance.cjs` 从旧版正式 ZIP 启动，在同一程序路径覆盖新版，检查默认/自定义数据目录、原归档哈希、设置、首次邀请码登录及重复覆盖后免登录。需要分别指定旧、新 ZIP 和私密邀请码文件，可通过 `ANNOTATION_OLD_ZIP`、`ANNOTATION_NEW_ZIP`、`ANNOTATION_INVITE_FILE` 配置。
 

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { appendFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -157,6 +157,37 @@ let captureStarting = false;
 let captureSaving = false;
 let captureReady: Promise<void> | null = null;
 let rendererReady: (() => void) | undefined;
+let captureLog = Promise.resolve();
+function recordCaptureEvent(win: BrowserWindow, reason: string) {
+    const memory = process.getSystemMemoryInfo();
+    const entry = {
+        at: new Date().toISOString(),
+        version: app.getVersion(),
+        reason,
+        ...(captureOpening?.watchdog.snapshot() ?? {
+            phase: activeCapture ? "editing" : "prewarm",
+        }),
+        loading: win.webContents.isLoadingMainFrame(),
+        rendererReady: !rendererReady,
+        freeMemoryMb: Math.round(memory.free / 1024),
+        ...(process.platform === "win32"
+            ? { memoryConstrained: captureMemoryConstrained(memory) }
+            : {}),
+    };
+    const file = join(dataRoot, "capture-events.jsonl");
+    captureLog = captureLog
+        .then(async () => {
+            const size = await stat(file).then(
+                (s) => s.size,
+                () => 0,
+            );
+            await appendFile(file, `${JSON.stringify(entry)}\n`, {
+                flag: size >= 64 * 1024 ? "w" : "a",
+            });
+        })
+        .catch(() => {});
+    return entry;
+}
 let captureOpening:
     | {
           watchdog: ReturnType<typeof watchCaptureStartup>;
@@ -337,6 +368,12 @@ function prepareCaptureWindow() {
         },
     });
     captureWindow = win;
+    win.on("unresponsive", () => {
+        if (win === captureWindow) recordCaptureEvent(win, "unresponsive");
+    });
+    win.on("responsive", () => {
+        if (win === captureWindow) recordCaptureEvent(win, "responsive");
+    });
     win.on("close", (event) => {
         if (activeCapture) {
             event.preventDefault();
@@ -371,6 +408,7 @@ function prepareCaptureWindow() {
     win.webContents.on("render-process-gone", (_event, details) => {
         if (win !== captureWindow) return;
         if (activeCapture) {
+            recordCaptureEvent(win, "renderer-exit");
             failCapture(win, "批注窗口异常退出，本次未归档的笔迹可能丢失。");
         } else if (captureStarting) {
             if (
@@ -386,13 +424,16 @@ function prepareCaptureWindow() {
             );
         } else win.destroy();
     });
-    const initialized = new Promise<void>((resolve, reject) => {
-        rendererReady = resolve;
+    captureReady = new Promise<void>((resolve, reject) => {
+        // The renderer signals after installing all its handlers. Ancillary
+        // resources can still be loading when the canvas is ready for IPC.
+        rendererReady = () => {
+            rendererReady = undefined;
+            resolve();
+        };
         win.once("closed", () => reject(Error("Capture renderer closed")));
+        void load(win, "capture.html").catch(reject);
     });
-    captureReady = Promise.all([load(win, "capture.html"), initialized]).then(
-        () => {},
-    );
     return captureReady;
 }
 function frameReader(id: number) {
@@ -415,9 +456,20 @@ function prewarmCapture() {
         for (const display of screen.getAllDisplays()) frameReader(display.id);
     const ready = prepareCaptureWindow();
     const win = captureWindow;
-    void ready.catch(() => {
-        if (win === captureWindow && !captureStarting) win?.destroy();
-    });
+    if (!win || !rendererReady) return;
+    const retire = (reason: string) => {
+        if (win !== captureWindow || captureStarting || activeCapture) return;
+        recordCaptureEvent(win, reason);
+        win.destroy();
+    };
+    const timer = setTimeout(() => retire("prewarm-timeout"), 30_000);
+    void ready.then(
+        () => clearTimeout(timer),
+        () => {
+            clearTimeout(timer);
+            retire("prewarm-error");
+        },
+    );
 }
 function captureUnderMemoryPressure() {
     return (
@@ -448,7 +500,8 @@ function setCaptureNotice(message: string, notify = false) {
 }
 function retryCapture(win: BrowserWindow) {
     const retry = captureOpening?.retry;
-    if (!retry) return false;
+    if (!retry || win !== captureWindow || activeCapture) return false;
+    recordCaptureEvent(win, "retry");
     win.destroy();
     retry();
     return true;
@@ -460,18 +513,8 @@ function failCapture(
     restorePanel = captureOpening?.restorePanel,
 ) {
     if (win && win !== captureWindow) return;
-    if (reason) {
-        const memory = process.getSystemMemoryInfo();
-        const diagnostic = {
-            at: new Date().toISOString(),
-            version: app.getVersion(),
-            reason,
-            ...(captureOpening?.watchdog.snapshot() ?? { phase: "renderer" }),
-            freeMemoryMb: Math.round(memory.free / 1024),
-            ...(process.platform === "win32"
-                ? { memoryConstrained: captureMemoryConstrained(memory) }
-                : {}),
-        };
+    if (reason && win) {
+        const diagnostic = recordCaptureEvent(win, reason);
         void writeFile(
             join(dataRoot, "last-capture-startup-error.json"),
             JSON.stringify(diagnostic),
@@ -540,14 +583,10 @@ async function capture(
                       }),
             watchdog: watchCaptureStartup({
                 constrained: captureUnderMemoryPressure,
+                retryRenderer: !recovery,
                 waiting: () => setCaptureNotice("正在准备截图，画布尚未就绪。"),
-                expired: (phase, constrained) => {
-                    if (
-                        !constrained &&
-                        phase !== "renderer" &&
-                        retryCapture(startingWindow)
-                    )
-                        return;
+                expired: (_phase, constrained) => {
+                    if (!constrained && retryCapture(startingWindow)) return;
                     failCapture(
                         startingWindow,
                         constrained
@@ -791,6 +830,8 @@ function showCaptureWindow() {
 }
 mainOn("clip_show", (_, event) => {
     if (event.sender !== captureWindow?.webContents) return;
+    if (captureOpening && !captureOpening.retry)
+        recordCaptureEvent(captureWindow, "recovered");
     const restorePanel = captureOpening?.restorePanel;
     captureOpening?.watchdog.stop();
     captureOpening = undefined;
