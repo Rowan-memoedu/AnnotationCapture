@@ -176,6 +176,39 @@ test("the worker reconnects after the native host closes and keeps only the late
         await bind("already-background", Date.now() + 1);
         assert.match(channels[1].messages.at(-1).error, /原题置于当前屏幕/);
         assert.equal(executions.length, 5);
+
+        // A stopped desktop app must not start another burst on every page load.
+        let now = performance.now();
+        t.mock.method(performance, "now", () => now);
+        for (const ms of [350, 1000, 3000, 8000]) {
+            await channels.at(-1).onDisconnect.emit();
+            await chrome.tabs.onActivated.emit({ tabId: 1 });
+            assert.equal(retries.length, 1);
+            const attempt = retries.shift();
+            assert.equal(attempt.ms, ms);
+            now += ms;
+            attempt.fn();
+            await setImmediate();
+        }
+        await channels.at(-1).onDisconnect.emit();
+        const exhausted = channels.length;
+        for (let i = 0; i < 12; i++) {
+            await chrome.tabs.onUpdated.emit(i, { status: "complete" }, { id: i, url: "https://example.org/" });
+            await chrome.windows.onFocusChanged.emit(1);
+        }
+        assert.equal(channels.length, exhausted);
+        assert.equal(retries.length, 0);
+        now += 60000;
+        await chrome.alarms.onAlarm.emit({ name: "reconnect" });
+        assert.equal(channels.length, exhausted + 1);
+        await channels.at(-1).onDisconnect.emit();
+        assert.equal(retries.length, 0, "A failed probe should not spawn another burst");
+        now += 60000;
+        await chrome.tabs.onActivated.emit({ tabId: 1 });
+        assert.equal(channels.length, exhausted + 2);
+        now += 60000;
+        await channels.at(-1).onDisconnect.emit();
+        assert.equal(retries.shift().ms, 350, "An idle stable connection restores the fast retry budget");
     } finally {
         delete globalThis.chrome;
     }
