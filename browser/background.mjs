@@ -6,6 +6,8 @@ let binding;
 let bindingGeneration = 0;
 let reconnectTimer;
 let reconnectAttempt = 0;
+let nextProbe = 0;
+const probeInterval = 30000;
 let focusedWindow;
 let focusRevision = 0;
 let lastBlur;
@@ -156,6 +158,7 @@ async function connect() {
     const channel = chrome.runtime.connectNative(
         "edu.memo.annotationcapture.mathacademy",
     );
+    const opened = performance.now();
     port = channel;
     channel.onDisconnect.addListener(() => {
         void chrome.runtime.lastError;
@@ -163,6 +166,8 @@ async function connect() {
             port = undefined;
             binding = undefined;
             bindingGeneration++;
+            // A quiet, long-lived connection may never have received a request.
+            if (performance.now() - opened >= probeInterval) reconnectAttempt = 0;
             scheduleReconnect();
         }
     });
@@ -189,8 +194,13 @@ async function connect() {
 }
 
 function scheduleReconnect() {
-    if (reconnectTimer !== undefined || reconnectAttempt >= reconnectDelays.length)
+    if (reconnectTimer !== undefined) return;
+    if (reconnectAttempt >= reconnectDelays.length) {
+        // Let the next alarm or browser event probe once after the cooldown.
+        // Only a stable port or a desktop request restores fast retries.
+        nextProbe = performance.now() + probeInterval;
         return;
+    }
     reconnectTimer = setTimeout(() => {
         reconnectTimer = undefined;
         connect().catch(scheduleReconnect);
@@ -198,8 +208,7 @@ function scheduleReconnect() {
 }
 
 const wake = () => {
-    if (!port && reconnectTimer === undefined) {
-        reconnectAttempt = 0;
+    if (!port && reconnectTimer === undefined && performance.now() >= nextProbe) {
         void connect().catch(scheduleReconnect);
     }
 };
