@@ -1,7 +1,7 @@
 (() => {
     const study = /^\/tasks\/\d+\/topics\/\d+\/(?:lesson|listen|review)\/?$/;
     const returnPage = /^\/(?:topics\/\d+(?:\/(?:lesson|listen|review))?|courses(?:\/\d+(?:\/outline)?)?)\/?$/;
-    const lastTopic = "academyLastTopic";
+    const lastTopic = chrome.extension.inIncognitoContext ? "academyPrivateTopic" : "academyLastTopic";
 
     const id = "annotationcapture-daily-xp";
     const previous = document.getElementById(id);
@@ -223,7 +223,7 @@
 
     function showReturn(path) {
         // Only a task with an actual study route can become a return destination.
-        destination = typeof path === "string" && study.test(path) ? path : null;
+        destination = academyTaskPath(path) ? path : null;
         button.hidden = !destination;
         if (!destination && !current) {
             host.remove();
@@ -238,8 +238,8 @@
     }
 
     function remember() {
-        if (study.test(location.pathname) && !document.hidden && chrome.runtime.id) {
-            void chrome.storage.local.set({ [lastTopic]: location.pathname }).catch(() => {});
+        if (academyTaskPath(location.pathname) && !document.hidden && chrome.runtime.id) {
+            void chrome.runtime.sendMessage("academy-remember-task").catch(() => {});
         }
     }
 
@@ -251,24 +251,24 @@
         destination = null;
         close();
         host.remove();
+        remember();
         if (study.test(location.pathname)) {
             button.hidden = false;
             button.setAttribute("aria-controls", "today");
             document.body.append(host);
-            remember();
             if (shareCache) void chrome.storage.local.get(cacheKey).then(values => {
                 if (version === revision && values[cacheKey]) acceptCache(values[cacheKey]);
             }).catch(() => {});
             if (change !== undefined) open(change);
         } else if (/^\/(?:login|logout)\/?$/.test(location.pathname)) {
             cached = undefined;
-            void chrome.storage.local.remove(shareCache ? [lastTopic, cacheKey] : lastTopic).catch(() => {});
+            void chrome.runtime.sendMessage("academy-clear-task").catch(() => {});
         } else if (/^\/learn\/?$/.test(location.pathname)) {
             savePoints(document.getElementById("dailyGoalPoints")?.textContent);
         } else if (returnPage.test(location.pathname)) {
             returning = true;
-            void chrome.storage.local.get(lastTopic).then(values => {
-                if (revision === version) showReturn(values[lastTopic]);
+            void chrome.runtime.sendMessage("academy-last-task").then(path => {
+                if (revision === version) showReturn(path);
             }).catch(() => {});
         } else if (change !== undefined) {
             // A task such as a quiz can receive the XP popup without a return button.

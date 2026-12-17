@@ -177,6 +177,31 @@ test("the worker reconnects after the native host closes and keeps only the late
         assert.match(channels[1].messages.at(-1).error, /原题置于当前屏幕/);
         assert.equal(executions.length, 5);
 
+        focused = true;
+        url = "https://mathacademy.com/tasks/8/multisteps/3";
+        const send = async message => {
+            await channels[1].onMessage.emit({ id: "capture", ...message });
+            return channels[1].messages.at(-1);
+        };
+        const ack = await send({ action: "bind", deferred: true });
+        const { token, studying } = ack.result;
+        assert.equal(studying, true);
+        const ready = send({ action: "question", token });
+        executions[5].resolve([{ documentId: "original", result: { snapshot } }]);
+        assert.deepEqual((await ready).result.context, snapshot.context);
+        const fillRequest = { action: "fill", token, operation: "once", answers: [] };
+        const writing = send(fillRequest);
+        await setImmediate();
+        const receipt = send({ ...fillRequest, action: "receipt" });
+        assert.deepEqual(executions[6].details.target.documentIds, ["original"]);
+        executions[6].resolve([{ result: { filled: 1 } }]);
+        assert.deepEqual(await writing, await receipt);
+        assert.deepEqual(await send(fillRequest), await writing);
+        assert.equal(executions.length, 7);
+        url = url.replace("steps/3", "steps/4");
+        assert.match((await send(fillRequest)).error, /已切换/);
+        assert.equal(executions.length, 7);
+
         // A stopped desktop app must not start another burst on every page load.
         let now = performance.now();
         t.mock.method(performance, "now", () => now);

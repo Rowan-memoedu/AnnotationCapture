@@ -57,7 +57,11 @@ import {
     windowsDataRoot,
     windowsProfileFile,
 } from "./updateProfile";
-import { WebAnswerBridge, type WebAnswerTarget } from "./webAnswerBridge";
+import {
+    WebAnswerBridge,
+    type WebAnswerCapture,
+    type WebAnswerTarget,
+} from "./webAnswerBridge";
 import {
     calculateWebAnswers,
     formatWebAnswers,
@@ -139,6 +143,7 @@ let retention: ArchiveRetention;
 let startup: AnnotationStartup;
 let captureWindow: BrowserWindow | null = null;
 const webAnswers = new WebAnswerBridge();
+let webCapture: WebAnswerCapture | undefined;
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
 let webAnswerBinding: Promise<void> | undefined;
@@ -385,6 +390,7 @@ function prepareCaptureWindow() {
             webAnswerRetry = false;
             refreshTray();
         }
+        webCapture = undefined;
         webAnswerTarget = undefined;
         webAnswerReason = "";
         webAnswerBinding = undefined;
@@ -568,7 +574,7 @@ async function capture(
         const startingWindow = win;
         webAnswerBinding = binding.then((bound) => {
             if (startingWindow !== captureWindow) return;
-            webAnswerTarget = "target" in bound ? bound.target : undefined;
+            webCapture = "target" in bound ? bound.target : undefined;
             webAnswerReason = "message" in bound ? bound.message : "";
         });
         captureOpening = {
@@ -643,7 +649,7 @@ function bindCaptureQuestion(
         ? Promise.resolve({
               message: "请在受支持网站的题目页开始本次批注",
           })
-        : webAnswers.bind(point).then(
+        : webAnswers.capture(point).then(
               (target) => ({ target }),
               (error: Error) => ({ message: error.message }),
           );
@@ -1056,12 +1062,15 @@ handle("formula", async (input) => {
         pendingFormula = undefined;
     }
     try {
+        const win = captureWindow;
+        await webAnswerBinding;
         const result = await jobs.create(
             input.archiveId,
             input.png,
             input.rect,
             input.outputFormat,
             input.decimalPlaces,
+            win === captureWindow && webCapture?.studying === true,
         );
         void jobs.run(result.id, input.png, reading);
         return result;
@@ -1118,7 +1127,7 @@ handle("state", () => ({
 }));
 handle("clipboardStatus", () => jobs.clipboardStatus());
 handle("captureFormulaResult", (id) => jobs.captureResult(id));
-handle("copyCaptureFormulaResult", (text) => jobs.copyResultText(text));
+handle("copyCaptureFormulaResult", (id) => jobs.copyCaptureResult(id));
 handle("captureConfig", () => config.public());
 handle("configureTools", (input) => {
     const result = config.saveTools(input);
@@ -1138,6 +1147,13 @@ handle("setExitAfterRecognition", (enabled) => {
 handle("webAnswerTarget", async () => {
     const win = captureWindow;
     await webAnswerBinding;
+    if (win === captureWindow && webCapture && !webAnswerTarget) {
+        const source = webCapture;
+        const target = await source.read();
+        if (win !== captureWindow || source !== webCapture)
+            throw Error("批注已切换，请重新进入原题");
+        webAnswerTarget = target;
+    }
     return win === captureWindow && webAnswerTarget
         ? {
               boxes: webAnswerTarget.fieldBoxes,

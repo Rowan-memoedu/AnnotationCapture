@@ -290,9 +290,34 @@ async function main() {
         ]);
         await reading.getByRole("button", { name: "Return to last Topic" }).click();
         await checkActive(actual);
+        // Keep the source association even when another study tab becomes visible.
+        for (const path of ["/tasks/10/multisteps/30", "/tasks/11/tests/44/start",
+            "/tasks/11/tests/44", "/tasks/12/diagnostics/5", "/tasks/13/topics/3/practice"]) {
+            await studyTab.goto(host + path);
+            await studyTab.locator("#answer").fill("step in progress");
+            await page.bringToFront();
+            await page.goto(host + lesson);
+            await reading.bringToFront();
+            await reading.getByRole("button", { name: "Return to last Topic" }).click();
+            await checkActive(host + path);
+            assert.equal(await studyTab.locator("#answer").inputValue(), "step in progress");
+            assert.equal(context.pages().length, 3);
+        }
         await reading.close();
         await studyTab.close();
         await page.bringToFront();
+        for (const path of ["/tasks/10/multisteps/30", "/tasks/11/tests/44/start",
+            "/tasks/11/tests/44", "/tasks/12/diagnostics/5"]) {
+            await page.goto(host + path);
+            await page.goto(host + "/topics/21");
+            await back.waitFor();
+            const created = context.waitForEvent("page", { timeout: 6000 });
+            await back.click();
+            const restored = await created;
+            await restored.waitForURL(host + path);
+            await restored.close();
+            await page.bringToFront();
+        }
         await page.goto(host + "/logout");
         await page.goto(host + "/topics/4");
         await worker.evaluate(async () => {

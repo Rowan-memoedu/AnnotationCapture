@@ -193,6 +193,7 @@ export type FormulaState =
     | "error";
 export type FormulaDisplayPart = { text: string; latex?: string };
 export type FormulaResult = {
+    academyStudy?: boolean;
     id: string;
     archiveId: string;
     path: string;
@@ -470,7 +471,7 @@ export type AnnotationMessages = {
     captureFormulaResult: (
         id: string,
     ) => Pick<FormulaResult, "latex" | "displayParts"> | null;
-    copyCaptureFormulaResult: (text: string) => void;
+    copyCaptureFormulaResult: (id: string) => void;
     state: () => AppState;
     clipboardStatus: () => { available: boolean; confirmedIds: string[] };
     configure: (config: ConfigInput) => PublicConfig;

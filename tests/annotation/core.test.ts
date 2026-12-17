@@ -249,7 +249,7 @@ describe("formula task boundaries", () => {
             delivery,
             () => {},
         );
-        const create = (format: OutputFormat = "latex") =>
+        const create = (format: OutputFormat = "latex", studying = false) =>
             jobs.create(
                 input.id,
                 png(2, 2),
@@ -260,6 +260,8 @@ describe("formula task boundaries", () => {
                     height: 2,
                 },
                 format,
+                undefined,
+                studying,
             );
         return {
             jobs,
@@ -326,6 +328,42 @@ describe("formula task boundaries", () => {
             ).status,
         ).toBe("unconfigured");
     });
+    it("uses the captured study flag for preview, clipboard, retry and auto-detected math only", async () => {
+        const raw = "$\\displaystyle \\dfrac{a}{2}$";
+        const { jobs, create, writes } = await setup({
+            recognize: async (_png, _signal, format) =>
+                format === "auto"
+                    ? { latex: raw, detectedType: "formula", model: "fixture" }
+                    : format === "text"
+                      ? { latex: "$5", model: "fixture" }
+                      : {
+                            latex: raw,
+                            formulas: [raw, "$π$"],
+                            model: "fixture",
+                        },
+        });
+        const job = await create("markdown", true);
+        await jobs.run(job.id);
+        const value = "\\frac{a}{2}";
+        expect(await jobs.captureResult(job.id)).toEqual({
+            latex: `${value}, \\pi`,
+            displayParts: [value, "\\pi"].map((text) => ({
+                text,
+                latex: text,
+            })),
+        });
+        await jobs.copyCaptureResult(job.id);
+        await jobs.run(job.id);
+        await jobs.run((await create("auto", true)).id);
+        await jobs.run((await create("text", true)).id);
+        await jobs.run((await create("auto")).id);
+        expect(writes).toEqual([
+            ...Array(3).fill(`${value}, \\pi`),
+            value,
+            "$5",
+            raw,
+        ]);
+    });
     it("adapts Math Academy locally and preserves the gateway transcription", async () => {
         const raw = "\\displaystyle \\dfrac{X+x}{2}";
         const recognize = vi.fn<FormulaProvider["recognize"]>(async () => ({
@@ -358,6 +396,9 @@ describe("formula task boundaries", () => {
         expect(job.outputIssue).toContain("Math Academy");
         expect(writes).toEqual([]);
         await expect(jobs.copy(job.id, raw)).rejects.toThrow("Math Academy");
+        await expect(jobs.copyCaptureResult(job.id)).rejects.toThrow(
+            "Math Academy",
+        );
         expect(writes).toEqual([]);
         expect(
             JSON.parse(
@@ -427,6 +468,9 @@ describe("formula task boundaries", () => {
                 { text: "3/8", latex: "\\frac{3}{8}" },
             ]);
             expect(writes).toEqual(["\\frac{3}{8}", "3/8"]);
+            const study = await create("calculator", true);
+            await jobs.run(study.id);
+            expect(study.latex).toBe(cas.latex);
         } finally {
             vi.unstubAllEnvs();
         }

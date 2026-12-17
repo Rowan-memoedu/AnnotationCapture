@@ -71,6 +71,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             { id: "s3", value: "cm" },
             { id: "s1", value: "7" },
         ];
+        assert.match((await fill(answers, initial.snapshot, true, { until: Date.now() - 1 })).error, /已过期/);
+        assert.deepEqual(await read(), ["old", "", "0", ""]);
         await page.locator("#step-current input").first().fill("user edit");
         assert.ok((await fill(answers)).error);
         assert.deepEqual(await read(), ["old", "user edit", "0", ""]);

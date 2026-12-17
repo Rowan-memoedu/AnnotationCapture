@@ -72,9 +72,17 @@ export type WebAnswerTarget = {
     siteId: string;
     context: WebQuestionContext;
     partial?: boolean;
+    deferred?: boolean;
     fieldBoxes?: WebAnswerFieldBox[];
     fieldBoxSpace?: "screen";
 };
+
+export type WebAnswerCapture = {
+    studying: boolean;
+    read: () => Promise<WebAnswerTarget>;
+};
+
+class BrowserTimeout extends Error {}
 
 export class WebAnswerBridge {
     private server = createServer((socket) => this.attach(socket));
@@ -207,7 +215,11 @@ export class WebAnswerBridge {
             }
         });
     }
-    private send<T>(peer: Socket, message: object, ms: number): Promise<T> {
+    private send<T>(
+        peer: Socket,
+        message: { action: string; [key: string]: unknown },
+        ms: number,
+    ): Promise<T> {
         return new Promise((ok, fail) => {
             const id = randomUUID();
             const finish = (result: unknown, error?: string) => {
@@ -216,10 +228,18 @@ export class WebAnswerBridge {
                 if (error) fail(Error(error));
                 else ok(result as T);
             };
-            const timer = setTimeout(
-                () => finish(null, "浏览器响应超时，请重新进入批注"),
-                ms,
-            );
+            const timer = setTimeout(() => {
+                this.requests.delete(id);
+                const reason =
+                    message.action === "bind"
+                        ? "浏览器未确认批注窗口，正在重新连接，请重新进入批注"
+                        : message.action === "question"
+                          ? "题面读取仍未完成，可保留笔迹再次提交"
+                          : "未收到网页填写回执，请先核对原题";
+                fail(new BrowserTimeout(reason));
+                // Recycle silent hosts only before binding, never during a write.
+                if (message.action === "bind") peer.destroy();
+            }, ms);
             this.requests.set(id, { peer, finish });
             const body = Buffer.from(
                 JSON.stringify({ id, ...message }),
@@ -251,6 +271,9 @@ export class WebAnswerBridge {
         );
     }
     async bind(point: { x: number; y: number }): Promise<WebAnswerTarget> {
+        return (await this.capture(point)).read();
+    }
+    async capture(point: { x: number; y: number }): Promise<WebAnswerCapture> {
         const capturedAt = Date.now();
         if (!this.peers.size && !this.problem) {
             await new Promise<void>((resolve) => {
@@ -270,10 +293,14 @@ export class WebAnswerBridge {
             );
         const responses = await Promise.allSettled(
             [...this.peers].map(async (peer) => {
-                const r = await this.send<Omit<WebAnswerTarget, "peer">>(
+                type Reply = Omit<WebAnswerTarget, "peer"> & {
+                    studying?: boolean;
+                };
+                const r = await this.send<Reply>(
                     peer,
                     {
                         action: "bind",
+                        deferred: true,
                         point,
                         capturedAt,
                         partial: true,
@@ -282,22 +309,47 @@ export class WebAnswerBridge {
                     1900,
                 );
                 if (
-                    typeof r?.token !== "string" ||
+                    !r?.token ||
+                    typeof r.token !== "string" ||
                     (r.siteId !== undefined &&
                         (typeof r.siteId !== "string" ||
-                            !/^[a-z][a-z0-9-]{0,63}$/.test(r.siteId))) ||
-                    typeof r.context?.question !== "string" ||
-                    !Array.isArray(r.context.fields)
+                            !/^[a-z][a-z0-9-]{0,63}$/.test(r.siteId)))
                 )
-                    throw Error("网页控件未完成加载");
+                    throw Error("网页绑定无效");
+                const siteId = r.siteId ?? "math-academy";
+                const read = async (): Promise<WebAnswerTarget> => {
+                    const data = r.deferred
+                        ? await this.send<Reply>(
+                              peer,
+                              { action: "question", token: r.token },
+                              4200,
+                          )
+                        : r;
+                    if (
+                        data?.token !== r.token ||
+                        data.siteId !== r.siteId ||
+                        typeof data.context?.question !== "string" ||
+                        !Array.isArray(data.context.fields)
+                    )
+                        throw Error("网页控件未完成加载");
+                    return {
+                        peer,
+                        token: r.token,
+                        siteId,
+                        context: data.context,
+                        partial: data.partial === true,
+                        fieldBoxes:
+                            data.fieldBoxSpace === "screen"
+                                ? data.fieldBoxes
+                                : undefined,
+                        deferred: r.deferred === true,
+                    };
+                };
                 return {
-                    peer,
-                    token: r.token,
-                    siteId: r.siteId ?? "math-academy",
-                    context: r.context,
-                    partial: r.partial === true,
-                    fieldBoxes:
-                        r.fieldBoxSpace === "screen" ? r.fieldBoxes : undefined,
+                    studying:
+                        siteId === "math-academy" &&
+                        (r.deferred ? r.studying === true : !!r.context),
+                    read,
                 };
             }),
         );
@@ -314,19 +366,30 @@ export class WebAnswerBridge {
         answers: WebAnswer[],
         overwriteIds: string[] = [],
     ): Promise<WebAnswerPageReceipt | { conflicts: string[] }> {
-        const result = await this.send<
-            WebAnswerPageReceipt | { conflicts: string[] }
-        >(
+        const operation = randomUUID();
+        type Receipt = WebAnswerPageReceipt | { conflicts: string[] };
+        const result = await this.send<Receipt>(
             target.peer,
             {
                 action: "fill",
+                operation,
+                until: Date.now() + 2700,
                 token: target.token,
                 answers,
                 detailed: true,
                 overwriteIds,
             },
             6500,
-        );
+        ).catch((error) => {
+            if (!(error instanceof BrowserTimeout) || !target.deferred)
+                throw error;
+            // Recover a lost acknowledgement without sending the answers twice.
+            return this.send<Receipt>(
+                target.peer,
+                { action: "receipt", token: target.token, operation },
+                2000,
+            );
+        });
         if (result && "conflicts" in result) {
             const pending = new Set(
                 target.context.fields
