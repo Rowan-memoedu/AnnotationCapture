@@ -363,6 +363,98 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.equal(await page.evaluate(() => window.probes), 1);
         assert.deepEqual(await page.evaluate(() => studentMultistep.getFreeResponseAnswers(studentMultistep.step.question)), ["8","5","8"]);
 
+        // A scroll cursor on the shared prompt is not necessarily the answering step.
+        await page.addScriptTag({ content: "class Node {}" });
+        await page.evaluate(() => {
+            const activity = window.studentMultistep;
+            const intro = { number: 1 };
+            const step = activity.step;
+            const root = document.getElementById("step-3");
+            const question = step.question;
+            const editors = question.freeResponseEditors;
+            delete question.freeResponseEditors;
+            editors.forEach(editor => editor.setLatex(""));
+            const submitButton = root.querySelector(".submitButton");
+            submitButton.classList.add("questionWidget-submitButton");
+            window.grades = 0;
+            submitButton.onmousedown = () => { grades++; };
+            root.classList.add("questionWidget");
+            root.prepend("Find the radius");
+            step.unlocked = true;
+            step.questionWidget = {
+                element: root, question, submitButton,
+                freeResponseParser: { editors },
+                getStudentAnswer: () => ({ freeResponseAnswers: editors.map(e => e.getLatex(true)).filter(Boolean) }),
+            };
+            document.querySelector("#step-1").innerHTML =
+                '<span class="mjpage"><svg><title>g(x)</title></svg></span> given by <mjx-container aria-label="x^2"></mjx-container>';
+            activity.steps = [intro, step, { number: 4, unlocked: false, question: { id: 72 } }];
+            activity.step = intro;
+            delete activity.getFreeResponseAnswers;
+        });
+        const modern = await bind();
+        assert.ok(modern.snapshot, modern.error);
+        assert.match(modern.snapshot.context.question, /\$g\(x\)\$ given by \$x\^2\$\s+Find the radius/);
+        assert.equal(modern.snapshot.step, "3/71");
+        assert.equal(modern.fieldBoxes.length, 3);
+        await page.evaluate(() => {
+            const other = document.createElement("div");
+            other.id = "step-4";
+            other.innerHTML = "<input>";
+            document.body.appendChild(other);
+            studentMultistep.steps[2].unlocked = true;
+        });
+        assert.ok((await bind()).error);
+        assert.ok((await fill(multiAnswers, modern.snapshot)).error);
+        await page.evaluate(() => {
+            document.querySelector("#step-4").hidden = true;
+            studentMultistep.steps[1].question.answer = {};
+        });
+        assert.ok((await bind()).error);
+        await page.evaluate(() => {
+            delete studentMultistep.steps[1].question.answer;
+            studentMultistep.steps[1].unlocked = false;
+        });
+        assert.ok((await bind()).error);
+        await page.evaluate(() => {
+            studentMultistep.steps[1].unlocked = true;
+            studentMultistep.step = studentMultistep.steps[1];
+            document.querySelector("title").textContent = "changed";
+        });
+        assert.match((await fill(multiAnswers, modern.snapshot)).error, /发生了变化/);
+        await page.evaluate(() => { document.querySelector("title").textContent = "g(x)"; });
+        assert.deepEqual((await fill(multiAnswers, modern.snapshot, true)).readback, multiAnswers);
+        assert.equal(await page.evaluate(() => grades), 0);
+        await page.evaluate(() => {
+            academyQuestion(null, [], false, { keyboard: true });
+            const step = studentMultistep.step;
+            step.questionWidget.submitButton.classList.remove("disabledButton");
+        });
+        await page.keyboard.press("Enter");
+        assert.equal(await page.evaluate(() => grades), 0);
+        await page.keyboard.press("Enter");
+        assert.equal(await page.evaluate(() => grades), 1);
+
+        await page.evaluate(() => {
+            const step = studentMultistep.step;
+            const widget = step.questionWidget;
+            const el = document.createElement("div");
+            el.className = "questionWidget-codeEditor";
+            el.style.height = "32px";
+            widget.element.replaceChildren("Expression", el, widget.submitButton);
+            step.question.format = "CO";
+            widget.ide = { codeEditor: {
+                container: el, getReadOnly: () => false,
+                getValue: () => el.textContent, setValue: value => { el.textContent = value; },
+            } };
+            widget.getStudentAnswer = () => ({ code: el.textContent });
+        });
+        const code = await bind();
+        assert.equal(code.snapshot?.context.fields[0].format, "text", code.error);
+        const line = [{ id: "s1", value: "x + 2" }];
+        assert.deepEqual((await fill(line, code.snapshot, true)).readback, line);
+        assert.equal(await page.evaluate(() => grades), 1);
+
         const quizUrl = "https://mathacademy.com/tasks/42/tests/9";
         await page.route(quizUrl, route => route.fulfill({
             contentType: "text/html",

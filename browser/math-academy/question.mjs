@@ -8,6 +8,26 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         !el.matches(":disabled,[readonly],[aria-disabled=true]") &&
         el.closest(".mq-textarea,.mq-editable-field") === (el.matches(".mq-editable-field") ? el : null);
 
+    // Scrolling updates activity.step even when the intro and the first exercise
+    // share the screen. Never guess between questions or advance a completed task.
+    function multistepTarget(activity) {
+        if (activity.done) return;
+        const cursor = activity.step;
+        const pending = step => step?.question && !step.question.answer &&
+            step.unlocked !== false && !step.questionWidget?.answerSubmitted;
+        if (cursor?.question) return pending(cursor) &&
+            (!Array.isArray(activity.steps) || activity.steps.includes(cursor)) ? cursor : undefined;
+        if (!Array.isArray(activity.steps)) return;
+        const candidates = activity.steps.filter(step => {
+            if (!pending(step) || !step.unlocked) return false;
+            const root = document.getElementById("step-" + step.number);
+            if (!visible(root)) return false;
+            const box = root.getBoundingClientRect();
+            return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+        });
+        if (candidates.length === 1) return candidates[0];
+    }
+
     function currentQuestion() {
         const lessonPage =
             typeof studentLesson === "undefined"
@@ -28,12 +48,14 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             ? reviewPage
             : lessonPage ?? reviewPage);
         const quiz = assessment?.question;
-        const step = assessmentPage ? quiz : activity?.step;
+        const step = assessmentPage ? quiz : multistep ? multistepTarget(multistep) : activity?.step;
         const questionId = multistep ? step?.number : step?.id;
         const root = step && document.getElementById((quiz ? "question-" : "step-") + questionId);
         const part = multistep && step?.question;
         const quizParser = quiz?.freeResponseParser;
-        const editors = quizParser?.editors ?? part?.freeResponseEditors;
+        const nativeWidget = step?.questionWidget;
+        const editors = quizParser?.editors ?? nativeWidget?.freeResponseParser?.editors ??
+            (!nativeWidget ? part?.freeResponseEditors : undefined);
         const widget = quiz
             ? {
                 get answerSubmitted() {
@@ -46,13 +68,14 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     : quiz.format === "MC" ? { selectedChoice: quiz.selectedChoice } : {},
                 getSelectedChoice: (letter) => "abcde".indexOf(letter) + 1,
             }
-            : part?.format === "FR" && Array.isArray(part.freeResponseEditors)
-            ? {
-                get answerSubmitted() { return Boolean(part.answer); },
-                submitButton: root?.querySelector(".submitButton"),
-                getStudentAnswer: () => ({freeResponseAnswers: multistep.getFreeResponseAnswers(part)}),
-            }
-            : step?.questionWidget;
+            : nativeWidget ?? (part?.format === "FR" && Array.isArray(editors) &&
+                typeof multistep.getFreeResponseAnswers === "function"
+                ? {
+                    get answerSubmitted() { return Boolean(part.answer); },
+                    submitButton: root?.querySelector(".submitButton"),
+                    getStudentAnswer: () => ({freeResponseAnswers: multistep.getFreeResponseAnswers(part)}),
+                }
+                : undefined);
         return { activity, assessment, assessmentPage, quiz, step, questionId, root, part, quizParser, editors, widget };
     }
 
@@ -124,6 +147,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             const modal = document.querySelector("dialog[open]");
             if (modal && !modal.contains(root)) return;
             const field = target.closest(".mq-editable-field") ?? target.closest(fieldSelector);
+            if (target.closest(".questionWidget-codeEditor")) return;
             const activeField = field && root.contains(field) && editable(field);
             if (offset) {
                 if (!activeField || !atBoundary(field, key)) return;
@@ -153,7 +177,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             if (armed?.button === button && armed.root === root && armed.step === step &&
                 armed.part === part && armed.url === location.href && document.activeElement === button) {
                 armed = undefined;
-                button.click();
+                if (button.matches(".questionWidget-submitButton") && typeof button.onmousedown === "function")
+                    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+                else button.click();
                 return;
             }
             if (button.tabIndex < 0 && !button.hasAttribute("tabindex")) button.tabIndex = -1;
@@ -190,10 +216,14 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             throw /^\/tasks(?:\/|$)/.test(location.pathname) || step
                 ? loading("Math Academy 题目尚未就绪，请稍后重试")
                 : Error("当前没有待作答的 Math Academy 题目");
+        if (part && (widget.question && widget.question !== part ||
+            widget.element && widget.element !== root || !root.contains(widget.submitButton)))
+            throw loading("多步题控件尚未对应当前小问");
         if (widget.answerSubmitted) throw Error("当前没有待作答的 Math Academy 题目");
         if (!visible(root)) throw loading("当前题目未显示");
         const answer = () => widget.getStudentAnswer();
         const pending = answer();
+        if (!pending) throw loading("Math Academy 题目尚未就绪，请稍后重试");
         const matchesFreeResponse = (reported, visibleValues) => {
             if (!Array.isArray(reported) || reported.length > visibleValues.length) return false;
             if (visibleValues.every((value, i) => value === String(reported[i] ?? ""))) return true;
@@ -210,7 +240,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             marks.set(el, `[[${id}]]`);
         }
         const choice = quiz ? root : root.querySelector(".questionWidget-choicesTable");
-        let checkDropdownAnswers;
+        let checkWidgetAnswers;
+        const readResponse = (control, i) => editors ? editors[i].getLatex(true).trim() : control.read();
         if (Array.isArray(pending.freeResponseAnswers)) {
             const nodes = root.querySelectorAll(fieldSelector);
             for (const el of nodes) {
@@ -219,7 +250,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     const field = MQ?.(el);
                     if (!field?.latex) throw loading("公式框未完成加载");
                     const editor = editors?.[controls.length];
-                    if ((quiz || part) && editor?.mathField?.el() !== el)
+                    if (part && !editor) throw loading("公式框未完成加载");
+                    if ((quiz || part || editors) && editor?.mathField?.el() !== el)
                         throw Error("网页输入框与当前题目不一致");
                     add(
                         el,
@@ -228,7 +260,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                         (v) => {
                             if (editor) {
                                 editor.setLatex(v);
-                                if (part) editor.checkForChange();
+                                if (!quiz) editor.checkForChange?.();
                             } else field.latex(v);
                         },
                     );
@@ -249,11 +281,23 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     );
                 }
             }
+            if ((part && !controls.length) || (editors && controls.length !== editors.length))
+                throw loading("答题框尚未完整加载");
             if (quiz ? controls.length !== editors?.length : !matchesFreeResponse(
                 pending.freeResponseAnswers,
-                controls.map((control, i) => part ? editors[i].getLatex(true) : control.read()),
+                controls.map(readResponse),
             ))
                 throw Error("网页当前答案与可见控件不一致，请稍后重试");
+        } else if (typeof pending.code === "string" && widget.ide) {
+            const editor = widget.ide.codeEditor;
+            const el = editor?.container;
+            if (!el || !root.contains(el) || !visible(el) || !el.matches(".questionWidget-codeEditor") ||
+                editor.getReadOnly() || typeof editor.setValue !== "function")
+                throw loading("代码输入框尚未就绪");
+            checkWidgetAnswers = () => widget.ide.codeEditor === editor &&
+                !editor.getReadOnly() && editor.getValue() === answer().code;
+            if (!checkWidgetAnswers()) throw Error("网页代码与可见控件不一致");
+            add(el, "text", () => editor.getValue(), value => editor.setValue(value, -1));
         } else if (options.dropdown && Array.isArray(widget.body?.selects) &&
                 (Array.isArray(pending.selectedOptions) || Array.isArray(pending.inputAnswers))) {
             const selects = widget.body.selects;
@@ -263,7 +307,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             if (active.some(select => !select || typeof select.getSelectedIndex !== "function") ||
                 new Set(active).size !== active.length)
                 throw Error("下拉框与网页答案无法对应");
-            checkDropdownAnswers = () => {
+            checkWidgetAnswers = () => {
                 if (widget.body.selects !== selects) return false;
                 const reported = answer();
                 if (dynamic)
@@ -274,7 +318,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 return Array.isArray(reported.selectedOptions) && reported.selectedOptions.length === indexes.length &&
                     reported.selectedOptions.every((index, i) => index === indexes[i]);
             };
-            if (!checkDropdownAnswers()) throw Error("网页下拉答案与控件不一致");
+            if (!checkWidgetAnswers()) throw Error("网页下拉答案与控件不一致");
             for (const select of active) {
                 if (select.locked) continue;
                 const { element, frame } = select;
@@ -350,10 +394,11 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         }
         if (!controls.length || controls.length > 48)
             throw Error("当前控件尚不支持自动填写");
+        // The site's LaTeX parser declares a global class named Node.
         function render(node) {
-            if (node.nodeType === Node.TEXT_NODE)
+            if (node.nodeType === window.Node.TEXT_NODE)
                 return node.nodeValue.replace(/\s+/g, " ");
-            if (node.nodeType !== Node.ELEMENT_NODE) return "";
+            if (node.nodeType !== window.Node.ELEMENT_NODE) return "";
             const el = node;
             if (
                 el.hidden ||
@@ -367,6 +412,11 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 return "";
             const mark = marks.get(el);
             if (mark && el !== choice) return ` ${mark} `;
+            if (el.matches(".mjpage > svg")) {
+                const tex = el.querySelector(":scope > title")?.textContent?.trim() || el.getAttribute("aria-label");
+                if (!tex) throw loading("网页公式尚未加载完成，请稍后重试");
+                return ` $${tex}$ `;
+            }
             if (el.localName === "mjx-container") {
                 const item =
                     window.MathJax?.startup?.document?.getMathItemsWithin?.([
@@ -400,7 +450,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             return body;
         }
         const intro = part && document.getElementById("step-1");
-        const common = intro && intro !== root && !intro.querySelector(".question,.questionWidget") ? render(intro) : "";
+        const common = intro && intro !== root && !intro.matches(".questionWidget") &&
+            !intro.querySelector(".questionWidget," + fieldSelector) ? render(intro) : "";
         const question = (common + "\n" + render(root))
             .replace(/[ \t]+/g, " ")
             .replace(/ *\n */g, "\n")
@@ -531,10 +582,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         if (Date.now() >= options.until) throw Error("网页填写请求已过期，未写入答案");
         const written = [];
         const writeStarted = performance.now();
+        const boundWidget = step.questionWidget;
         const stillCurrent = () =>
             document.getElementById((quiz ? "question-" : "step-") + questionId) === root &&
             (quiz ? assessment.question === quiz && assessment.questionDiv === root
-                : activity.step === step && (part ? step.question === part : step.questionWidget === widget)) &&
+                : part ? window.studentMultistep === activity && multistepTarget(activity) === step &&
+                    step.question === part && step.questionWidget === boundWidget && visible(root)
+                : activity.step === step && step.questionWidget === widget) &&
             !widget.answerSubmitted;
         try {
             for (const [c, value] of planned) {
@@ -577,9 +631,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 }
                 if (!quiz && freeResponse && !matchesFreeResponse(
                     values,
-                    controls.map((c, i) => part ? editors[i].getLatex(true) : c.read()),
+                    controls.map(readResponse),
                 )) return false;
-                if (checkDropdownAnswers && !checkDropdownAnswers()) return false;
+                if (checkWidgetAnswers && !checkWidgetAnswers()) return false;
                 readback = confirmed;
                 return true;
             };
