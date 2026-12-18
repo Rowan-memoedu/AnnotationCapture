@@ -74,6 +74,25 @@ async function main() {
         assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","0","5"]);
         assert.equal((await bridge.fill(filled, replacement, ["s2"])).filled, 1);
         assert.deepEqual(await page.locator("input").evaluateAll(nodes => nodes.map(i => i.value)), ["2","8","5"]);
+        await page.goto("https://www.mathacademy.com/tasks/14/multisteps/9");
+        await page.evaluate(() => {
+            document.body.innerHTML = '<div id="step-1">Given <mjx-container aria-label="x^3"></mjx-container></div>' +
+                '<div id="step-2">First part <input><button disabled>Submit</button></div>';
+            const intro = { number: 1 };
+            const input = document.querySelector("input");
+            const step = { number: 2, unlocked: true, question: { id: 61, format: "FR" } };
+            window.studentMultistep = { step: intro, steps: [intro, step] };
+            setTimeout(() => {
+                step.questionWidget = {
+                    question: step.question, element: input.parentElement, submitButton: document.querySelector("button"),
+                    getStudentAnswer: () => ({ freeResponseAnswers: [input.value] }),
+                };
+            }, 200);
+        });
+        const multi = await bridge.bind(point);
+        assert.match(multi.context.question, /Given \$x\^3\$\s+First part/);
+        assert.equal((await bridge.fill(multi, [{ id: "s1", value: "7" }])).readback[0].value, "7");
+        assert.equal(await page.locator("input").inputValue(), "7");
         await page.goto("https://www.mathacademy.com/tasks/dropdown-fixture");
         await assert.rejects(bridge.fill(binding, [{id:"s1",value:"7"}]));
         await page.evaluate(() => {
