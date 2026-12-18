@@ -10,6 +10,7 @@ import {
 } from "../../lib/annotation";
 import { WebAnswerBridge } from "../../src/main/webAnswerBridge";
 import {
+    captureResultAnswers,
     formatWebAnswers,
     selectWebAnswerFields,
 } from "../../src/main/webAnswerFormats";
@@ -243,4 +244,88 @@ it("falls back unless a connected browser explicitly accepts the annotation", as
         { action: "annotatePage", until: expect.any(Number) },
         1250,
     );
+});
+
+const resultTarget = {
+    siteId: "math-academy",
+    partial: true,
+    context: {
+        question: "[[s1]] [[s2]] [[s3]]",
+        fields: [
+            { id: "s1", format: "latex", current: "" },
+            { id: "s2", format: "text", current: "0" },
+            { id: "s3", format: "text", current: "" },
+        ],
+    } satisfies WebQuestionContext,
+};
+
+it("maps the displayed parts in field order, skipping filled controls and preserving internal commas", () => {
+    const parts = ["\\dfrac{1}{2}", "a,b"];
+    expect(
+        captureResultAnswers(resultTarget, {
+            latex: parts.join(", "),
+            displayParts: parts.map((text) => ({ text })),
+        }),
+    ).toEqual([
+        { id: "s1", value: "\\frac{1}{2}" },
+        { id: "s3", value: "a,b" },
+    ]);
+});
+
+it("splits only outer separators and leaves single-field answers intact", () => {
+    expect(
+        captureResultAnswers(resultTarget, { latex: "(2,3)， x\\,y" }),
+    ).toEqual([
+        { id: "s1", value: "(2,3)" },
+        { id: "s3", value: "x\\,y" },
+    ]);
+    expect(
+        captureResultAnswers(
+            {
+                ...resultTarget,
+                context: {
+                    question: "[[s1]]",
+                    fields: resultTarget.context.fields.slice(0, 1),
+                },
+            },
+            { latex: "a,b" },
+        ),
+    ).toEqual([{ id: "s1", value: "a,b" }]);
+});
+
+it("offers full batches to the existing conflict check and rejects incompatible batches before writing", () => {
+    expect(
+        captureResultAnswers(resultTarget, { latex: "1, 2, 3" }).map(
+            (a) => a.id,
+        ),
+    ).toEqual(["s1", "s2", "s3"]);
+    for (const latex of ["1", "1,,3", "1,2,3,4"]) {
+        expect(() => captureResultAnswers(resultTarget, { latex })).toThrow(
+            /数量/,
+        );
+    }
+    expect(() =>
+        captureResultAnswers(
+            { ...resultTarget, partial: false },
+            { latex: "1,2,3" },
+        ),
+    ).toThrow(/数量/);
+    expect(() =>
+        captureResultAnswers(
+            { ...resultTarget, siteId: "other" },
+            { latex: "1,2" },
+        ),
+    ).toThrow(/Math Academy/);
+    expect(() =>
+        captureResultAnswers(
+            {
+                ...resultTarget,
+                context: {
+                    question: "",
+                    fields: [{ id: "s1", format: "choice", current: "" }],
+                },
+            },
+            { latex: "1" },
+        ),
+    ).toThrow(/文本框/);
 });

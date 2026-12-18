@@ -482,6 +482,36 @@ describe("formula task boundaries", () => {
             vi.unstubAllEnvs();
         }
     });
+    it.each(["calculatorCas", "calculatorDecimal"] as const)(
+        "simplifies trig products before Math Academy display and copy in %s",
+        async (format) => {
+            vi.stubEnv(
+                "ANNOTATION_CALCULATOR_ROOT",
+                resolve("scripts/build-inputs/calculator"),
+            );
+            try {
+                const formula = "4*t^(2)*(-((1)/(4))*cos(3*t))";
+                const { jobs, create, writes } = await setup({
+                    recognize: async () => ({
+                        latex: formula,
+                        formulas: [formula],
+                        sourceFormulas: ["4t^2(-\\frac{1}{4}\\cos 3t)"],
+                        model: "fixture",
+                    }),
+                });
+                const job = await create(format, true);
+                await jobs.run(job.id);
+                const expected = "-t^{2} \\cdot \\cos\\left(3 \\cdot t\\right)";
+                expect(job.status).toBe("copied");
+                expect(job.displayParts).toEqual([
+                    { text: expected, latex: expected },
+                ]);
+                expect(writes).toEqual([expected]);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        },
+    );
     it("copies CAS fractions as Math Academy LaTeX and keeps the plain calculator notation", async () => {
         vi.stubEnv(
             "ANNOTATION_CALCULATOR_ROOT",

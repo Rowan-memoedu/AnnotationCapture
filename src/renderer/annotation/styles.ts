@@ -134,7 +134,21 @@ export function annotationStyles() {
         "#ac-formula-dialog:has(#ac-capture-results:not([hidden]))": {
             paddingRight: "calc(clamp(108px, 25vw, 320px) + 24px)",
         },
+        "#ac-capture-results > div": {
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr) auto",
+            gap: "4px",
+            minWidth: "0",
+        },
+        ".ac-fill-result": {
+            height: "auto",
+            whiteSpace: "nowrap",
+            padding: "6px 10px",
+            minHeight: "44px",
+        },
         ".ac-capture-result": {
+            minWidth: "0",
+            boxSizing: "border-box",
             width: "100%",
             minHeight: "44px",
             height: "auto",

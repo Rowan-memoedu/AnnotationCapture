@@ -134,6 +134,7 @@ export function installCompletion(
         | { png: string; metadata: string; record: ArchiveRecord }
         | undefined;
     let selectionOpen = false;
+    let fillFromSelection: ((id: string) => void) | undefined;
     const results = ele("aside")
         .attr({
             id: "ac-capture-results",
@@ -179,6 +180,16 @@ export function installCompletion(
                 copyButton.el.disabled = false;
             }
         });
+        if (result.canFill) {
+            button(t("填入"))
+                .class("ac-button", "ac-primary", "ac-fill-result")
+                .attr({ type: "button", title: t("填入答题框，不提交答案") })
+                .on("click", () => {
+                    if (fillFromSelection) fillFromSelection(id);
+                    else void finish(false, undefined, id);
+                })
+                .addInto(slot);
+        }
         slot.el.hidden = false;
         results.el.hidden = false;
     }
@@ -289,9 +300,17 @@ export function installCompletion(
         saved = { png, metadata, record };
         return record;
     }
-    async function finish(formula: boolean, directFormat?: OutputFormat) {
+    async function finish(
+        formula: boolean,
+        directFormat?: OutputFormat,
+        fillId?: string,
+    ) {
         if (busy) return;
         if (pointerDown !== undefined || hasStroke()) {
+            if (fillId) {
+                status.el.textContent = t("请抬笔后再填入");
+                return;
+            }
             queued = formula;
             status.el.textContent = t("抬笔后完成归档");
             return;
@@ -322,10 +341,12 @@ export function installCompletion(
                 selectTool("recognition");
                 selectionOpen = true;
                 try {
-                    selection = await selectFormula(
+                    const selected = await selectFormula(
                         frozen.composite,
                         frozen.ink,
                     );
+                    if (typeof selected === "string") fillId = selected;
+                    else selection = selected;
                 } finally {
                     selectionOpen = false;
                 }
@@ -341,6 +362,17 @@ export function installCompletion(
                 if (!keepCapture) await invoke("captureVisibility", false);
             }
             const record = await archived;
+            if (fillId) {
+                const receipt = await invoke(
+                    "fillCaptureFormulaResult",
+                    fillId,
+                );
+                if (!receipt) {
+                    status.el.textContent = "";
+                    await invoke("captureVisibility", true);
+                    return;
+                }
+            }
             if (directFormat) {
                 const rect = {
                     x: 0,
@@ -374,7 +406,7 @@ export function installCompletion(
             await invoke("captureVisibility", true);
             blocker.remove();
             status.class("ac-error");
-            status.el.textContent = `${t("未能完成，画布已保留：")}${error instanceof Error ? error.message : String(error)}`;
+            status.el.textContent = `${t("未能完成，画布已保留：")}${captureError(error)}`;
         } finally {
             if (preparedId)
                 void invoke("formulaCancel", preparedId).catch(() => {});
@@ -382,6 +414,14 @@ export function installCompletion(
         }
     }
 
+    function captureError(error: unknown) {
+        return error instanceof Error
+            ? error.message.replace(
+                  /^Error invoking remote method '[^']+': Error: /,
+                  "",
+              )
+            : String(error);
+    }
     async function submitAnswer(input: WebAnswerMode | "region" = "latex") {
         if (busy) return;
         if (pointerDown !== undefined || hasStroke()) {
@@ -429,7 +469,7 @@ export function installCompletion(
                         true,
                         guides,
                     );
-                    if (!region) {
+                    if (!region || typeof region === "string") {
                         status.el.textContent = "";
                         return;
                     }
@@ -480,13 +520,7 @@ export function installCompletion(
             rawClose();
         } catch (error) {
             status.class("ac-error");
-            status.el.textContent =
-                error instanceof Error
-                    ? error.message.replace(
-                          /^Error invoking remote method '[^']+': Error: /,
-                          "",
-                      )
-                    : String(error);
+            status.el.textContent = captureError(error);
             if (hidden) await invoke("webAnswerRetryAvailable");
         } finally {
             busy = false;
@@ -499,7 +533,7 @@ export function installCompletion(
         guides?: (rect: PixelRect) => WebAnswerImageBox[],
     ) {
         const config = forSubmit ? null : await invoke("captureConfig");
-        return new Promise<FormulaSelection | null>((resolve) => {
+        return new Promise<FormulaSelection | string | null>((resolve) => {
             const outputFormat = ele("select")
                 .class("ac-field")
                 .attr({ id: "ac-output-format", ariaLabel: t("识别输出格式") })
@@ -630,7 +664,10 @@ export function installCompletion(
                 })
                 .add([info, formatControls, display, footer])
                 .addInto();
-            if (!forSubmit) overlay.el.append(results.el);
+            if (!forSubmit) {
+                overlay.el.append(results.el);
+                fillFromSelection = (id) => close(id);
+            }
             function draw() {
                 ctx.clearRect(0, 0, display.el.width, display.el.height);
                 ctx.drawImage(composite, 0, 0);
@@ -705,7 +742,8 @@ export function installCompletion(
                     close(null);
                 }
             }
-            function close(selection: FormulaSelection | null) {
+            function close(selection: FormulaSelection | string | null) {
+                fillFromSelection = undefined;
                 document.removeEventListener("keydown", key, true);
                 ipcRenderer.removeListener(
                     "annotation:exitAfterRecognitionChanged",
