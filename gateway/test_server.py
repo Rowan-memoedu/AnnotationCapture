@@ -1216,6 +1216,53 @@ class GatewayTests(unittest.TestCase):
                              (200, previous, prefix, suffix if prefix else "", calculation))
         self.assertEqual(len(self.upstream.requests), 5)
 
+    def test_selection_groups_connected_factors_and_log_terms_before_conversion(self):
+        token = self.login()
+        entries = [{"latex": "q^{m+3}"}, {"latex": "(s+4)^m", "continues": True},
+                   {"latex": r"\ln|s-8|"}, {"latex": r"-\ln\left|s+7\right|", "continues": True},
+                   {"latex": "+K", "continues": True}, {"latex": "7", "continues": False}]
+        self.upstream.content = json.dumps({"formulas": entries})
+        payload = {"png": png(), "formulaMode": "shared", "multipleFormulas": True}
+        status, result = self.request("/recognize", {**payload, "outputFormat": "calculator"}, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["formulas"], ["q^(m+3)*(s+4)^(m)", "ln(abs(s-8))-ln(abs(s+7))+K", "7"])
+        status, plain = self.request("/recognize", payload, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(plain["formulas"], result["sourceFormulas"])
+        self.assertEqual(plain["formulas"], ["q^{m+3} (s+4)^m", r"\ln|s-8| -\ln\left|s+7\right| +K", "7"])
+        self.assertEqual(len(self.upstream.requests), 2)
+
+    def test_split_multiplication_sign_does_not_create_an_extra_result(self):
+        token = self.login()
+        self.upstream.content = json.dumps({"formulas": [{"latex": r"r^3\cdot"}, {"latex": "(w+5)"},
+                                                          {"latex": "(w+9)"}]})
+        status, result = self.request("/recognize", {
+            "png": png(), "formulaMode": "shared", "multipleFormulas": True, "outputFormat": "calculator",
+        }, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["formulas"], ["r^(3)*(w+5)", "(w+9)"])
+
+    def test_rejects_invalid_fragment_boundaries(self):
+        for entries in ([{"latex": "x", "continues": True}],
+                        [{"latex": "x"}, {"latex": "y", "continues": "false"}],
+                        [{"latex": "x", "conditions": ["x=1"]}, {"latex": "y", "continues": True}]):
+            self.upstream.content = json.dumps({"formulas": entries})
+            with self.subTest(entries=entries), self.assertRaises(ValueError):
+                self.provider.recognize_multiple_formulas(png(), "latex")
+
+    def test_absolute_log_arguments_keep_scope(self):
+        for text, expected in (
+            (r"-7\ln\left|3y-8\right|+K", "-7*ln(abs(3*y-8))+K"),
+            (r"\ln\lvert u-\frac{3}{7}\rvert", "ln(abs(u-((3)/(7))))"),
+            (r"ln|y|+\ln\vert z\vert", "ln(abs(y))+ln(abs(z))"),
+            (r"\log_{3}|z|", "log_3(abs(z))"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(calculator_selection_notation(text), expected)
+        for text in (r"\ln|z", r"\ln||", r"\ln\lvert y|", r"\ln|z|+|"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                calculator_notation(text)
+
     def test_logarithms_with_implicit_arguments(self):
         for text, expected in (
             ("ln2", "ln(2)"), ("ln 12.5", "ln(12.5)"),

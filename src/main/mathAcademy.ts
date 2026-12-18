@@ -46,7 +46,10 @@ export function normalizeAcademyLatex(source: string): string {
 }
 
 export function mathAcademyOutput(source: string): string {
-    const value = normalizeAcademyLatex(source);
+    const value = normalizeAcademyLatex(source)
+        .replace(/\\(?:lvert|rvert|vert)\b/g, "|")
+        .replace(/(\\(?:ln|log))\s*\|([^|]+)\|/g, "$1\\left|$2\\right|");
+    if (/\\(?:ln|log)\s*\|/.test(value)) unsupported("对数绝对值未闭合");
     const tokens = value.match(/\\[A-Za-z]+|\\.|[^\s]/g) ?? [];
     let index = 0;
     let depth = 0;
