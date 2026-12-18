@@ -1,8 +1,9 @@
 import type {
+    FormulaResult,
     RecognizedWebAnswer,
     WebAnswerImageBox,
 } from "../../lib/annotation";
-import { normalizeAcademyLatex } from "./mathAcademy";
+import { mathAcademyOutput, normalizeAcademyLatex } from "./mathAcademy";
 import type { WebAnswerTarget } from "./webAnswerBridge";
 import { calculateWhiteboardFormula } from "./whiteboardCalculator";
 
@@ -55,6 +56,63 @@ export function selectWebAnswerFields(
         },
         guides: guides.filter(([id]) => ids.has(id)),
     };
+}
+
+// Plain OCR may return a single line. Keep commas inside coordinates,
+// grouped LaTeX and spacing commands intact.
+function splitEntries(text: string) {
+    const entries: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === "\\" && !["{", "}"].includes(text[i + 1])) {
+            i++;
+        } else if ("([{".includes(text[i])) {
+            depth++;
+        } else if (")]}".includes(text[i])) {
+            depth--;
+        } else if (!depth && ",，".includes(text[i])) {
+            entries.push(text.slice(start, i));
+            start = i + 1;
+        }
+    }
+    return [...entries, text.slice(start)];
+}
+
+export function captureResultAnswers(
+    target: Pick<WebAnswerTarget, "siteId" | "context" | "partial">,
+    result: Pick<FormulaResult, "latex" | "displayParts">,
+) {
+    const { fields } = target.context;
+    if (
+        target.siteId !== "math-academy" ||
+        !fields.length ||
+        fields.some((f) => f.format !== "latex" && f.format !== "text")
+    )
+        throw Error("填入仅适用于 Math Academy 的公式框或文本框");
+    const empty = fields.filter((f) => !f.current);
+    const parts = result.displayParts?.map((part) => part.text) ?? [
+        result.latex,
+    ];
+    const values =
+        parts.length === 1 && fields.length > 1
+            ? splitEntries(parts[0])
+            : parts;
+    const targets =
+        target.partial && values.length === fields.length ? fields : empty;
+    if (
+        !values.length ||
+        values.length !== targets.length ||
+        values.some((value) => !value.trim())
+    )
+        throw Error("识别结果与答题框数量不匹配，请框选全部空框的答案后重试");
+    return targets.map(({ id, format }, index) => {
+        const value = values[index].trim();
+        return {
+            id,
+            value: format === "latex" ? mathAcademyOutput(value) : value,
+        };
+    });
 }
 
 export function formatWebAnswers(
