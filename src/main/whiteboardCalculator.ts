@@ -70,12 +70,17 @@ export async function calculateWhiteboardResult(
                 decimalPlaces,
                 latex: includeLatex,
             });
+            // Only computed functions use the engine's upright "log" for a natural logarithm.
+            const latex = result.latex?.replace(
+                /\\mathrm\{log\}(?=\\left\()/g,
+                "\\ln",
+            );
             return {
                 text: result.text,
                 latex:
-                    result.label && result.latex
-                        ? `${result.label} = ${result.latex}`
-                        : result.latex,
+                    result.label && latex
+                        ? `${result.label} = ${latex}`
+                        : latex,
             };
         }
         const [center, margin, extra] = expression.split("±");

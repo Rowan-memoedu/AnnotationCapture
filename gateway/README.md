@@ -47,6 +47,8 @@ node scripts/gateway-admin.cjs configure-provider
 
 计算语法接受未加花括号的单个希腊字母参数，例如 `e^\lambda` 和 `\sqrt\theta`。公式中附带 `\lambda=3` 等已写出的条件时，变量会和对应的值一起交给计算器。
 
+多式转写时，模型用 `continues` 标注同一表达式的后续片段。网关在计算和排版前合并这些片段，也会合并由乘号连接的两段。单独的代入条件不会跨式合并。含绝对值的对数（如 `\ln|y-8|`）按完整真数转换成 `ln(abs(y-8))`，缺少结束竖线时留给用户复核。
+
 桌面公式画笔停笔后向 `/recognize` 传入 `formulaMode: "completion"` 和只含当前行及邻近上下文笔迹的 PNG。网关一次返回前文 `latex`、已写部分 `prefixLatex` 和可追加的 `suffixLatex`。当 `prefixLatex` 以等号结尾且左侧可转换时，另返回 `calculation`，供客户端用内置计算器优先求精确结果。旧桌面版继续使用 `formulaMode: "derivation"` 读取两行转写。
 
 网页填答的 `/answer-fields` 接收批注笔迹、题目模板和空位描述。视觉转写同时读取题面、笔迹、`fieldBoxes`（图内 0–1000 坐标）和目标行列，区分推导、草稿与已写出的最终结果。完整的框内答案优先保留。定位框疑似只命中表达式片段时，网关回看原图确认。另写的答案可按明确标签、数学项或实际控件位置匹配。多个候选无法区分时提示圈选，选择题只写到中间量时提示写下选项编号。请求带 `includeCalculation: true` 时，网关从识别结果派生计算器语法，桌面完成 CAS 化简和小数舍入。

@@ -364,6 +364,40 @@ describe("formula task boundaries", () => {
             raw,
         ]);
     });
+    it.each(["calculatorDecimal", "calculatorCas"] as const)(
+        "keeps natural logarithms and absolute values in %s study copies",
+        async (format) => {
+            vi.stubEnv(
+                "ANNOTATION_CALCULATOR_ROOT",
+                resolve("scripts/build-inputs/calculator"),
+            );
+            try {
+                const expression = "ln(abs(t-8))-ln(abs(t+7))+K";
+                const { jobs, create, writes } = await setup({
+                    recognize: async () => ({
+                        latex: expression,
+                        formulas: [expression],
+                        model: "fixture",
+                    }),
+                });
+                const job = await create(format, true);
+                await jobs.run(job.id);
+                expect(job.status).toBe("copied");
+                expect(job.displayParts).toHaveLength(1);
+                expect(job.latex.match(/\\ln\\left\(\\left\|/g)).toHaveLength(
+                    2,
+                );
+                expect(job.latex).toContain("K");
+                expect(job.latex).not.toMatch(/log|,/);
+                await jobs.copyCaptureResult(job.id);
+                await jobs.copy(job.id, job.latex);
+                expect(writes).toEqual(Array(3).fill(job.latex));
+                expect(job.recognizedLatex).toBe(expression);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        },
+    );
     it("adapts Math Academy locally and preserves the gateway transcription", async () => {
         const raw = "\\displaystyle \\dfrac{X+x}{2}";
         const recognize = vi.fn<FormulaProvider["recognize"]>(async () => ({

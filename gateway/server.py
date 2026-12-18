@@ -661,8 +661,13 @@ FORMULA_INK_PROMPT = (
     "is multiplication: write \\cdot, just as you would write \\times for a cross. "
     "In particular, look in the gap between neighboring fractions, or between a fraction and a radical; "
     "a dot there connects the operands into one expression. A low dot inside a numeral is a decimal point. "
-    "A comma between complete expressions, or whitespace between unconnected expressions, separates results. "
-    "Do not add an operator across such a gap. "
+    "A comma between complete expressions or a clear column break separates results. "
+    "Do not add an operator across such a gap. Check whitespace against the baseline, "
+    "superscript extent and neighboring factors first. A power followed by a parenthesized factor on the same "
+    "baseline can be one implicit product, e.g. a^{k+2}(t-b)^{k}. Keep it intact even without a dot. "
+    "Trace both bars of each absolute value, especially after ln. Distinguish bars from 1 and l, "
+    "and ln from individual variables. Recheck the first sign, every coefficient, numerator, denominator, "
+    "exponent and rightmost ink including a trailing constant. Never supply a missing term or constant. "
     "Trace each radical's horizontal bar to its right endpoint and put every term under it inside the radical braces. "
     "Trace each fraction bar the same way to distinguish its full numerator and denominator from neighboring terms. "
     "For example, write \\sqrt{\\frac{a}{b}\\cdot\\frac{c}{d}} when both fractions are under the bar, "
@@ -671,7 +676,10 @@ FORMULA_INK_PROMPT = (
 )
 MULTIPLE_FORMULA_PROMPT = (
     "Transcribe each independent mathematical expression in the image without solving it. "
-    "Return JSON as {\"formulas\":[{\"latex\":\"...\",\"conditions\":[]}]} in reading order. "
+    "Return JSON as {\"formulas\":[{\"latex\":\"...\",\"conditions\":[],\"continues\":false}]} in reading order. "
+    "Before separating entries, check whether they are factors or terms of one expression. "
+    "If a fragment continues the previous entry, set continues=true on that fragment and include its written "
+    "operator in latex. Use this only for a connected expression, never across a comma, independent answer or column. "
     "Keep two separate calculations, whether side by side or stacked, in separate entries. "
     "Keep a fraction, one continued equation or derivation and a matrix or vector intact. "
     "Preserve all digits, letter case, signs, grouping and the extent of roots. "
@@ -1312,22 +1320,35 @@ class Provider:
 
     def recognize_multiple_formulas(self, png: str, output_format: str) -> dict:
         response = answer_object(self._formula_completion(
-            png, MULTIPLE_FORMULA_PROMPT, "Read the separate formulas and their conditions.", json_output=True,
+            png, MULTIPLE_FORMULA_PROMPT, "Read the complete expressions and their conditions, checking each boundary.", json_output=True,
         ))
         if response.get("type") == "json_object":
             response.pop("type")
         entries = response.get("formulas")
         if response.keys() != {"formulas"} or not isinstance(entries, list) or not 1 <= len(entries) <= 12:
             raise ValueError("Missing formulas")
-        source, calculation = [], []
+        groups = []
         for item in entries:
-            if not isinstance(item, dict) or not item.keys() <= {"latex", "conditions"} or not isinstance(item.get("latex"), str):
+            if (not isinstance(item, dict) or not item.keys() <= {"latex", "conditions", "continues"}
+                    or not isinstance(item.get("latex"), str) or not isinstance(item.get("continues", False), bool)):
                 raise ValueError("Invalid formula entry")
             latex = normalize_latex(item["latex"])
             conditions = item.get("conditions", [])
             if (not isinstance(conditions, list) or len(conditions) > 8 or
                     any(not isinstance(row, str) or not 1 <= len(row.strip()) <= 400 for row in conditions)):
                 raise ValueError("Invalid formula conditions")
+            # A trailing multiplication sign is conclusive even with the old response schema.
+            product = r"(?:\\(?:cdot|times)\b|[×⋅·*])"
+            dangling = groups and (re.search(product + "$", groups[-1][0]) or re.match(product, latex))
+            if item.get("continues") or dangling:
+                if not groups or groups[-1][1] or conditions:
+                    raise ValueError("Invalid formula continuation")
+                previous, _ = groups.pop()
+                # Keep a token boundary between LaTeX commands and letters. Never infer an operator.
+                latex = normalize_latex(previous + " " + latex)
+            groups.append((latex, conditions))
+        source, calculation = [], []
+        for latex, conditions in groups:
             source.append(latex if not conditions else
                           r"\begin{gathered}" + r"\\".join((latex, *conditions)) + r"\end{gathered}")
             if output_format == "calculator":
@@ -1570,7 +1591,7 @@ CALCULATOR_FUNCTIONS = frozenset(
     "sin cos tan sec csc cot sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt binom factorial sum product".split()
 )
 CALCULATOR_TOKEN = re.compile(
-    r"(?<![A-Za-z_])(?:ln|log)(?=\s*[0-9.{\\π]|\s+[a-zA-Z])|"
+    r"(?<![A-Za-z_])(?:ln|log)(?=\s*[0-9.{\\π|]|\s+[a-zA-Z])|"
     r"\\[A-Za-z]+|\\.|(?<![A-Za-z_])(?:" + "|".join(sorted(CALCULATOR_FUNCTIONS)) +
     r")(?=\s*\()|[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[^\s]"
 )
@@ -1700,6 +1721,14 @@ def calculator_notation(latex: str) -> str:
         alignment_seen = False
         while index < len(tokens) and tokens[index] not in endings:
             next_token = tokens[index]
+            if (previous == "function" and parts[atom_start] in ("ln", "log")
+                    and next_token in ("|", r"\vert", r"\lvert")):
+                opening = take()
+                closing = r"\rvert" if opening == r"\lvert" else opening
+                value = take_group(closing, depth)
+                append(f"(abs({value}))", "open")
+                previous = "close"
+                continue
             if log_argument:
                 # Bind one ungrouped operand (including its power), never a trailing sum or quotient.
                 if parts and next_token not in ("^", "_", "!"):

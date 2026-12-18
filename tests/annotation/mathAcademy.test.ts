@@ -7,6 +7,9 @@ describe("Math Academy paste output", () => {
         ["\\int_0^1 x^2\\,dx", "\\int_0^1 x^2 dx"],
         ["\\sin\\!x+\\pi\\quad r", "\\sin x+\\pi r"],
         ["x ^ {n+1}+a _ {i}", "x^ {n+1}+a_ {i}"],
+        ["\\ln|t-8|+K", "\\ln\\left|t-8\\right|+K"],
+        ["\\ln\\lvert t+6\\rvert", "\\ln\\left| t+6\\right|"],
+        ["\\log_{5}(z)", "\\log_{5}(z)"],
         ["x−1≤2π", "x-1\\leq 2\\pi"],
     ])("adapts presentation without changing symbols: %s", (source, output) => {
         expect(mathAcademyOutput(source)).toBe(output);
@@ -29,6 +32,7 @@ describe("Math Academy paste output", () => {
         "\\begin{aligned}x&=1\\\\y&=2\\end{aligned}",
         "\\begin{pmatrix}1&2\\end{pmatrix}",
         "\\mathbb{R}",
+        "\\ln|x-8",
         "\\unknown{x}",
         "x\\\\y",
         "x&y",
