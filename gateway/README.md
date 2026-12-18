@@ -45,6 +45,8 @@ node scripts/gateway-admin.cjs configure-provider
 
 桌面显式公式格式与网站圈选公式传入 `formulaMode: "shared"`。网关优先用已配置的 DeepSeek Flash 非推理模式转写一次 LaTeX，在本地派生行内公式、Markdown 公式和计算器表达式。计算器格式同时返回单式的 `sourceLatex` 或多式的 `sourceFormulas`，供客户端排版和复核原式。转写保留式间中点、逗号和根号、分数线覆盖范围，由脚本转换运算符，客户端计算器根据该结构求值。未配置 DeepSeek 时，该模式使用网关默认提供方。整页空白检测使用单独的并发名额。
 
+计算语法接受未加花括号的单个希腊字母参数，例如 `e^\lambda` 和 `\sqrt\theta`。公式中附带 `\lambda=3` 等已写出的条件时，变量会和对应的值一起交给计算器。
+
 桌面公式画笔停笔后向 `/recognize` 传入 `formulaMode: "completion"` 和只含当前行及邻近上下文笔迹的 PNG。网关一次返回前文 `latex`、已写部分 `prefixLatex` 和可追加的 `suffixLatex`。当 `prefixLatex` 以等号结尾且左侧可转换时，另返回 `calculation`，供客户端用内置计算器优先求精确结果。旧桌面版继续使用 `formulaMode: "derivation"` 读取两行转写。
 
 网页填答的 `/answer-fields` 接收批注笔迹、题目模板和空位描述。视觉转写同时读取题面、笔迹、`fieldBoxes`（图内 0–1000 坐标）和目标行列，区分推导、草稿与已写出的最终结果。完整的框内答案优先保留。定位框疑似只命中表达式片段时，网关回看原图确认。另写的答案可按明确标签、数学项或实际控件位置匹配。多个候选无法区分时提示圈选，选择题只写到中间量时提示写下选项编号。请求带 `includeCalculation: true` 时，网关从识别结果派生计算器语法，桌面完成 CAS 化简和小数舍入。

@@ -1224,6 +1224,8 @@ class GatewayTests(unittest.TestCase):
             (r"\operatorname{mod}(17,5)", "mod(17,5)"),
             (r"17 \bmod 5", "17 mod 5"),
             (r"\alpha x\leq X", "α*x<=X"),
+            (r"e^\theta+\sqrt\beta", "e^(θ)+sqrt(β)"),
+            ("e^λ", "e^(λ)"),
             ("0.25⋅3+0.5∙2+1.5·6", "0.25*3+0.5*2+1.5*6"),
             ("2 . 5 + .5", "2*5+.5"),
         ):
@@ -1247,6 +1249,8 @@ class GatewayTests(unittest.TestCase):
             (r"q=\left(2\pm\frac{1}{3}\right)", "q=2±((1)/(3))"),
             (r"\pm\sqrt{2}", "0±sqrt(2)"),
             (r"\begin{gathered}3\pm\sqrt{a}\\a=2\end{gathered}", "3±sqrt(a);a=2"),
+            (r"\begin{gathered}1-\frac{1+\lambda}{e^\lambda}\\\lambda=3\end{gathered}",
+             "1-((1+λ)/(e^(λ)));λ=3"),
         )
         for written, expected in examples:
             with self.subTest(written=written):
