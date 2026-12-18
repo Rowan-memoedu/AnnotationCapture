@@ -1616,7 +1616,9 @@ def calculator_notation(latex: str) -> str:
             return take_group("}", depth)
         if token == "(":
             return take_group(")", depth)
-        if re.fullmatch(r"[A-Za-z0-9]", token):
+        if token.startswith("\\") and token[1:] in CALCULATOR_GREEK:
+            return CALCULATOR_GREEK[token[1:]]
+        if re.fullmatch(r"[A-Za-z0-9α-ωΑ-Ω]", token):
             return token
         raise ValueError("Unsupported formula argument")
 
