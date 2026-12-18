@@ -26,6 +26,7 @@ import {
     type CaptureMode,
     type OutputFormat,
     type ScreenFrame,
+    type WebAnswer,
     type WebAnswerLog,
     webAnswerImageBoxes,
     webAnswerModes,
@@ -64,6 +65,7 @@ import {
 } from "./webAnswerBridge";
 import {
     calculateWebAnswers,
+    captureResultAnswers,
     formatWebAnswers,
     selectWebAnswerFields,
 } from "./webAnswerFormats";
@@ -144,6 +146,10 @@ let startup: AnnotationStartup;
 let captureWindow: BrowserWindow | null = null;
 const webAnswers = new WebAnswerBridge();
 let webCapture: WebAnswerCapture | undefined;
+const captureResults = new Map<
+    string,
+    Awaited<ReturnType<FormulaJobs["captureResult"]>>
+>();
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
 let webAnswerBinding: Promise<void> | undefined;
@@ -390,6 +396,7 @@ function prepareCaptureWindow() {
             webAnswerRetry = false;
             refreshTray();
         }
+        captureResults.clear();
         webCapture = undefined;
         webAnswerTarget = undefined;
         webAnswerReason = "";
@@ -1072,6 +1079,8 @@ handle("formula", async (input) => {
             input.decimalPlaces,
             win === captureWindow && webCapture?.studying === true,
         );
+        if (win === captureWindow && result.academyStudy)
+            captureResults.set(result.id, null);
         void jobs.run(result.id, input.png, reading);
         return result;
     } catch (error) {
@@ -1126,7 +1135,25 @@ handle("state", () => ({
     captureNotice,
 }));
 handle("clipboardStatus", () => jobs.clipboardStatus());
-handle("captureFormulaResult", (id) => jobs.captureResult(id));
+handle("captureFormulaResult", async (id) => {
+    const result = await jobs.captureResult(id);
+    if (!result) return null;
+    const canFill = captureResults.has(id);
+    if (canFill) captureResults.set(id, result);
+    return { ...result, canFill };
+});
+handle("fillCaptureFormulaResult", async (id) => {
+    const result = captureResults.get(id);
+    if (!result || !activeCapture || !captureSaving)
+        throw Error("批注已切换，请重新进入原题");
+    const job = jobs.get(id);
+    if (job.outputIssue) throw Error(job.outputIssue);
+    if (job.latex !== result.latex || job.displayParts !== result.displayParts)
+        throw Error("识别结果已改变，请重新框选");
+    const target = await readWebAnswerTarget();
+    if (!target) throw Error(webAnswerReason || "未绑定网页题目");
+    return fillWebAnswers(target, captureResultAnswers(target, result));
+});
 handle("copyCaptureFormulaResult", (id) => jobs.copyCaptureResult(id));
 handle("captureConfig", () => config.public());
 handle("configureTools", (input) => {
@@ -1144,7 +1171,7 @@ handle("setExitAfterRecognition", (enabled) => {
     changed();
     return saved;
 });
-handle("webAnswerTarget", async () => {
+async function readWebAnswerTarget() {
     const win = captureWindow;
     await webAnswerBinding;
     if (win === captureWindow && webCapture && !webAnswerTarget) {
@@ -1154,9 +1181,13 @@ handle("webAnswerTarget", async () => {
             throw Error("批注已切换，请重新进入原题");
         webAnswerTarget = target;
     }
-    return win === captureWindow && webAnswerTarget
+    return win === captureWindow ? webAnswerTarget : undefined;
+}
+handle("webAnswerTarget", async () => {
+    const target = await readWebAnswerTarget();
+    return target
         ? {
-              boxes: webAnswerTarget.fieldBoxes,
+              boxes: target.fieldBoxes,
               displays: screen
                   .getAllDisplays()
                   .map(({ id, bounds, scaleFactor }) => ({
@@ -1297,6 +1328,38 @@ handle(
         }
     },
 );
+async function fillWebAnswers(
+    target: WebAnswerTarget,
+    answers: WebAnswer[],
+    log?: WebAnswerLog,
+) {
+    if (!activeCapture || target !== webAnswerTarget)
+        throw Error("批注已结束，请重新进入原题");
+    let result = await webAnswers.fill(target, answers);
+    if ("conflicts" in result) {
+        if (log) log.overwriteConflicts = result.conflicts;
+        if (!config.public().overwriteWebAnswers) {
+            const { response } = await dialog.showMessageBox({
+                type: "question",
+                title: "覆盖已有答案？",
+                message: `本次填写会替换 ${result.conflicts.length} 个答题框里的已有答案。`,
+                buttons: ["取消", "确认覆盖"],
+                defaultId: 0,
+                cancelId: 0,
+                noLink: true,
+            });
+            if (response !== 1) {
+                return null;
+            }
+        }
+        if (!activeCapture || target !== webAnswerTarget)
+            throw Error("批注已结束，请重新进入原题");
+        result = await webAnswers.fill(target, answers, result.conflicts);
+        if ("conflicts" in result)
+            throw Error("网页已有答案发生了变化，请重新进入批注");
+    }
+    return result;
+}
 handle("webAnswerFill", async (id) => {
     const attempt = webAnswerAttempt;
     if (!attempt || attempt.log.archiveId !== id)
@@ -1314,37 +1377,13 @@ handle("webAnswerFill", async (id) => {
     await archive.saveWebAnswer(log);
     const fillingStarted = performance.now();
     try {
-        if (!activeCapture || target !== webAnswerTarget || !log.converted)
-            throw Error("批注已结束，请重新进入原题");
-        let result = await webAnswers.fill(target, log.converted);
-        if ("conflicts" in result) {
-            log.overwriteConflicts = result.conflicts;
-            if (!config.public().overwriteWebAnswers) {
-                const { response } = await dialog.showMessageBox({
-                    type: "question",
-                    title: "覆盖已有答案？",
-                    message: `本次填写会替换 ${result.conflicts.length} 个答题框里的已有答案。`,
-                    buttons: ["取消", "确认覆盖"],
-                    defaultId: 0,
-                    cancelId: 0,
-                    noLink: true,
-                });
-                if (response !== 1) {
-                    log.stage = "overwrite-canceled";
-                    return null;
-                }
-            }
-            if (!activeCapture || target !== webAnswerTarget)
-                throw Error("批注已结束，请重新进入原题");
-            result = await webAnswers.fill(
-                target,
-                log.converted,
-                result.conflicts,
-            );
-            if ("conflicts" in result)
-                throw Error("网页已有答案发生了变化，请重新进入批注");
+        if (!log.converted) throw Error("批注已结束，请重新进入原题");
+        const receipt = await fillWebAnswers(target, log.converted, log);
+        if (!receipt) {
+            log.stage = "overwrite-canceled";
+            return null;
         }
-        log.receipt = result;
+        log.receipt = receipt;
         log.stage = "filled";
     } catch (error) {
         log.stage = "fill-failed";

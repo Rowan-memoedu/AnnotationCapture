@@ -470,7 +470,10 @@ export type AnnotationMessages = {
     }) => FormulaResult;
     captureFormulaResult: (
         id: string,
-    ) => Pick<FormulaResult, "latex" | "displayParts"> | null;
+    ) =>
+        | (Pick<FormulaResult, "latex" | "displayParts"> & { canFill: boolean })
+        | null;
+    fillCaptureFormulaResult: (id: string) => WebAnswerPageReceipt | null;
     copyCaptureFormulaResult: (id: string) => void;
     state: () => AppState;
     clipboardStatus: () => { available: boolean; confirmedIds: string[] };
