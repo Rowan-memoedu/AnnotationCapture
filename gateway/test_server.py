@@ -333,6 +333,43 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(response["formulas"], [
             r"\begin{gathered}a+1\\a=2\end{gathered}", r"\begin{gathered}a+1\\a=7\end{gathered}"])
 
+    def test_calculator_recovers_wrapped_sum_before_simplification(self):
+        terms = [r"4t^2\cdot\left(-\frac{1}{4}\cos 3t\right)",
+                 r"+8t\left(\frac{1}{4}\sin 3t\right)", r"+\frac{6}{9}\cos 3t"]
+        separate = ["-2", "+5", "y", "+z", r"\sin 3t", "+t"]
+        entries = [{"latex": term} for term in terms + separate]
+        entries[-1]["conditions"] = ["t=2"]
+        self.upstream.content = json.dumps({"formulas": entries})
+        payload = {"png": png(), "formulaMode": "shared", "multipleFormulas": True}
+        token = self.login()
+        status, result = self.request("/recognize", {**payload, "outputFormat": "calculator"}, token)
+        self.assertEqual(status, 200)
+        combined = "4*t^(2)*(-((1)/(4))*cos(3*t))+8*t*(((1)/(4))*sin(3*t))+((6)/(9))*cos(3*t)"
+        self.assertEqual(result["formulas"], [combined, "-2", "+5", "y", "+z", "sin(3*t)", "+t;t=2"])
+        self.assertEqual(result["sourceFormulas"][0], "".join(terms))
+        self.assertEqual(len(result["sourceFormulas"]), len(result["formulas"]))
+        self.assertEqual(calculator_selection_notation(r"\\".join(terms)), combined)
+        _, plain = self.request("/recognize", payload, token)
+        self.assertEqual(plain["formulas"][:3], terms)
+        long_term = "x" + "+x" * 100
+        self.upstream.content = json.dumps({"formulas": [{"latex": long_term}, {"latex": "+" + long_term}]})
+        _, review = self.request("/recognize", {**payload, "outputFormat": "calculator"}, token)
+        self.assertFalse(review["calculatorSupported"])
+        self.assertEqual(review["formulas"], [long_term + "+" + long_term])
+
+    def test_unparenthesized_trig_arguments_have_bounded_scope(self):
+        for source, expected in (
+            (r"\cos 2x", "cos(2*x)"), (r"\tan x^2+1", "tan(x^(2))+1"),
+            (r"2\sin 3\theta\cdot x", "2*sin(3*θ)*x"), (r"\sin 2x\cos x", "sin(2*x)*cos(x)"),
+            (r"\frac{\sin x}{2}", "((sin(x))/(2))"), (r"cos 0.5t-t", "cos(0.5*t)-t"),
+            (r"\cos(2)x", "cos(2)*x"), (r"\cos{2x}^2", "cos(2*x)^(2)"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(calculator_notation(source), expected)
+        for source in (r"\sin", r"\cos 2xy", r"\tan +", r"\sin x^", r"\cos 2 3"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                calculator_notation(source)
+
     def test_shared_calculator_preserves_dotted_products_and_independent_entries(self):
         token = self.login()
         sources = [

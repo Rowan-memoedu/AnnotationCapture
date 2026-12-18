@@ -674,6 +674,8 @@ MULTIPLE_FORMULA_PROMPT = (
     "Return JSON as {\"formulas\":[{\"latex\":\"...\",\"conditions\":[]}]} in reading order. "
     "Keep two separate calculations, whether side by side or stacked, in separate entries. "
     "Keep a fraction, one continued equation or derivation and a matrix or vector intact. "
+    "Keep all terms of a sum in one latex entry when it wraps at a plus or minus sign. "
+    "Parenthesize the complete argument of each trigonometric function, e.g. write \\cos(2x) for cos 2x. "
     "Preserve all digits, letter case, signs, grouping and the extent of roots. "
     "For each entry, transcribe relations that supply its variable values in its own conditions array, "
     "with or without explanatory prose. Keep the complete equations and inequalities. "
@@ -1336,6 +1338,9 @@ class Provider:
                 except ValueError:
                     calculation.append(None)
         supported = all(calculation)
+        if calculation and supported:
+            source, calculation = join_continued_sums(source, calculation)
+            supported = all(len(item.split(";", 1)[0]) <= 400 for item in calculation)
         formulas = calculation if output_format == "calculator" and supported else source
         return {"latex": "\n".join(formulas), "formulas": formulas, "model": self.model,
                 **({"sourceFormulas": source} if output_format == "calculator" else {}),
@@ -1566,10 +1571,13 @@ CALCULATOR_OPERATORS = {
     r"\ge": ">=", r"\geq": ">=", r"\ne": "!=", r"\neq": "!=", r"\lt": "<",
     r"\gt": ">", r"\bmod": " mod ", r"\pm": "±", "±": "±", "×": "*", "·": "*", "⋅": "*", "∙": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=",
 }
-CALCULATOR_FUNCTIONS = frozenset(
-    "sin cos tan sec csc cot sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt binom factorial sum product".split()
+TRIG_FUNCTIONS = frozenset("sin cos tan sec csc cot".split())
+BARE_FUNCTIONS = TRIG_FUNCTIONS | {"ln", "log"}
+CALCULATOR_FUNCTIONS = TRIG_FUNCTIONS | frozenset(
+    "sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt binom factorial sum product".split()
 )
 CALCULATOR_TOKEN = re.compile(
+    r"(?<![A-Za-z_])(?:" + "|".join(sorted(TRIG_FUNCTIONS)) + r")(?=\s+[0-9.a-zA-Zα-ωΑ-Ω\\]|\d)|"
     r"(?<![A-Za-z_])(?:ln|log)(?=\s*[0-9.{\\π]|\s+[a-zA-Z])|"
     r"\\[A-Za-z]+|\\.|(?<![A-Za-z_])(?:" + "|".join(sorted(CALCULATOR_FUNCTIONS)) +
     r")(?=\s*\()|[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[^\s]"
@@ -1678,7 +1686,7 @@ def calculator_notation(latex: str) -> str:
         name = "sum" if command == r"\sum" else "product"
         return f"{name}({term},{binding[1]},{binding[2]},{limits['^']})"
 
-    def sequence(end=None, depth=0, *, matrix_entry=False, display=False, indexed_term=False, log_argument=False):
+    def sequence(end=None, depth=0, *, matrix_entry=False, display=False, indexed_term=False, bare_function=None):
         if depth > 64:
             raise ValueError("Formula nesting limit")
         parts = []
@@ -1700,19 +1708,26 @@ def calculator_notation(latex: str) -> str:
         alignment_seen = False
         while index < len(tokens) and tokens[index] not in endings:
             next_token = tokens[index]
-            if log_argument:
-                # Bind one ungrouped operand (including its power), never a trailing sum or quotient.
-                if parts and next_token not in ("^", "_", "!"):
+            if bare_function:
+                # A trig argument may have a numeric coefficient. Keep ln 2x ambiguous.
+                trig = bare_function in TRIG_FUNCTIONS
+                coefficient = (trig and len(parts) == 1 and previous == "number" and
+                               (re.fullmatch(r"[a-zA-Zα-ωΑ-Ω]", next_token) or
+                                next_token.removeprefix("\\") in CALCULATOR_GREEK))
+                if parts and not coefficient and next_token not in ("^", "_", "!"):
+                    if trig and next_token.removeprefix("\\") in TRIG_FUNCTIONS:
+                        break
                     if next_token not in CALCULATOR_OPERATORS and next_token not in (
                             "+", "-", "*", "/", "=", "<", ">", ",", ")", "]", "}", "&", r"\end", *CALCULATOR_ROW_BREAKS):
-                        raise ValueError("Ambiguous logarithm argument")
+                        raise ValueError("Ambiguous function argument")
                     break
                 if not parts and not (re.fullmatch(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[a-zA-Zα-ωΑ-Ω]", next_token)
                                       or next_token.removeprefix("\\") in CALCULATOR_GREEK
                                       or next_token in (r"\sqrt", r"\frac", r"\dfrac", r"\tfrac")):
-                    raise ValueError("Invalid logarithm argument")
-            if previous == "function" and parts[atom_start] in ("ln", "log") and next_token not in ("(", "{", "_"):
-                value = sequence(depth=depth + 1, log_argument=True)
+                    raise ValueError("Invalid function argument")
+            if (previous == "function" and parts[atom_start] in BARE_FUNCTIONS
+                    and next_token not in ("(", "{", "[", "_")):
+                value = sequence(depth=depth + 1, bare_function=parts[atom_start])
                 append(f"({value})", "open")
                 previous = "close"
                 continue
@@ -1890,6 +1905,22 @@ def condition_symbols(notation):
         names = CALCULATOR_SYMBOL.findall(notation)
     return {name for name in names
             if name not in CALCULATOR_FUNCTIONS and name not in {"e", "i", "pi", "π"}}
+
+
+def join_continued_sums(sources, calculations):
+    # OCR may split a single sum at each leading +. A minus alone can start an independent answer.
+    grouped, expressions = [], []
+    for source, expression in zip(sources, calculations):
+        if (expressions and expression.startswith("+") and source.startswith("+")
+                and not expressions[-1].startswith(("+", "-"))
+                and not re.search(r"[;=<>±]", expressions[-1] + expression)
+                and condition_symbols(expressions[-1]) & condition_symbols(expression)):
+            grouped[-1] += source
+            expressions[-1] += expression
+        else:
+            grouped.append(source)
+            expressions.append(expression)
+    return grouped, expressions
 
 
 def condition_subject(text):
