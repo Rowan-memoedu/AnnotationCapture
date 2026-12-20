@@ -264,6 +264,52 @@ class GatewayTests(unittest.TestCase):
                 self.assertIs(result()[1], original)
                 self.assertEqual(self.gateway._next_openai_probe, 0)
 
+    def test_formula_timeout_retries_with_configured_alternate_and_keeps_batch_semantics(self):
+        token = self.login()
+        alternate = Provider(self.environment)
+        alternate.openai_port = 12345
+        alternate.model = "alternate-fixture"
+        self.gateway.ocr_providers.update(openai=alternate, deepseek=self.provider)
+        first_error = urllib.error.URLError(TimeoutError("fixture timeout"))
+        response = json.dumps({"formulas": [
+            {"latex": r"\frac{3}{\sqrt{7}}", "conditions": []},
+            {"latex": "8t", "conditions": ["t=2"]},
+        ]})
+        with patch.object(self.provider, "_compat_completion", side_effect=first_error) as first, \
+                patch.object(alternate, "_openai_completion", return_value=response) as second:
+            payload = {"png": png(), "outputFormat": "calculator", "formulaMode": "shared", "multipleFormulas": True}
+            status, result = self.request("/recognize", payload, token)
+            self.assertEqual(self.request("/recognize", payload, token)[1]["model"], "alternate-fixture")
+            self.gateway._selection_prefer_openai_until = 0
+            self.assertEqual(self.request("/recognize", payload, token)[1]["model"], "alternate-fixture")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["model"], "alternate-fixture")
+        self.assertEqual(result["formulas"], ["((3)/(sqrt(7)))", "8*t;t=2"])
+        self.assertEqual([c.kwargs["timeout"] for c in first.call_args_list], [8, 8])
+        self.assertEqual([c.kwargs["timeout"] for c in second.call_args_list], [13, 8, 13])
+        self.assertTrue(second.call_args.kwargs["json_output"])
+
+    def test_selection_retries_malformed_output_once_and_reports_exhausted_timeout(self):
+        token = self.login()
+        payload = {"png": png(), "formulaMode": "shared", "multipleFormulas": True}
+        with patch.object(self.provider, "_formula_completion", side_effect=[
+            '{"unexpected":1}', '{"formulas":[{"latex":"x+1"}]}',
+        ]) as send:
+            status, result = self.request("/recognize", payload, token)
+            self.assertEqual((status, result["formulas"]), (200, ["x+1"]))
+            self.assertEqual([c.kwargs["timeout"] for c in send.call_args_list], [8, 13])
+        with patch.object(self.provider, "_formula_completion", side_effect=TimeoutError) as send:
+            self.assertEqual(self.request("/recognize", payload, token), (504, {"error":"provider_timeout"}))
+            self.assertEqual(send.call_count, 2)
+
+    def test_unreadable_selection_and_invalid_request_do_not_retry(self):
+        token = self.login()
+        payload = {"png": png(), "formulaMode": "shared", "multipleFormulas": True}
+        with patch.object(self.provider, "_formula_completion", return_value='{"formulas":[]}') as send:
+            self.assertEqual(self.request("/recognize", payload, token)[0], 400)
+            self.assertEqual(self.request("/recognize", {**payload, "png": "invalid"}, token)[0], 400)
+            send.assert_called_once()
+
     def test_question_context_is_visible_while_reading_and_direct_answers_are_preserved(self):
         token = self.login()
         context = {"question": "y = [[s1]], x = [[s2]], units [[s3]]",
