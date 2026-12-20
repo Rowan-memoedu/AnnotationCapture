@@ -66,6 +66,7 @@ ANSWER_READING_PROMPT = (
     "is evidence only if its other rows match fixedRows in the supplied template. Check for the standalone result beside any scratch vector. "
     "Keep the rows of a handwritten vector together. Report a component separately only if it is also written separately. "
     "Show the argument of a trigonometric function in parentheses when it is clear from the ink. "
+    "Preserve a written degree sign as ^\\circ and a written percent sign as \\%. Do not add units. "
     "If any part of an entry continues outside a guide, put that ID in overlaps and transcribe the complete entry as a candidate. "
     "An exponent, sign, numerator, denominator or variable inside a guide can be part of an expression extending outside it. "
     "A horizontal fraction bar groups the ink above and below it. Transcribe both sides of the bar as one fraction, "
@@ -672,6 +673,7 @@ FORMULA_INK_PROMPT = (
     "Trace each fraction bar the same way to distinguish its full numerator and denominator from neighboring terms. "
     "For example, write \\sqrt{\\frac{a}{b}\\cdot\\frac{c}{d}} when both fractions are under the bar, "
     "or \\sqrt{\\frac{a}{b}}\\cdot\\frac{c}{d} when the second fraction is outside it. "
+    "Preserve a written degree sign as ^\\circ and a written percent sign as \\%. Do not add units. "
     "Before returning, check every operator and the scope of each bar against the image. Transcribe without evaluating. "
 )
 MULTIPLE_FORMULA_PROMPT = (
@@ -1365,7 +1367,8 @@ class Provider:
         formulas = calculation if output_format == "calculator" and supported else source
         return {"latex": "\n".join(formulas), "formulas": formulas, "model": self.model,
                 **({"sourceFormulas": source} if output_format == "calculator" else {}),
-                **({"calculatorSupported": False} if output_format == "calculator" and not supported else {})}
+                **({"calculatorSupported": False, "calculatorParts": calculation}
+                   if output_format == "calculator" and not supported else {})}
 
     def _recognize(self, png: str, output_format: str, extra: dict, *, timeout: int) -> dict:
         endpoint = self.base_url if self.base_url.endswith("/chat/completions") else self.base_url + "/chat/completions"
@@ -1592,10 +1595,13 @@ CALCULATOR_OPERATORS = {
     r"\ge": ">=", r"\geq": ">=", r"\ne": "!=", r"\neq": "!=", r"\lt": "<",
     r"\gt": ">", r"\bmod": " mod ", r"\pm": "±", "±": "±", "×": "*", "·": "*", "⋅": "*", "∙": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=",
 }
-TRIG_FUNCTIONS = frozenset("sin cos tan sec csc cot".split())
+RECIPROCAL_TRIG = {"sec": "cos", "csc": "sin", "cot": "sin"}
+TRIG_FUNCTIONS = frozenset({"sin", "cos", "tan", *RECIPROCAL_TRIG})
+CALCULATOR_SUFFIXES = {"%": "/100", r"\%": "/100", "％": "/100", "°": "*π/180", r"\degree": "*π/180"}
+ABSOLUTE_BARS = {"|": "|", r"\vert": r"\vert", r"\lvert": r"\rvert"}
 BARE_FUNCTIONS = TRIG_FUNCTIONS | {"ln", "log"}
 CALCULATOR_FUNCTIONS = TRIG_FUNCTIONS | frozenset(
-    "sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt binom factorial sum product".split()
+    "sinh cosh tanh asin acos atan arcsin arccos arctan ln log exp abs mod sqrt cbrt binom factorial sum product".split()
 )
 CALCULATOR_TOKEN = re.compile(
     r"(?<![A-Za-z_])(?:" + "|".join(sorted(TRIG_FUNCTIONS)) + r")(?=\s+[0-9.a-zA-Zα-ωΑ-Ω\\]|\d)|"
@@ -1618,6 +1624,7 @@ def calculator_notation(latex: str) -> str:
     # Accept a separated OCR period as a multiplication dot without changing decimal numerals.
     latex = re.sub(r"(?<=[\w})\]])\s+\.\s+(?=[\w\\({\[])", "*", latex)
     latex = re.sub(r"(?<=[})\]])\s*\.\s*(?=[\\({\[])", "*", latex)
+    latex = re.sub(r"\^\s*(?:\{\s*(?:\\circ|\\degree|°)\s*\}|\\(?:circ|degree)\b|°)", "°", latex)
     tokens = CALCULATOR_TOKEN.findall(latex)
     tokens = [token for token in tokens if token not in (
         r"\left", r"\right", r"\limits", r"\nolimits", r"\displaystyle", r"\textstyle",
@@ -1720,6 +1727,12 @@ def calculator_notation(latex: str) -> str:
                 parts.append("*")
             if previous == "function" and kind != "open":
                 raise ValueError("Missing function parentheses")
+            if previous == "function" and parts[atom_start] in RECIPROCAL_TRIG:
+                name = parts[atom_start]
+                numerator = f"cos{value}" if name == "cot" else "1"
+                parts[atom_start:] = [f"({numerator}/{RECIPROCAL_TRIG[name]}{value})"]
+                previous = kind
+                return
             if previous != "function" and kind in ("number", "variable", "open", "function"):
                 atom_start = len(parts)
             parts.append(value)
@@ -1729,21 +1742,13 @@ def calculator_notation(latex: str) -> str:
         alignment_seen = False
         while index < len(tokens) and tokens[index] not in endings:
             next_token = tokens[index]
-            if (previous == "function" and parts[atom_start] in ("ln", "log")
-                    and next_token in ("|", r"\vert", r"\lvert")):
-                opening = take()
-                closing = r"\rvert" if opening == r"\lvert" else opening
-                value = take_group(closing, depth)
-                append(f"(abs({value}))", "open")
-                previous = "close"
-                continue
             if bare_function:
                 # A trig argument may have a numeric coefficient. Keep ln 2x ambiguous.
                 trig = bare_function in TRIG_FUNCTIONS
                 coefficient = (trig and len(parts) == 1 and previous == "number" and
                                (re.fullmatch(r"[a-zA-Zα-ωΑ-Ω]", next_token) or
                                 next_token.removeprefix("\\") in CALCULATOR_GREEK))
-                if parts and not coefficient and next_token not in ("^", "_", "!"):
+                if parts and not coefficient and next_token not in ("^", "_", "!", *CALCULATOR_SUFFIXES):
                     if trig and next_token.removeprefix("\\") in TRIG_FUNCTIONS:
                         break
                     if next_token not in CALCULATOR_OPERATORS and next_token not in (
@@ -1752,11 +1757,12 @@ def calculator_notation(latex: str) -> str:
                     break
                 if not parts and not (re.fullmatch(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[a-zA-Zα-ωΑ-Ω]", next_token)
                                       or next_token.removeprefix("\\") in CALCULATOR_GREEK
+                                      or next_token in ABSOLUTE_BARS
                                       or next_token in (r"\sqrt", r"\frac", r"\dfrac", r"\tfrac")):
                     raise ValueError("Invalid function argument")
             if (previous == "function" and parts[atom_start] in BARE_FUNCTIONS
                     and next_token not in ("(", "{", "[", "_")):
-                value = sequence(depth=depth + 1, bare_function=parts[atom_start])
+                value = sequence(end, depth + 1, bare_function=parts[atom_start])
                 append(f"({value})", "open")
                 previous = "close"
                 continue
@@ -1801,7 +1807,8 @@ def calculator_notation(latex: str) -> str:
                     take()
                     power = take_group("]", depth)
                     radicand = argument(depth)
-                    append(f"(({radicand})^(1/({power})))", "open")
+                    value = f"cbrt({radicand})" if power == "3" else f"(({radicand})^(1/({power})))"
+                    append(value, "open")
                 else:
                     append(f"sqrt({argument(depth)})", "open")
                 previous = "close"
@@ -1823,6 +1830,9 @@ def calculator_notation(latex: str) -> str:
                 append({"arcsin": "asin", "arccos": "acos", "arctan": "atan"}.get(name, name), "function")
             elif command in CALCULATOR_GREEK:
                 append(CALCULATOR_GREEK[command], "variable")
+            elif token in ABSOLUTE_BARS:
+                append(f"abs({take_group(ABSOLUTE_BARS[token], depth)})", "open")
+                previous = "close"
             elif token in ("(", "[", "{"):
                 close = {"(": ")", "[": "]", "{": "}"}[token]
                 value = take_group(close, depth)
@@ -1848,14 +1858,13 @@ def calculator_notation(latex: str) -> str:
                 if token == "," and matrix_entry:
                     raise ValueError("Invalid matrix entry")
                 append(CALCULATOR_OPERATORS.get(token, token), "operator")
-            elif token in ("!", "%", r"\%"):
+            elif token == "!" or token in CALCULATOR_SUFFIXES:
                 if previous not in ("number", "variable", "close"):
                     raise ValueError("Missing operand")
-                if token == "!":
-                    parts[atom_start:] = [f"factorial({''.join(parts[atom_start:])})"]
-                    previous = "close"
-                else:
-                    append(token[-1], "close")
+                operand = "".join(parts[atom_start:])
+                parts[atom_start:] = ([f"factorial({operand})"] if token == "!"
+                                      else [f"({operand}{CALCULATOR_SUFFIXES[token]})"])
+                previous = "close"
             elif re.fullmatch(r"[0-9.]+", token):
                 append(token, "number")
             elif re.fullmatch(r"[A-Za-zα-ωΑ-Ω]", token):
@@ -2194,7 +2203,7 @@ def numeric_choice_spec(stem, empty, requested_decimal_places=None):
         if label not in field["options"] or label in options:
             return None
         value = value.strip()
-        if not (value.startswith("$") and value.endswith("$") or re.fullmatch(r"[\d.()+*/^\s±−-]+", value)):
+        if not (value.startswith("$") and value.endswith("$") or re.fullmatch(r"[\d.()+*/^%％\s±−-]+", value)):
             return None
         try:
             options[label] = calculator_notation(normalize_latex(value))

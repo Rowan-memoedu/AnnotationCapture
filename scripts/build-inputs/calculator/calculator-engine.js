@@ -1,6 +1,6 @@
 import {assignableVariable, constants, expressionExtensions, functions, normalizeVariableName, operators, permitsConstant,
   permitsCustomFunctions, permitsExtension, permitsKey, permitsModule, toolOperation}
-  from './calculator-policy.js?v=3d6373e21d9a4c47';
+  from './calculator-policy.js?v=e8465d32b0861a3e';
 
 export class CalculationError extends Error {
   constructor(code) {
@@ -15,10 +15,10 @@ const ensure = (value, code = 'invalid') => {
 const checkKey = (config, key, tier) => ensure(permitsKey(config, key, tier), 'restricted');
 const finiteOperators = new Set(['sum', 'product']);
 const containsFiniteOperator = source => /\b(?:sum|product)\s*\(/u.test(source);
-const core = () => import('./vendor/calculator/core.mjs?v=3d6373e21d9a4c47');
-const advanced = () => import('./vendor/calculator/advanced.mjs?v=3d6373e21d9a4c47');
-const applied = () => import('./vendor/calculator/applied.mjs?v=3d6373e21d9a4c47');
-const symbolicEngine = () => import('./vendor/calculator/symbolic.mjs?v=3d6373e21d9a4c47');
+const core = () => import('./vendor/calculator/core.mjs?v=e8465d32b0861a3e');
+const advanced = () => import('./vendor/calculator/advanced.mjs?v=e8465d32b0861a3e');
+const applied = () => import('./vendor/calculator/applied.mjs?v=e8465d32b0861a3e');
+const symbolicEngine = () => import('./vendor/calculator/symbolic.mjs?v=e8465d32b0861a3e');
 const moduleLoaders = {
   integral: advanced, probability: advanced, statistics: advanced, modular: advanced, programmer: advanced,
   symbolic: symbolicEngine, machine_learning: applied, chemistry: applied, signal: applied,
@@ -793,7 +793,7 @@ async function simplifySelectedExpression(expression, config, options) {
       return result;
     } catch (error) {
       if (error instanceof CalculationError) throw error;
-      if (/division by zero/i.test(error.message)) throw new CalculationError('domain');
+      if (/division by zero|is undefined for/i.test(error.message)) throw new CalculationError('domain');
       throw new CalculationError('unsupported');
     }
   };
@@ -802,19 +802,43 @@ async function simplifySelectedExpression(expression, config, options) {
     ensure(value.toString() !== '0', 'domain');
     return value.variables().length > 0;
   }).map(value => value.toString()))];
-  const value = map(expanded, simplify);
-  const format = result => {
-    if (options?.decimalPlaces === undefined) return result.toString();
-    const normalized = result.toString();
-    if (/^-?\d+$/.test(normalized)) return normalized;
-    const numeric = roundSelectedDecimal(normalized, options.decimalPlaces);
-    if (numeric !== null) return numeric;
-    if (result.variables().length > 0) return normalized;
-    return roundSelectedDecimal(result.evaluate().toString(), options.decimalPlaces) ?? normalized;
-  };
-  const text = formatted(math, map(value, format));
+  const places = options?.decimalPlaces;
+  function approximate(value) {
+    const numeric = expressionPlan(math, value, config, {
+      symbolic: true, selectionArithmetic: true, completeTrailing: false,
+    }).evaluate();
+    ensure(Number.isFinite(numeric), 'domain');
+    return roundSelectedDecimal(String(numeric), places);
+  }
+
+  function format(value) {
+    let result;
+    try {
+      result = simplify(value);
+    } catch (error) {
+      if (places === undefined || error.code !== 'unsupported') throw error;
+      return {text: approximate(value)};
+    }
+    const exact = result.toString();
+    if (places === undefined) return {text: exact, result};
+    const rounded = roundSelectedDecimal(exact, places);
+    if (rounded !== null) return {text: rounded, result};
+    if (result.variables().some(name => name !== 'i')) return {text: exact, result};
+
+    // Keep exact rationals through rounding. Try the numeric evaluator when CAS cannot evaluate a real result.
+    let evaluated;
+    try {
+      evaluated = roundSelectedDecimal(result.evaluate().toString(), places);
+    } catch (error) {
+      if (/division by zero|is undefined for/i.test(error.message)) throw new CalculationError('domain');
+    }
+    return {text: evaluated ?? approximate(value), result};
+  }
+
+  const value = map(expanded, format);
+  const text = formatted(math, map(value, cell => cell.text));
   const latex = options?.latex && !Array.isArray(value)
-    ? text === value.toString() ? value.latex() : text : undefined;
+    ? value.result?.toString() === text ? value.result.latex() : text : undefined;
   return {text, ...(latex === undefined ? {} : {latex}), ...(nonZero.length ? {nonZero} : {})};
 }
 

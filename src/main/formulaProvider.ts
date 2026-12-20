@@ -10,6 +10,7 @@ export type Recognition = {
     model: string;
     upstreamMs?: number;
     calculatorSupported?: boolean;
+    calculatorParts?: (string | null)[];
     detectedType?: "text" | "markdown" | "mermaid" | "formula";
 };
 export type FormulaProvider = {

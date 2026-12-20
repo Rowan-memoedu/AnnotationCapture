@@ -1250,6 +1250,31 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 self.provider.recognize_multiple_formulas(png(), "latex")
 
+    def test_calculator_transcribes_numeric_notation_with_its_full_scope(self):
+        for source, expected in (
+            (r"\frac{18(45\%-20\%)}{\sqrt{0.4}}", "((18*((45/100)-(20/100)))/(sqrt(0.4)))"),
+            (r"\sin 37^{\circ}+\cos(0.25)", "sin((37*π/180))+cos(0.25)"),
+            (r"\tan(28°)+\cot(90\degree)", "tan((28*π/180))+(cos((90*π/180))/sin((90*π/180)))"),
+            (r"\sec 27^\circ", "(1/cos((27*π/180)))"),
+            (r"\left|-\frac{1}{5}-10％\right|", "abs(-((1)/(5))-(10/100))"),
+            (r"\sqrt[3]{-12}+17\bmod 5", "cbrt(-12)+17 mod 5"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(calculator_selection_notation(source), expected)
+
+    def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
+        token = self.login()
+        self.upstream.content = json.dumps({"formulas": [{"latex": r"34\%"},
+                                                         {"latex": r"\int_0^1 t\,dt"},
+                                                         {"latex": r"\cos 17^\circ"}]})
+        status, result = self.request("/recognize", {
+            "png": png(), "formulaMode": "shared", "multipleFormulas": True, "outputFormat": "calculator",
+        }, token)
+        self.assertEqual(status, 200)
+        self.assertFalse(result["calculatorSupported"])
+        self.assertEqual(result["calculatorParts"], ["(34/100)", None, "cos((17*π/180))"])
+        self.assertEqual(result["formulas"], result["sourceFormulas"])
+
     def test_absolute_log_arguments_keep_scope(self):
         for text, expected in (
             (r"-7\ln\left|3y-8\right|+K", "-7*ln(abs(3*y-8))+K"),
@@ -1304,7 +1329,7 @@ class GatewayTests(unittest.TestCase):
         for latex, expected in (
             (r"2x_2+\sqrt{(x+1)^2}", "2*x_2+sqrt((x+1)^(2))"),
             (r"\frac{2}{\frac{3}{4}}", "((2)/(((3)/(4))))"),
-            (r"\log_{2}(8)+5\%", "log_2(8)+5%"),
+            (r"\log_{2}(8)+5\%", "log_2(8)+(5/100)"),
             (r"\operatorname{mod}(17,5)", "mod(17,5)"),
             (r"17 \bmod 5", "17 mod 5"),
             (r"\alpha x\leq X", "α*x<=X"),
