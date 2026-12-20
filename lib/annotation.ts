@@ -231,6 +231,19 @@ export type DrawingStyle = {
     shadow?: number;
 };
 export type DrawingStyles = Record<string, DrawingStyle>;
+export const diagnosticCategories = [
+    "annotations",
+    "screenshots",
+    "recognition",
+    "logs",
+] as const;
+export type DiagnosticCategory = (typeof diagnosticCategories)[number];
+export type DiagnosticConsent = Partial<Record<DiagnosticCategory, string>>;
+export type DiagnosticStatus = {
+    pending: number;
+    state: "idle" | "uploading" | "paused" | "error";
+    lastUploaded?: string;
+};
 export type PublicConfig = {
     whiteboard: WhiteboardSettings;
     archiveRoot: string;
@@ -254,6 +267,7 @@ export type PublicConfig = {
     formulaFont: FormulaFont;
     lassoRule: LassoRule;
     archiveRetentionDays: number;
+    diagnosticCategories: DiagnosticCategory[];
     version: string;
 };
 export type LoginSession = { token: string; accountId: string; label: string };
@@ -302,6 +316,7 @@ export type AppState = {
     startup: StartupState;
     update: UpdateState;
     archiveCleanup: string;
+    diagnostics: DiagnosticStatus;
     config: PublicConfig;
     login: LoginState;
     jobs: FormulaResult[];
@@ -478,6 +493,9 @@ export type AnnotationMessages = {
     state: () => AppState;
     clipboardStatus: () => { available: boolean; confirmedIds: string[] };
     configure: (config: ConfigInput) => PublicConfig;
+    setDiagnosticCategories: (
+        categories: DiagnosticCategory[],
+    ) => DiagnosticCategory[];
     configureTools: (config: ToolConfigInput) => PublicConfig;
     copy: (id: string, text: string) => FormulaResult;
     retry: (id: string) => FormulaResult;

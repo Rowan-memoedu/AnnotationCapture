@@ -9,6 +9,7 @@ User=annotationcapture
 Group=annotationcapture
 WorkingDirectory=/opt/annotationcapture/app
 EnvironmentFile=-/etc/annotationcapture/provider.env
+EnvironmentFile=-/etc/annotationcapture/diagnostics.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 gateway/server.py --data-dir /var/lib/annotationcapture serve --port 18879
 Restart=always

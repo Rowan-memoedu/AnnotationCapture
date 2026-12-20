@@ -120,6 +120,7 @@ type Options = {
     worker: string;
     busy: (manual?: boolean) => boolean;
     changed: () => void;
+    diagnosticLog?: (state: Pick<UpdateState, "phase" | "version">) => void;
     quit: () => void;
     testFeed?: string;
     disabled?: boolean;
@@ -315,6 +316,7 @@ export class AnnotationUpdater {
     private publish(phase: UpdateState["phase"], message: string) {
         this.state.phase = phase;
         this.state.message = message;
+        this.options.diagnosticLog?.({ phase, version: this.state.version });
         this.options.changed();
     }
     setEnabled(enabled: boolean) {

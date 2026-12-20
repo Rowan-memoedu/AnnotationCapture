@@ -1047,5 +1047,22 @@
     "填充不透明度": "actool06",
     "伽马（红）": "actool07",
     "伽马（绿）": "actool08",
-    "伽马（蓝）": "actool09"
+    "伽马（蓝）": "actool09",
+    "诊断上传": "acdiagnostics01",
+    "上传内容": "acdiagnostics02",
+    "批注笔迹": "acdiagnostics03",
+    "带批注的归档截图": "acdiagnostics04",
+    "识别原图、输入和结果": "acdiagnostics05",
+    "应用日志": "acdiagnostics06",
+    "保存后，所选类别的新记录会加密上传到公开 GitHub 仓库，附件保留 30 天。只有持有维护密钥的人可读取原件。退出登录会暂停上传。": "acdiagnostics07",
+    "识别原图可能包含题面或桌面选区。取消勾选并保存可停止对应类别的上传。": "acdiagnostics08",
+    "保存上传设置": "acdiagnostics09",
+    "诊断上传已关闭": "acdiagnostics10",
+    "有诊断记录未能加入上传队列": "acdiagnostics11",
+    "正在上传诊断记录…": "acdiagnostics12",
+    "登录后继续上传": "acdiagnostics13",
+    "上传暂未完成，稍后自动重试": "acdiagnostics14",
+    "诊断记录等待上传": "acdiagnostics15",
+    "最近上传成功": "acdiagnostics16",
+    "已开启，等待新记录": "acdiagnostics17"
 }

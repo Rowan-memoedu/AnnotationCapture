@@ -35,7 +35,13 @@ export class ArchiveStore {
         { hash: string; promise: Promise<ArchiveRecord> }
     >();
     readonly records = new Map<string, ArchiveRecord>();
-    constructor(private root: () => string) {}
+    constructor(
+        private root: () => string,
+        private diagnostics?: {
+            archive: (input: CaptureInput) => void;
+            log: (event: string, payload: unknown) => void;
+        },
+    ) {}
 
     forget(ids: string[]) {
         for (const id of ids) {
@@ -144,6 +150,12 @@ export class ArchiveStore {
         );
         await rename(pending, directory);
         this.records.set(record.id, record);
+        this.diagnostics?.archive(input);
+        if (input.webAnswer)
+            this.diagnostics?.log("web-answer", {
+                archiveId: record.id,
+                stage: "pending",
+            });
         return record;
     }
 
@@ -163,6 +175,10 @@ export class ArchiveStore {
         original.stage = "canceled";
         original.updatedAt = new Date().toISOString();
         await atomicWrite(output, JSON.stringify(original, null, 2));
+        this.diagnostics?.log("web-answer", {
+            archiveId: original.archiveId,
+            stage: original.stage,
+        });
     }
 
     async saveWebAnswer(log: WebAnswerLog) {
@@ -170,6 +186,15 @@ export class ArchiveStore {
         if (original.imageSha256 !== log.imageSha256)
             throw new Error("识别记录与归档笔迹不匹配");
         await atomicWrite(output, JSON.stringify(log, null, 2));
+        this.diagnostics?.log("web-answer", {
+            archiveId: log.archiveId,
+            imageSha256: log.imageSha256,
+            siteId: log.siteId,
+            stage: log.stage,
+            elapsedMs: log.elapsedMs,
+            httpStatus: log.gateway?.httpStatus,
+            error: log.error,
+        });
     }
 
     async formula(archiveId: string, id: string, png: string) {
@@ -185,6 +210,12 @@ export class ArchiveStore {
             result.path.replace(/\.png$/, ".json"),
             JSON.stringify(result, null, 2),
         );
+        this.diagnostics?.log("formula", {
+            archiveId: result.archiveId,
+            formulaId: result.id,
+            status: result.status,
+            durationMs: result.durationMs,
+        });
     }
 
     async readFormula(result: FormulaResult) {

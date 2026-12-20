@@ -7,6 +7,7 @@ import type {
     ToolConfigInput,
 } from "../../../lib/annotation";
 import {
+    diagnosticCategories,
     type OutputFormat,
     outputFormatLabels,
     outputFormats,
@@ -135,6 +136,21 @@ const automaticUpdates = input("checkbox").attr({
 });
 const overwriteWebAnswers = input("checkbox").attr({
     id: "ac-overwrite-web-answers",
+});
+const diagnosticsLabels = {
+    annotations: "批注笔迹",
+    screenshots: "带批注的归档截图",
+    recognition: "识别原图、输入和结果",
+    logs: "应用日志",
+} as const;
+const diagnosticsOptions = diagnosticCategories.map((category) => ({
+    category,
+    control: input("checkbox").attr({ id: `ac-diagnostics-${category}` }),
+}));
+const diagnosticsStatus = p().class("ac-status").attr({
+    id: "ac-diagnostics-status",
+    role: "status",
+    ariaLive: "polite",
 });
 automaticUpdates.on("change", async () => {
     try {
@@ -344,6 +360,38 @@ root.add([
         ]),
     view()
         .class("ac-card")
+        .add([
+            ele("h2").add(t("诊断上传")),
+            p(
+                t(
+                    "保存后，所选类别的新记录会加密上传到公开 GitHub 仓库，附件保留 30 天。只有持有维护密钥的人可读取原件。退出登录会暂停上传。",
+                ),
+            ),
+            ele("fieldset").add([
+                ele("legend").add(t("上传内容")),
+                ...diagnosticsOptions.map(({ category, control }) =>
+                    ele("label")
+                        .class("ac-pressure-toggle")
+                        .add([control, t(diagnosticsLabels[category])]),
+                ),
+            ]),
+            p(
+                t(
+                    "识别原图可能包含题面或桌面选区。取消勾选并保存可停止对应类别的上传。",
+                ),
+            ),
+            action("保存上传设置", "ac-save-diagnostics", async () => {
+                const selected = diagnosticsOptions
+                    .filter(({ control }) => control.el.checked)
+                    .map(({ category }) => category);
+                await invoke("setDiagnosticCategories", selected);
+                await refresh(true);
+                notice.el.textContent = t("设置已保存");
+            }),
+            diagnosticsStatus,
+        ]),
+    view()
+        .class("ac-card")
         .attr({ id: "ac-updates" })
         .add([
             ele("h2").add(t("软件更新")),
@@ -502,9 +550,43 @@ async function refresh(settings = false) {
         fullShortcut.el.value = state.config.fullShortcut;
         ocrShortcut.el.value = state.config.ocrShortcut;
         overwriteWebAnswers.el.checked = state.config.overwriteWebAnswers;
+        for (const { category, control } of diagnosticsOptions)
+            control.el.checked =
+                state.config.diagnosticCategories.includes(category);
         summary.el.textContent = `${state.config.fullShortcut || t("点击按钮开始")} ${t("全屏批注")} · ${state.config.shortcut || t("点击按钮开始")} ${t("区域截图")} · ${t("Esc / Ctrl+Enter 归档退出；Ctrl+Shift+Enter 选择公式")}`;
         if (state.shortcutError) notice.el.textContent = state.shortcutError;
     }
+    const { pending, lastUploaded, state: diagnosticState } = state.diagnostics;
+    const diagnosticMessage = !state.config.diagnosticCategories.length
+        ? t("诊断上传已关闭")
+        : diagnosticState === "error"
+          ? t("有诊断记录未能加入上传队列")
+          : diagnosticState === "uploading"
+            ? t("正在上传诊断记录…")
+            : !state.login.loggedIn
+              ? t("登录后继续上传")
+              : diagnosticState === "paused"
+                ? t("上传暂未完成，稍后自动重试")
+                : pending
+                  ? t("诊断记录等待上传")
+                  : lastUploaded
+                    ? t("最近上传成功")
+                    : t("已开启，等待新记录");
+    diagnosticsStatus.el.textContent = [
+        diagnosticMessage,
+        pending || "",
+        lastUploaded ?? "",
+    ]
+        .filter(Boolean)
+        .join(" · ");
+    diagnosticsStatus.el.classList.toggle(
+        "ac-error",
+        diagnosticState === "error",
+    );
+    diagnosticsStatus.el.classList.toggle(
+        "ac-success",
+        !pending && !!lastUploaded && diagnosticState === "idle",
+    );
     const availableProviders = state.login.ocrProviders ?? [];
     const canChooseProvider =
         state.login.verified &&

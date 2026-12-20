@@ -36,6 +36,12 @@ async function trayClick() {
     assert.equal(await panel.locator('#ac-pressure-enabled').isChecked(), true);
     assert.equal(await panel.getByLabel('默认覆盖网页已有答案').isChecked(), false);
     assert.equal(await panel.locator('#ac-pressure-sensitivity').inputValue(), '50');
+    const diagnosticIds = ['annotations', 'screenshots', 'recognition', 'logs'];
+    for (const id of diagnosticIds) assert.equal(await panel.locator(`#ac-diagnostics-${id}`).isChecked(), false);
+    await panel.locator('#ac-diagnostics-recognition').check();
+    assert.equal((await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:state'))).config.diagnosticCategories.length, 0);
+    await panel.locator('#ac-save-diagnostics').click();
+    await panel.waitForFunction(async () => (await require('electron').ipcRenderer.invoke('annotation:state')).config.diagnosticCategories.includes('recognition'));
     await panel.locator('#ac-pressure-enabled').uncheck();
     assert.equal(await panel.locator('#ac-pressure-sensitivity').isDisabled(), true);
     await panel.locator('#ac-pressure-enabled').check();
@@ -87,6 +93,11 @@ async function trayClick() {
     assert.equal(saved.overwriteWebAnswers, true);
     await app.evaluate(({ app }) => app.exit()); app = undefined;
     panel = await launch(); assert.equal(await panel.locator('#ac-lasso-rule').inputValue(), 'contain');
+    for (const id of diagnosticIds) assert.equal(await panel.locator(`#ac-diagnostics-${id}`).isChecked(), id === 'recognition');
+    await panel.locator('#ac-diagnostics-recognition').uncheck();
+    await panel.locator('#ac-save-diagnostics').click();
+    await panel.waitForFunction(async () => (await require('electron').ipcRenderer.invoke('annotation:state')).config.diagnosticCategories.length === 0);
+    checks.push('diagnostics default off; individual consent requires Save, survives restart and can be revoked');
     const overwrite = panel.getByLabel('默认覆盖网页已有答案');
     assert.equal(await overwrite.isChecked(), true);
     await overwrite.uncheck();
