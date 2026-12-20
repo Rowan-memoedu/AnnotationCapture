@@ -11,6 +11,7 @@ import hashlib
 from http.client import HTTPSConnection, HTTPException
 import http.server
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -819,6 +820,17 @@ class OpenAICreditsExhausted(OSError):
     pass
 
 
+class UnreadableSelection(ValueError):
+    pass
+
+
+# Selected ink has a separate latency budget from contextual website filling.
+SELECTION_FIRST_TIMEOUT = 8
+SELECTION_RETRY_TIMEOUT = 13
+SELECTION_FAILOVER_SECONDS = 30
+LOG = logging.getLogger(__name__)
+
+
 class Provider:
     def __init__(self, environment=None, *, use_openai=True):
         env = os.environ if environment is None else environment
@@ -1313,8 +1325,12 @@ class Provider:
                 pass
         return result
 
-    def recognize_formula(self, png: str, output_format: str) -> dict:
-        value = self._formula_completion(png, FORMULA_PROMPT + " " + FORMULA_INK_PROMPT, "Read the formula.")
+    def recognize_formula(self, png: str, output_format: str, *, timeout=None) -> dict:
+        value = self._formula_completion(
+            png, FORMULA_PROMPT + " " + FORMULA_INK_PROMPT, "Read the formula.", timeout=timeout,
+        )
+        if value.strip() == "UNREADABLE":
+            raise UnreadableSelection("Unreadable selection")
         latex = normalize_latex(value)
         if output_format == "calculator":
             try:
@@ -1323,13 +1339,15 @@ class Provider:
                 return {"latex": latex, "model": self.model, "calculatorSupported": False}
         return {"latex": normalize_output(latex, output_format), "model": self.model}
 
-    def recognize_multiple_formulas(self, png: str, output_format: str) -> dict:
+    def recognize_multiple_formulas(self, png: str, output_format: str, *, timeout=None) -> dict:
         response = answer_object(self._formula_completion(
-            png, MULTIPLE_FORMULA_PROMPT, "Read the complete expressions and their conditions, checking each boundary.", json_output=True,
+            png, MULTIPLE_FORMULA_PROMPT, "Read the complete expressions and their conditions, checking each boundary.", json_output=True, timeout=timeout,
         ))
         if response.get("type") == "json_object":
             response.pop("type")
         entries = response.get("formulas")
+        if response.keys() == {"formulas"} and entries == []:
+            raise UnreadableSelection("Unreadable selection")
         if response.keys() != {"formulas"} or not isinstance(entries, list) or not 1 <= len(entries) <= 12:
             raise ValueError("Missing formulas")
         groups = []
@@ -2507,6 +2525,7 @@ class Gateway(http.server.ThreadingHTTPServer):
         self._provider_lock = threading.Lock()
         self._next_openai_probe = 0
         self._openai_probing = False
+        self._selection_prefer_openai_until = 0
         if provider.ready and provider.openai_port is not None:
             self.ocr_providers["openai"] = provider
             configured = Provider(env, use_openai=False)
@@ -2535,6 +2554,58 @@ class Gateway(http.server.ThreadingHTTPServer):
 
     def provider_status(self):
         return {"providerReady": self.provider.ready, "ocrProviders": list(self.ocr_providers)}
+
+    def recognize_selection(self, provider, operation, *args):
+        def attempt(target, timeout):
+            try:
+                return getattr(target, operation)(*args, timeout=timeout), target
+            except urllib.error.URLError as error:
+                if isinstance(error.reason, TimeoutError):
+                    raise TimeoutError("Formula provider timed out") from error
+                raise
+            except UnreadableSelection:
+                raise
+            except (HTTPException, ValueError, TypeError, KeyError, IndexError) as error:
+                raise OSError("Invalid formula provider output") from error
+
+        openai = self.ocr_providers.get("openai")
+        deepseek = self.ocr_providers.get("deepseek")
+        started = time.monotonic()
+        with self._provider_lock:
+            if (provider is deepseek and openai and not self._openai_probing
+                    and self._next_openai_probe <= started < self._selection_prefer_openai_until):
+                provider = openai
+        try:
+            return attempt(provider, SELECTION_FIRST_TIMEOUT)
+        except OSError as error:
+            if isinstance(error, urllib.error.HTTPError):
+                if error.code not in (408, 429) and error.code < 500:
+                    raise
+                error.close()
+            if isinstance(error, OpenAICreditsExhausted):
+                with self._provider_lock:
+                    self._next_openai_probe = time.monotonic() + 900
+            with self._provider_lock:
+                openai_available = openai and not self._openai_probing and time.monotonic() >= self._next_openai_probe
+            alternate = deepseek if provider is openai else openai if openai_available else None
+            if isinstance(error, OpenAICreditsExhausted) and alternate is None:
+                raise
+            LOG.warning("formula selection retry operation=%s failure=%s elapsed_ms=%d alternate=%s",
+                        operation, type(error).__name__, round((time.monotonic() - started) * 1000),
+                        alternate is not None)
+            try:
+                result = attempt(alternate or provider, SELECTION_RETRY_TIMEOUT)
+            except OpenAICreditsExhausted:
+                with self._provider_lock:
+                    self._next_openai_probe = time.monotonic() + 900
+                raise
+            if provider is deepseek and alternate is openai and openai is not None and isinstance(error, TimeoutError):
+                with self._provider_lock:
+                    self._selection_prefer_openai_until = time.monotonic() + SELECTION_FAILOVER_SECONDS
+            elif provider is openai and alternate is deepseek and deepseek is not None:
+                with self._provider_lock:
+                    self._selection_prefer_openai_until = 0
+            return result
 
     def recognize_with_fallback(self, provider, operation, *args):
         alternate = self.ocr_providers.get("deepseek")
@@ -2768,7 +2839,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 else:
                     operation, args = "recognize", (png, output_format)
                 upstream_started = time.monotonic()
-                result, actual = self.server.recognize_with_fallback(provider, operation, *args)
+                if operation in ("recognize_formula", "recognize_multiple_formulas"):
+                    result, actual = self.server.recognize_selection(provider, operation, *args)
+                else:
+                    result, actual = self.server.recognize_with_fallback(provider, operation, *args)
                 upstream_ms = round((time.monotonic() - upstream_started) * 1000)
                 if not self.account():
                     return self.send_json(401, {"error": "unauthorized"})
