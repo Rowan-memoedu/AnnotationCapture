@@ -30,6 +30,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from diagnostic_upload import GitHubDiagnostics, MAX_ENVELOPE
 from windows_update import WindowsUpdateMirror
 
 IMPLEMENTATION_SHA256 = hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -2521,7 +2522,16 @@ class Gateway(http.server.ThreadingHTTPServer):
         self.connections = threading.BoundedSemaphore(32)
         self.daily_global = int(env.get("ANNOTATION_DAILY_GLOBAL", "5000"))
         self.daily_account = int(env.get("ANNOTATION_DAILY_ACCOUNT", "1000"))
+        diagnostic_token = env.get("ANNOTATION_DIAGNOSTICS_GITHUB_TOKEN", "").strip()
+        self.diagnostics = GitHubDiagnostics(store.directory, diagnostic_token) if diagnostic_token else None
         super().__init__(address, Handler)
+        if self.diagnostics:
+            self.diagnostics.worker.start()
+
+    def server_close(self):
+        if self.diagnostics:
+            self.diagnostics.stopping.set()
+        super().server_close()
 
     def provider_status(self):
         return {"providerReady": self.provider.ready, "ocrProviders": list(self.ocr_providers)}
@@ -2611,7 +2621,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.send_json(200, {"status": "ok", "implementationSha256": IMPLEMENTATION_SHA256,
-                                        "deploymentSha256": DEPLOYMENT_SHA256})
+                                        "deploymentSha256": DEPLOYMENT_SHA256,
+                                        "diagnosticsConfigured": self.server.diagnostics is not None})
         if self.path == "/session":
             account = self.account()
             return self.send_json(200, {**account, **self.server.provider_status()}) if account else self.send_json(401, {"error": "unauthorized"})
@@ -2646,7 +2657,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             self.server.update_slots.release()
 
+    def upload_diagnostics(self, record_id):
+        account = self.account()
+        if not account:
+            return self.send_json(401, {"error": "unauthorized"})
+        if not self.server.diagnostics:
+            return self.send_json(503, {"error": "diagnostics_unavailable"})
+        if not self.server.limiter.allow("diagnostics:" + account["accountId"], 10):
+            return self.send_json(429, {"error": "rate_limited"})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if (self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/jose"
+                    or not 0 < size <= MAX_ENVELOPE):
+                raise ValueError("Expected bounded encrypted envelope")
+            receipt = self.server.diagnostics.publish(record_id, self.rfile, size)
+        except (ValueError, UnicodeError):
+            return self.send_json(400, {"error": "invalid_diagnostic_envelope"})
+        except (OSError, HTTPException, sqlite3.Error):
+            return self.send_json(503, {"error": "diagnostics_unavailable"})
+        return self.send_json(200, receipt)
+
     def do_POST(self):
+        diagnostic = re.fullmatch(r"/diagnostics/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
+        if diagnostic:
+            return self.upload_diagnostics(diagnostic[1])
         trace = None
 
         def fail(status, reason):

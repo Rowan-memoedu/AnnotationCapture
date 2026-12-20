@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import http.server
 import io
@@ -13,11 +14,41 @@ import urllib.error
 import urllib.request
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
+from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
 
 def png():
     return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 8, 8) + bytes(20)).decode()
+
+
+class DiagnosticUploadTests(unittest.TestCase):
+    def test_envelope_and_idempotent_github_receipt(self):
+        header = base64.urlsafe_b64encode(b'{"alg":"RSA-OAEP-256","enc":"A256GCM","cty":"application/gzip"}').rstrip(b"=")
+        ciphertext = b".".join([header, b"a" * 512, b"b" * 16, b"ciphertext", b"c" * 22])
+        with tempfile.TemporaryDirectory() as directory:
+            service = GitHubDiagnostics(Path(directory), "fixture-only")
+            record_id = "a7ca3920-fee0-4322-9f0e-2a4db8af8b33"
+            with patch.object(service, "release", return_value={"id": 27}), patch.object(service, "request", return_value={
+                "state": "uploaded", "digest": "sha256:" + hashlib.sha256(ciphertext).hexdigest(),
+            }) as send:
+                for _ in range(2):
+                    self.assertEqual(service.publish(record_id, io.BytesIO(ciphertext), len(ciphertext)), {"id": record_id})
+                send.assert_called_once()
+            with self.assertRaises(ValueError):
+                read_envelope(io.BytesIO(b"test"), io.BytesIO(), 4)
+
+    def test_retention_does_not_delete_product_assets_or_new_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+            service = GitHubDiagnostics(Path(directory), "fixture-only")
+            diagnostics = {"id": 27, "tag_name": "diagnostics-2026-11-20", "prerelease": True}
+            product = {"id": 28, "tag_name": "v0.10.0", "prerelease": True}
+            expired = {"id": 42, "name": "a7ca3920-fee0-4322-9f0e-2a4db8af8b33.jwe", "created_at": (now - timedelta(days=30)).isoformat()}
+            current = dict(expired, id=43, created_at=(now - timedelta(days=29)).isoformat())
+            with patch.object(service, "items", side_effect=[[diagnostics, product], [expired, current], [current]]), patch.object(service, "request") as send:
+                service.prune(now)
+                send.assert_called_once_with("/releases/assets/42", method="DELETE")
 
 
 def handwritten(separate="", *, marked="", in_blanks=None, candidates=None):

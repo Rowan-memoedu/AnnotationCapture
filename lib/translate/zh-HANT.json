@@ -887,5 +887,22 @@
     "actool06": "填充不透明度",
     "actool07": "伽馬（紅）",
     "actool08": "伽馬（綠）",
-    "actool09": "伽馬（藍）"
+    "actool09": "伽馬（藍）",
+    "acdiagnostics01": "診斷上傳",
+    "acdiagnostics02": "上傳內容",
+    "acdiagnostics03": "註記筆跡",
+    "acdiagnostics04": "含註記的封存螢幕擷取",
+    "acdiagnostics05": "辨識原圖、輸入和結果",
+    "acdiagnostics06": "應用程式日誌",
+    "acdiagnostics07": "儲存後，所選類別的新記錄會加密上傳至公開 GitHub 儲存庫，附件保留 30 天。只有持有維護金鑰的人可讀取原件。登出會暫停上傳。",
+    "acdiagnostics08": "辨識原圖可能包含題目或桌面選取範圍。取消勾選並儲存可停止該類別的上傳。",
+    "acdiagnostics09": "儲存上傳設定",
+    "acdiagnostics10": "診斷上傳已關閉",
+    "acdiagnostics11": "部分診斷記錄無法加入上傳佇列",
+    "acdiagnostics12": "正在上傳診斷記錄…",
+    "acdiagnostics13": "登入後繼續上傳",
+    "acdiagnostics14": "上傳尚未完成，稍後會自動重試",
+    "acdiagnostics15": "診斷記錄等待上傳",
+    "acdiagnostics16": "上次上傳成功",
+    "acdiagnostics17": "已開啟，等待新記錄"
 }

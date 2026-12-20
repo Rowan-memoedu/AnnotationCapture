@@ -924,5 +924,22 @@
     "actool06": "Fill opacity",
     "actool07": "Gamma (red)",
     "actool08": "Gamma (green)",
-    "actool09": "Gamma (blue)"
+    "actool09": "Gamma (blue)",
+    "acdiagnostics01": "Diagnostic uploads",
+    "acdiagnostics02": "Data to upload",
+    "acdiagnostics03": "Annotation strokes and objects",
+    "acdiagnostics04": "Archived screenshots with annotations",
+    "acdiagnostics05": "Recognition images, inputs and results",
+    "acdiagnostics06": "Application logs",
+    "acdiagnostics07": "After saving, new records in the selected categories are encrypted and uploaded to a public GitHub repository. Attachments are kept for 30 days. The maintenance key is required to read them. Signing out pauses uploads.",
+    "acdiagnostics08": "Recognition images can include questions or part of your screen. Clear a checkbox and save to stop uploading that category.",
+    "acdiagnostics09": "Save upload settings",
+    "acdiagnostics10": "Diagnostic uploads are off",
+    "acdiagnostics11": "Some diagnostics could not be queued",
+    "acdiagnostics12": "Uploading diagnostics…",
+    "acdiagnostics13": "Sign in to resume uploads",
+    "acdiagnostics14": "Upload pending. The app will retry automatically.",
+    "acdiagnostics15": "Diagnostics queued for upload",
+    "acdiagnostics16": "Last upload succeeded",
+    "acdiagnostics17": "Enabled. Waiting for new records."
 }

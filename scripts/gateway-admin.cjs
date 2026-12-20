@@ -41,6 +41,54 @@ except Exception:
 print(json.dumps({'configured':True,'serviceHealthy':True}))`,{values});
 }
 
+function configureDiagnostics() {
+    const name = 'ANNOTATION_DIAGNOSTICS_GITHUB_TOKEN';
+    const userToken = () => execFileSync('pwsh', [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+        `$value = [Environment]::GetEnvironmentVariable('${name}', 'User')
+if (-not $value -and (Test-Path -LiteralPath 'D:/AppData/AnnotationCapture/Admin/diagnostics-github.credential.xml')) {
+    $value = (Import-Clixml -LiteralPath 'D:/AppData/AnnotationCapture/Admin/diagnostics-github.credential.xml').GetNetworkCredential().Password
+}
+[Console]::Write($value)`,
+    ], { encoding: 'utf8', windowsHide: true });
+    const token = (process.env[name] || userToken()).trim();
+    if (!/^github_pat_[A-Za-z0-9_]+$/.test(token))
+        throw new Error(`需要仅限 AnnotationCapture 仓库的 fine-grained token，请设置 Windows 用户环境变量 ${name}`);
+    return remotePython(`import json, os, pathlib, subprocess, sys, tempfile, time, urllib.request
+token = json.load(sys.stdin)['token']
+config = pathlib.Path('/etc/annotationcapture/diagnostics.env')
+previous = config.read_bytes() if config.exists() else None
+def replace(content):
+    fd, path = tempfile.mkstemp(dir=config.parent)
+    try:
+        with os.fdopen(fd, 'wb') as file:
+            file.write(content)
+        os.replace(path, config)
+    finally:
+        if os.path.exists(path): os.unlink(path)
+def restart():
+    subprocess.run(['systemctl', 'restart', 'annotationcapture'], check=True)
+replace(('ANNOTATION_DIAGNOSTICS_GITHUB_TOKEN=' + token + '\\n').encode())
+try:
+    restart()
+    for _ in range(20):
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:18879/health', timeout=3) as response:
+                if json.load(response).get('diagnosticsConfigured') is True:
+                    print(json.dumps({'configured': True, 'serviceHealthy': True}))
+                    break
+        except OSError:
+            pass
+        time.sleep(1)
+    else:
+        raise RuntimeError('Diagnostic gateway did not become ready')
+except Exception:
+    if previous is None: config.unlink(missing_ok=True)
+    else: replace(previous)
+    restart()
+    raise`, { token });
+}
+
 if(require.main===module){
     try {
         const [operation,value,output]=process.argv.slice(2);
@@ -51,7 +99,8 @@ if(require.main===module){
         } else if(operation==='revoke')console.log(JSON.stringify(account('revoke',{accountId:value})));
         else if(operation==='list')console.log(JSON.stringify(account('list')));
         else if(operation==='configure-provider')console.log(JSON.stringify(configureProvider()));
-        else throw new Error('Usage: gateway-admin.cjs create|list|revoke|configure-provider');
+        else if(operation==='configure-diagnostics')console.log(JSON.stringify(configureDiagnostics()));
+        else throw new Error('Usage: gateway-admin.cjs create|list|revoke|configure-provider|configure-diagnostics');
     }catch(error){console.error(error.message);process.exitCode=1;}
 }
 module.exports={account,configureProvider};

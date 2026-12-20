@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
     existsSync,
     mkdirSync,
@@ -9,6 +10,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { app, safeStorage } from "electron";
 import type {
     ConfigInput,
+    DiagnosticCategory,
+    DiagnosticConsent,
     DrawingStyles,
     FormulaFont,
     LassoRule,
@@ -18,6 +21,7 @@ import type {
     ToolConfigInput,
 } from "../../lib/annotation";
 import {
+    diagnosticCategories,
     type OutputFormat,
     ocrProviders,
     outputFormats,
@@ -55,6 +59,7 @@ type StoredConfig = {
     formulaFont: FormulaFont;
     lassoRule: LassoRule;
     archiveRetentionDays: number;
+    diagnosticConsent?: DiagnosticConsent;
     encryptedSession?: string;
 };
 
@@ -139,7 +144,42 @@ export class AnnotationConfig {
             return null;
         }
     }
+    diagnostics(): DiagnosticConsent {
+        return Object.fromEntries(
+            diagnosticCategories.flatMap((category) => {
+                const epoch = this.config.diagnosticConsent?.[category];
+                return typeof epoch === "string" &&
+                    /^[0-9a-f-]{36}$/.test(epoch)
+                    ? [[category, epoch]]
+                    : [];
+            }),
+        );
+    }
+    setDiagnostics(categories: DiagnosticCategory[]) {
+        if (
+            !Array.isArray(categories) ||
+            categories.length > diagnosticCategories.length ||
+            !categories.every((category) =>
+                diagnosticCategories.includes(category),
+            )
+        )
+            throw new Error("诊断上传选项无效");
+        const consent = this.diagnostics();
+        this.persist({
+            ...this.config,
+            diagnosticConsent: Object.fromEntries(
+                diagnosticCategories
+                    .filter((category) => categories.includes(category))
+                    .map((category) => [
+                        category,
+                        consent[category] ?? randomUUID(),
+                    ]),
+            ),
+        });
+        return this.public().diagnosticCategories;
+    }
     public(): PublicConfig {
+        const consent = this.diagnostics();
         return {
             whiteboard: { ...this.config.whiteboard },
             archiveRoot: this.config.archiveRoot,
@@ -163,6 +203,9 @@ export class AnnotationConfig {
             formulaFont: this.config.formulaFont,
             lassoRule: this.config.lassoRule,
             archiveRetentionDays: this.config.archiveRetentionDays,
+            diagnosticCategories: diagnosticCategories.filter(
+                (category) => consent[category],
+            ),
             version: app.getVersion(),
         };
     }
