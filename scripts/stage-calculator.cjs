@@ -25,6 +25,10 @@ async function stage(directory) {
     assert.equal((await engine.calculateSelectedFormula({expression: 'cos(1/3)', exact: true})).text, 'cos(1/3)');
     assert.equal((await engine.calculateSelectedFormula({expression: '1/3', decimalPlaces: 3})).text, '0.333');
     assert.equal((await engine.calculateSelectedFormula({
+        expression: 'sin(37*pi/180)+25/100', decimalPlaces: 7,
+    })).text, '0.851815');
+    await assert.rejects(engine.calculateSelectedFormula({expression: 'acos(2)', decimalPlaces: 7}), {code: 'domain'});
+    assert.equal((await engine.calculateSelectedFormula({
         expression: 'z=((7)/(sqrt(16+45+3-4-12)))', cas: true,
     })).text, 'z = (7/12)*3^(1/2)');
     assert.equal((await engine.calculateSelectedFormula({expression: '[[5],[7]]-[[2],[3]]'})).text, '[[3], [4]]');

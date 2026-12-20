@@ -25,7 +25,7 @@ def dependency_directory():
 sys.path.insert(0, str(dependency_directory()))
 from sympy import (
     Abs, E, FiniteSet, Integer, Rational, S, Symbol,
-    acos, asin, atan, cos, cosh, cot, csc, exp, floor, log, pi, sec, sign,
+    acos, asin, atan, cos, cosh, cot, csc, exp, floor, log, pi, real_root, sec, sign,
     simplify, sin, sinh, solve_poly_system, solveset, tan, tanh, together,
 )
 
@@ -36,7 +36,7 @@ CONSTANTS = {"e": E, "pi": pi, "π": pi}
 NUMERIC_FUNCTIONS = {
     "sin": sin, "cos": cos, "tan": tan, "sec": sec, "csc": csc, "cot": cot,
     "sinh": sinh, "cosh": cosh, "tanh": tanh, "asin": asin, "acos": acos,
-    "atan": atan, "ln": log, "log": log,
+    "atan": atan, "ln": log, "log": log, "cbrt": lambda value: real_root(value, 3),
 }
 
 

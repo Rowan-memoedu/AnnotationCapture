@@ -104,7 +104,15 @@ export async function calculateWhiteboardResult(
                     ? `${midpoint.latex} \\pm ${group(width.latex, true)}`
                     : undefined,
         };
-    } catch {
+    } catch (error) {
+        if (
+            decimalPlaces !== undefined &&
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "domain"
+        ) {
+            throw new Error("表达式无定义或无法得到有限实数，请检查原式");
+        }
         throw new Error(
             cas
                 ? "未能计算或化简，请检查选区和识别公式"

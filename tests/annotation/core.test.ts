@@ -398,6 +398,48 @@ describe("formula task boundaries", () => {
             }
         },
     );
+    it("rounds each usable decimal result when the selection mixes several formulas", async () => {
+        vi.stubEnv(
+            "ANNOTATION_CALCULATOR_ROOT",
+            resolve("scripts/build-inputs/calculator"),
+        );
+        try {
+            const formulas = [
+                "37\\%",
+                "\\int_0^1 t\\,dt",
+                "\\sin 37^\\circ",
+                "1/0",
+            ];
+            const { jobs, create, writes } = await setup({
+                recognize: async () => ({
+                    latex: formulas.join("\n"),
+                    formulas,
+                    sourceFormulas: formulas,
+                    calculatorSupported: false,
+                    calculatorParts: [
+                        "(37/100)",
+                        null,
+                        "sin((37*π/180))",
+                        "1/0",
+                    ],
+                    model: "fixture",
+                }),
+            });
+            const job = await create("calculatorDecimal", true);
+            await jobs.run(job.id);
+            expect(job.status).toBe("review");
+            expect(job.displayParts?.map(({ text }) => text)).toEqual([
+                "0.37",
+                formulas[1],
+                "0.602",
+                "1/0",
+            ]);
+            expect(job.message).toContain("第 2、4 条");
+            expect(writes).toEqual([]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
     it("adapts Math Academy locally and preserves the gateway transcription", async () => {
         const raw = "\\displaystyle \\dfrac{X+x}{2}";
         const recognize = vi.fn<FormulaProvider["recognize"]>(async () => ({
