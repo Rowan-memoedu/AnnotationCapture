@@ -1,9 +1,14 @@
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 
+int WatchGraspWindow(void);
+int TestGraspWindow(void);
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc != 2) return 1;
+        if (strcmp(argv[1], "--watch-grasp") == 0) return WatchGraspWindow();
+        if (strcmp(argv[1], "--test-grasp-window") == 0) return TestGraspWindow();
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         NSInteger revision = board.changeCount;
         if (strcmp(argv[1], "--clipboard-sequence") == 0) {

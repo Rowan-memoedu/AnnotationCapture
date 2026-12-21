@@ -742,7 +742,10 @@ function registerEntry(entry: ShortcutEntry) {
         });
     const error = `${entry.mode === "full" ? "全屏批注" : entry.mode === "ocr" ? "区域 OCR" : "区域截图"}快捷键 ${entry.key} 已被占用，请更换组合`;
     if (!register()) throw new Error(error);
-    if (process.platform === "win32" && isGraspShortcut(entry)) {
+    if (
+        ["win32", "darwin"].includes(process.platform) &&
+        isGraspShortcut(entry)
+    ) {
         const priority = yieldGraspShortcut(
             () => globalShortcut.unregister(entry.key),
             register,
@@ -755,7 +758,11 @@ function registerEntry(entry: ShortcutEntry) {
                 changed();
             },
         );
-        const stop = watchGraspWindow(frameHelper, priority.update);
+        const helper =
+            process.platform === "darwin"
+                ? join(dirname(frameHelper), "clipboard-probe")
+                : frameHelper;
+        const stop = watchGraspWindow(helper, priority.update);
         stopGraspWatch = () => {
             stop();
             priority.dispose();
