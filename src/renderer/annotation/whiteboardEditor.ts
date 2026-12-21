@@ -57,11 +57,15 @@ const board = document.querySelector<HTMLCanvasElement>("#board")!;
 const tools = document.querySelector<HTMLElement>("#tools")!;
 const context = board.getContext("2d")!;
 const sceneSize = { width: board.width, height: board.height };
+const initialPaperHeight = board.height;
+const maxPaperHeight = 8192;
+const maxPaperSnapshotPixels = 4_000_000;
 const currentPastePointer = trackPastePointer(board);
 const controls = new Map<Tool, HTMLButtonElement>();
 const undo: Item[][] = [];
 const redo: Item[][] = [];
 let items: Item[] = [];
+let measuredItems: Item[] | undefined;
 let selected = new Set<number>();
 let selectionId = 0;
 let selectionPort: MessagePort | undefined;
@@ -440,8 +444,41 @@ function render() {
     if (!frame)
         frame = requestAnimationFrame(() => {
             frame = 0;
+            sizePaper();
             paint();
         });
+}
+
+function sizePaper() {
+    if (overlay) return;
+    if (measuredItems !== items) {
+        // Keep ink in the extended area reachable after resizing or reopening.
+        let inkBottom = initialPaperHeight;
+        for (const item of items) {
+            const padding =
+                item.kind === "image" || item.kind === "text" ? 0 : item.width;
+            inkBottom = Math.max(
+                inkBottom,
+                itemGeometry(item).bounds.bottom + padding,
+            );
+        }
+        board.style.setProperty(
+            "--paper-aspect",
+            String(sceneSize.width / Math.min(maxPaperHeight, inkBottom)),
+        );
+        measuredItems = items;
+    }
+    const { width, height } = board.getBoundingClientRect();
+    if (!width || !height) return;
+    // Keep the existing scene units across resizes. Only the bottom edge moves.
+    sceneSize.height = Math.min(
+        maxPaperHeight,
+        Math.max(
+            initialPaperHeight,
+            Math.round((height * sceneSize.width) / width),
+        ),
+    );
+    if (board.height !== sceneSize.height) board.height = sceneSize.height;
 }
 
 function point(event: PointerEvent): PressurePoint {
@@ -1182,6 +1219,18 @@ function setLocked(value: boolean) {
 }
 
 function encodePng(canvas: HTMLCanvasElement) {
+    const pixels = canvas.width * canvas.height;
+    if (!overlay && pixels > maxPaperSnapshotPixels) {
+        // The website's recognition endpoint accepts at most four megapixels.
+        const scale = Math.sqrt(maxPaperSnapshotPixels / pixels);
+        const output = document.createElement("canvas");
+        output.width = Math.floor(canvas.width * scale);
+        output.height = Math.floor(canvas.height * scale);
+        output
+            .getContext("2d")!
+            .drawImage(canvas, 0, 0, output.width, output.height);
+        canvas = output;
+    }
     const png = canvas.toDataURL("image/png").split(",")[1];
     if (!png) throw Error("Image unavailable");
     return new Blob(
@@ -1197,6 +1246,7 @@ function scene() {
 }
 
 function snapshot() {
+    sizePaper();
     paint(false);
     const png = encodePng(board);
     render();
@@ -1205,6 +1255,7 @@ function snapshot() {
 
 function snapshotSelection() {
     if (!selected.size || pointer !== undefined) return null;
+    sizePaper();
     const id = selectionId;
     const layer = document.createElement("canvas");
     layer.width = sceneSize.width;
@@ -1290,6 +1341,7 @@ function replaceSelection(value: { id: number; text: string }) {
 }
 
 choose("pen");
+new ResizeObserver(render).observe(board);
 function enableOverlay(port: MessagePort, referenceViewportWidth: unknown) {
     // Preserve the whiteboard's ink units per displayed pixel independently
     // of the backing resolution, which also needs to cover high-DPI screens.

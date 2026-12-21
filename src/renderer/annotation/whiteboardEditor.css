@@ -8,12 +8,16 @@ html {
 }
 body {
     margin: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
 }
 #tools {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 5px;
     flex-wrap: wrap;
@@ -72,8 +76,11 @@ body {
     outline-offset: 1px;
 }
 #paper {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
     overflow: auto;
-    padding: 8px;
+    padding: 8px 8px 0;
 }
 #board {
     display: block;
@@ -81,6 +88,8 @@ body {
     border: 1px solid #d9e1ec;
     width: 100%;
     height: auto;
+    flex: 1 0 auto;
+    aspect-ratio: var(--paper-aspect, 1.25);
     touch-action: none;
     cursor: crosshair;
     background: white;
