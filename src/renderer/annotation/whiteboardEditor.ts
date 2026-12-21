@@ -59,6 +59,7 @@ const context = board.getContext("2d")!;
 const sceneSize = { width: board.width, height: board.height };
 const initialPaperHeight = board.height;
 const maxPaperHeight = 8192;
+const maxPaperSnapshotPixels = 4_000_000;
 const currentPastePointer = trackPastePointer(board);
 const controls = new Map<Tool, HTMLButtonElement>();
 const undo: Item[][] = [];
@@ -1218,6 +1219,18 @@ function setLocked(value: boolean) {
 }
 
 function encodePng(canvas: HTMLCanvasElement) {
+    const pixels = canvas.width * canvas.height;
+    if (!overlay && pixels > maxPaperSnapshotPixels) {
+        // The website's recognition endpoint accepts at most four megapixels.
+        const scale = Math.sqrt(maxPaperSnapshotPixels / pixels);
+        const output = document.createElement("canvas");
+        output.width = Math.floor(canvas.width * scale);
+        output.height = Math.floor(canvas.height * scale);
+        output
+            .getContext("2d")!
+            .drawImage(canvas, 0, 0, output.width, output.height);
+        canvas = output;
+    }
     const png = canvas.toDataURL("image/png").split(",")[1];
     if (!png) throw Error("Image unavailable");
     return new Blob(
