@@ -17,6 +17,7 @@ import {
 } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
+import { installArchiveHistory } from "./archiveHistory";
 import { encodeCanvasPng } from "./canvasPng";
 import { recognitionPreview } from "./recognitionPreview";
 import { annotationStyles } from "./styles";
@@ -126,8 +127,9 @@ export function installCompletion(
     syncExitDefault: (enabled: boolean, fromDialog?: boolean) => void,
 ) {
     annotationStyles();
-    const capturedAt = new Date().toISOString();
+    let capturedAt = new Date().toISOString();
     let busy = false;
+    let exitRequested = false;
     let pointerDown: number | undefined;
     let queued: boolean | WebAnswerMode | "region" | null = null;
     let saved:
@@ -210,10 +212,19 @@ export function installCompletion(
     const status = p()
         .attr({ role: "status", ariaLive: "polite", id: "ac-capture-status" })
         .class("ac-status");
+    const history = installArchiveHistory(
+        () =>
+            !busy &&
+            !selectionOpen &&
+            !hasStroke() &&
+            pointerDown === undefined &&
+            document.body.dataset.acReady === "true",
+    );
     const toolbar = view()
         .class("ac-toolbar")
         .attr({ id: "ac-completion" })
         .add([
+            history.controls,
             status,
             p().attr({ id: "ac-selection-hint", role: "status" }),
             button(t("归档并退出"))
@@ -273,6 +284,25 @@ export function installCompletion(
         "keydown",
         (event) => {
             if (event.isComposing || selectionOpen) return;
+            const target = event.target as HTMLElement | null;
+            if (
+                (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.shiftKey &&
+                !target?.isContentEditable &&
+                !target?.closest("input, select, textarea")
+            ) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                void history.navigate(event.key === "ArrowUp" ? 1 : -1);
+                return;
+            }
+            if (history.isOpen() && event.key !== "Escape") {
+                event.stopImmediatePropagation();
+                return;
+            }
             if (
                 event.key === "Escape" ||
                 (event.key === "Enter" && event.ctrlKey)
@@ -313,7 +343,12 @@ export function installCompletion(
         directFormat?: OutputFormat,
         fillId?: string,
     ) {
+        if (!formula && !fillId && busy) {
+            exitRequested = true;
+            return;
+        }
         if (busy) return;
+        history.close();
         if (pointerDown !== undefined || hasStroke()) {
             if (fillId) {
                 status.el.textContent = t("请抬笔后再填入");
@@ -409,8 +444,10 @@ export function installCompletion(
                 status.el.textContent = "";
                 return;
             }
+            exitRequested = false;
             rawClose();
         } catch (error) {
+            exitRequested = false;
             await invoke("captureVisibility", true);
             blocker.remove();
             status.class("ac-error");
@@ -419,6 +456,10 @@ export function installCompletion(
             if (preparedId)
                 void invoke("formulaCancel", preparedId).catch(() => {});
             busy = false;
+            if (exitRequested) {
+                exitRequested = false;
+                void finish(false);
+            }
         }
     }
 
@@ -431,7 +472,7 @@ export function installCompletion(
             : String(error);
     }
     async function submitAnswer(input: WebAnswerMode | "region" = "latex") {
-        if (busy) return;
+        if (busy || history.isOpen()) return;
         if (pointerDown !== undefined || hasStroke()) {
             queued = input;
             return;
@@ -525,13 +566,19 @@ export function installCompletion(
                 await invoke("captureVisibility", true);
                 return;
             }
+            exitRequested = false;
             rawClose();
         } catch (error) {
+            exitRequested = false;
             status.class("ac-error");
             status.el.textContent = captureError(error);
             if (hidden) await invoke("webAnswerRetryAvailable");
         } finally {
             busy = false;
+            if (exitRequested) {
+                exitRequested = false;
+                void finish(false);
+            }
         }
     }
     async function selectFormula(
@@ -785,7 +832,15 @@ export function installCompletion(
             (cancel ?? exitAfterRecognition).el.focus();
         });
     }
-    return { finish, submitAnswer, toolbar, status };
+    return {
+        finish,
+        submitAnswer,
+        toolbar,
+        status,
+        start: () => {
+            capturedAt = new Date().toISOString();
+        },
+    };
 }
 
 function recognitionFormatControls(

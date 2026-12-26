@@ -184,6 +184,9 @@ export type ArchiveRecord = {
     rect: PixelRect;
     screenId: number;
 };
+export type ArchiveHistoryEntry = Pick<ArchiveRecord, "id" | "capturedAt"> & {
+    day: string;
+};
 export type FormulaState =
     | "unconfigured"
     | "recognizing"
@@ -470,6 +473,8 @@ export type AnnotationMessages = {
     typeset: (latex: string, font: FormulaFont, color: string) => string;
     screenshots: () => ScreenFrame[];
     archive: (input: CaptureInput) => ArchiveRecord;
+    archiveHistory: () => ArchiveHistoryEntry[];
+    archivePreview: (entry: ArchiveHistoryEntry) => string;
     formulaPrepare: (
         png: string,
         outputFormat: OutputFormat,

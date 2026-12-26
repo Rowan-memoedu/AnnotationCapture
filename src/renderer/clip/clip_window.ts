@@ -4386,6 +4386,7 @@ async function initializeCapture(
     mode: CaptureMode = "region",
 ) {
     entryMode = mode;
+    completion.start();
     const nowScreen = displays.find((i) => i.id === mainId) || displays[0];
     const prepare = !imgBuffer && process.platform === "win32";
     const prepareTools = async () => {
