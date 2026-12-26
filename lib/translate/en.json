@@ -941,5 +941,9 @@
     "acdiagnostics14": "Upload pending. The app will retry automatically.",
     "acdiagnostics15": "Diagnostics queued for upload",
     "acdiagnostics16": "Last upload succeeded",
-    "acdiagnostics17": "Enabled. Waiting for new records."
+    "acdiagnostics17": "Enabled. Waiting for new records.",
+    "achistory1": "Previous annotation",
+    "achistory2": "Next annotation",
+    "achistory3": "Annotation history",
+    "achistory4": "Loading annotation history…"
 }

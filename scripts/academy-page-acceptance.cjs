@@ -545,6 +545,66 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         });
         assert.match((await page.evaluate(() => academyQuestion())).error, /没有待作答/);
         assert.equal(await page.evaluate(() => window.test.question.selectedChoice), null);
+        // A populated answer field can still be awaiting the native Submit action.
+        // The scroll cursor may point at a previously graded question.
+        for (const [path, globalName, multi] of [
+            ["topics/7/lesson", "studentLesson", false],
+            ["topics/7/review", "studentReview", false],
+            ["multisteps/7", "studentMultistep", true],
+        ]) {
+            const url = `https://mathacademy.com/tasks/123/${path}`;
+            await page.route(url, route => route.fulfill({contentType: "text/html", body:
+                '<section id="step-1">Previous question <input readonly value="10"><button disabled>Submit</button></section>' +
+                '<section id="step-2">Current question <input value="42"><button>Submit</button></section>' +
+                '<section id="step-3" hidden>Another question <input><button disabled>Submit</button></section>'}));
+            await page.goto(url);
+            await page.addScriptTag({content: `window.academyQuestion = ${academyQuestion.toString()}`});
+            await page.evaluate(globalName => {
+                window.gradingCalls = 0;
+                const steps = [1, 2, 3].map(number => {
+                    const root = document.getElementById(`step-${number}`);
+                    const input = root.querySelector("input");
+                    const submitButton = root.querySelector("button");
+                    submitButton.onclick = () => { window.gradingCalls++; };
+                    const question = {id: number + 100, format: "FR", answer: number < 3 ? {value: input.value} : undefined};
+                    return {id: number, number, unlocked: true, question, questionWidget: {
+                        element: root, question, submitButton, answerSubmitted: number === 1,
+                        getStudentAnswer: () => ({freeResponseAnswers: [input.value]}),
+                    }};
+                });
+                window[globalName] = window.fixtureActivity = {step: steps[0], steps};
+                if (globalName === "studentReview") {
+                    // The widget can place its own Submit action in a page footer.
+                    document.body.append(steps[1].questionWidget.submitButton);
+                    steps[1].questionWidget.submitButton.id = "footer-submit";
+                }
+            }, globalName);
+            const target = await bind();
+            assert.ok(target.snapshot, `${path}: ${target.error}`);
+            assert.equal(target.snapshot.step, multi ? "2/102" : "2");
+            assert.equal(target.snapshot.context.fields[0].current, "42");
+            const value = [{id: "s1", value: "43"}];
+            assert.deepEqual(await fill(value, target.snapshot, true, {partial: true}), {conflicts: ["s1"]});
+            assert.equal(await page.locator("#step-2 input").inputValue(), "42");
+            await page.evaluate(() => { document.getElementById("step-3").hidden = false; });
+            assert.ok((await bind()).error);
+            assert.ok((await fill(value, target.snapshot, true, {partial: true, overwriteIds: ["s1"]})).error);
+            await page.evaluate(() => { document.getElementById("step-3").hidden = true; });
+            assert.deepEqual((await fill(value, target.snapshot, true, {partial: true, overwriteIds: ["s1"]})).readback, value);
+            assert.equal(await page.evaluate(() => gradingCalls), 0);
+            await page.evaluate(() => academyQuestion(null, [], false, {keyboard: true}));
+            await page.locator("#step-2 input").focus();
+            await page.keyboard.press("Enter");
+            assert.equal(await page.evaluate(() => gradingCalls), 0);
+            assert.equal(await page.evaluate(() => fixtureActivity.steps[1].questionWidget.submitButton === document.activeElement), true);
+            await page.keyboard.press("Enter");
+            assert.equal(await page.evaluate(() => gradingCalls), 1);
+            await page.evaluate(() => {
+                fixtureActivity.steps[1].questionWidget.answerSubmitted = true;
+            });
+            assert.ok((await bind()).error);
+            assert.equal(await page.locator("#step-1 input").inputValue(), "10");
+        }
         console.log(
             "Verified Lesson, Review, Multistep, and Quiz bindings, readback, stale questions, and no grading",
         );

@@ -837,5 +837,9 @@
     "deriv3": "Lecture des deux lignes…",
     "deriv4": "Touchez pour insérer la suggestion",
     "deriv5": "Suggestion insérée. Vous pouvez annuler.",
-    "deriv6": "La complétion est indisponible"
+    "deriv6": "La complétion est indisponible",
+    "achistory1": "Annotation précédente",
+    "achistory2": "Annotation suivante",
+    "achistory3": "Historique des annotations",
+    "achistory4": "Chargement de l’historique des annotations…"
 }

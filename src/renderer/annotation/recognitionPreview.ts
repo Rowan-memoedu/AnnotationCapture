@@ -24,14 +24,15 @@ export function recognitionPreview(
                 if (!(width > 0 && height > 0)) throw Error();
                 entry.el.classList.add("ac-recognition-math");
                 entry.el.setAttribute("role", "img");
-                entry.el.setAttribute("aria-label", t("识别结果"));
+                entry.el.setAttribute("aria-label", text);
                 entry.el.style.width = `${width / 850}em`;
                 entry.el.style.aspectRatio = `${width} / ${height}`;
                 entry.el.style.maskImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
                 entry.el.textContent = "";
             })
             .catch(() => {
-                entry.el.textContent = t("公式无法排版");
+                entry.el.textContent = text;
+                entry.el.title = t("公式无法排版");
             });
     }
     return preview;

@@ -394,6 +394,64 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", {**payload, "includeCalculation": False}, token)[1]["answers"],
                          [{"id": "s1", "value": "o2"}, {"id": "s2", "value": "o1"}])
 
+    def test_matrix_dropdowns_match_exact_values_without_calculation_and_preserve_signs(self):
+        token = self.login()
+        labels = ["$0.5$", "$-0.5$", r"$\frac{4}{6}$", "$-2$", "undefined"]
+        fields = [{"id": f"s{i}", "format": "dropdown", "current": "",
+                   "options": ["o5", "o2", "o4", "o1", "o3"], "optionLabels": labels}
+                  for i in range(1, 5)]
+        context = {"question": "Select matrix entries:\n[[s1]] [[s2]]\n[[s3]] [[s4]]", "fields": fields}
+        payload = {"png": png(), "context": context, "fieldBoxes": [
+            ["s1", 100, 100, 400, 400], ["s2", 600, 100, 900, 400],
+            ["s3", 100, 600, 400, 900], ["s4", 600, 600, 900, 900],
+        ]}
+        written = {"s1": "1/2", "s2": r"\frac{-1}{2}",
+                   "s3": r"\frac{2}{3}", "s4": r"-\sqrt{4}"}
+        self.upstream.replies = iter([json.dumps(handwritten(in_blanks=written))])
+        self.assertEqual(self.request("/answer-fields", payload, token, timeout=15),
+                         (200, {"status": "ready", "answers": [
+                             {"id": "s1", "value": "o5"}, {"id": "s2", "value": "o2"},
+                             {"id": "s3", "value": "o4"}, {"id": "s4", "value": "o1"},
+                         ]}))
+
+        # A nearby value or the wrong sign cannot fill a cell without an exact match.
+        for wrong in ("0.49", "-1/2"):
+            fields[0]["optionLabels"] = ["$0.5$", "$0.75$", r"$\frac{4}{6}$", "$-2$", "undefined"]
+            self.upstream.replies = iter([json.dumps(handwritten(in_blanks={**written, "s1": wrong}))])
+            status, result = self.request("/answer-fields", payload, token, timeout=15)
+            self.assertEqual((status, result["status"]), (200, "clarify"))
+            self.assertNotIn("answers", result)
+
+        # Even an exact text match cannot disambiguate two equivalent option IDs.
+        fields[0]["optionLabels"] = ["$0.5$", "$-0.5$", "$1/2$", "$-2$", "undefined"]
+        self.upstream.replies = iter([json.dumps(handwritten(in_blanks={**written, "s1": "0.5"}))])
+        status, result = self.request("/answer-fields", payload, token, timeout=15)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertNotIn("answers", result)
+
+    def test_dropdowns_match_unlocated_equivalent_entries_only_if_assignment_is_unique(self):
+        token = self.login()
+        fields = [
+            {"id": "s1", "format": "dropdown", "current": "", "options": ["o1", "o2"],
+             "optionLabels": ["$0.5$", "$1.5$"]},
+            {"id": "s2", "format": "dropdown", "current": "", "options": ["o1", "o2"],
+             "optionLabels": ["$-0.5$", "$-1.5$"]},
+        ]
+        context = {"question": "Select [[s1]] and [[s2]].", "fields": fields}
+        payload = {"png": png(), "context": context}
+        reading = handwritten(candidates=[{"text": r"-\frac{1}{2}\quad50\%",
+                                           "rows": [[r"-\frac{1}{2}", r"50\%"]]}])
+        self.upstream.replies = iter([json.dumps(reading)])
+        self.assertEqual(self.request("/answer-fields", payload, token, timeout=15),
+                         (200, {"status": "ready", "answers": [
+                             {"id": "s1", "value": "o1"}, {"id": "s2", "value": "o1"},
+                         ]}))
+        for field in fields:
+            field["optionLabels"] = ["$0.5$", "$-0.5$"]
+        self.upstream.replies = iter([json.dumps(reading)])
+        status, result = self.request("/answer-fields", payload, token, timeout=15)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+
     def test_shared_selection_separates_two_formulas_and_their_conditions(self):
         token = self.login()
         raw = {"formulas": [{"latex": "a+1", "conditions": ["a=2"]},
@@ -1018,7 +1076,10 @@ class GatewayTests(unittest.TestCase):
             remaining = {key: i for key, i in mapping["sources"].items()
                          if key not in {box[0] for box in boxes} - set(overlaps)}
             partial_sources = {"answers": values, "sources": remaining}
-            for proposal in (mapping, partial_sources, {"answers": {**values, "s2": "88"}, "sources": mapping["sources"]}):
+            proposals = [mapping, {"answers": {**values, "s2": "88"}, "sources": mapping["sources"]}]
+            if partial_sources != mapping:
+                proposals.append(partial_sources)
+            for proposal in proposals:
                 with self.subTest(boxes=boxes, overlaps=overlaps, proposal=proposal):
                     self.upstream.replies = map(json.dumps, (reading, proposal))
                     status, result = self.request("/answer-fields", {**payload, "fieldBoxes": boxes}, token)

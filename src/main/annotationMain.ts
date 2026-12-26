@@ -1045,6 +1045,8 @@ handle("screenshots", async () => {
     if (opening === captureOpening) opening?.watchdog.advance("paint");
     return frames;
 });
+handle("archiveHistory", () => archive.history());
+handle("archivePreview", (entry) => archive.preview(entry));
 handle("archive", async (input) => {
     if (nativeImage.createFromBuffer(decodePng(input.png)).isEmpty())
         throw new Error("截图数据无法解码");

@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+    mkdir,
+    mkdtemp,
+    readdir,
+    readFile,
+    symlink,
+    writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -89,6 +96,50 @@ async function fixture() {
 }
 
 describe("archive correctness", () => {
+    it("reads committed local archives newest first after restart", async () => {
+        const { root, archive, input } = await fixture();
+        const older = await archive.save(input);
+        const newer = await archive.save({
+            ...input,
+            id: randomUUID(),
+            capturedAt: "2026-10-28T09:00:00+08:00",
+        });
+        const day = (await readdir(root)).sort()[0];
+        await mkdir(join(root, day, `${randomUUID()}.pending-test`));
+        await mkdir(join(root, day, randomUUID()));
+        const reopened = new ArchiveStore(() => root);
+        const entries = await reopened.history();
+        expect(entries.map(({ id }) => id)).toEqual([newer.id, older.id]);
+        expect(await reopened.preview(entries[1])).toBe(input.png);
+        expect(reopened.records.size).toBe(0);
+        await expect(
+            reopened.preview({ ...entries[0], day: "../" }),
+        ).rejects.toThrow();
+        await writeFile(newer.path, "damaged");
+        await expect(reopened.preview(entries[0])).rejects.toThrow("校验失败");
+        expect(
+            await new ArchiveStore(() => join(root, "missing")).history(),
+        ).toEqual([]);
+    });
+
+    it("skips linked archive directories", async () => {
+        const { root, archive, input } = await fixture();
+        const record = await archive.save(input);
+        const day = (await readdir(root))[0];
+        const linked = randomUUID();
+        await symlink(
+            join(record.path, ".."),
+            join(root, day, linked),
+            "junction",
+        );
+        expect((await archive.history()).map(({ id }) => id)).toEqual([
+            record.id,
+        ]);
+        await expect(
+            archive.preview({ day, id: linked, capturedAt: input.capturedAt }),
+        ).rejects.toThrow();
+    });
+
     it("stores recoverable formula sources in the same atomic archive", async () => {
         const { archive, input } = await fixture();
         const annotations = {
