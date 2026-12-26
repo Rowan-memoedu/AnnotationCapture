@@ -121,6 +121,43 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             event.stopImmediatePropagation();
         };
         const mathField = (el) => window.MathQuill?.getInterface?.(2)?.(el);
+        const enabled = button => button instanceof HTMLElement && visible(button) &&
+            !button.closest("[inert]") && !button.matches(":disabled,[disabled],[aria-disabled=true],.disabledButton") &&
+            getComputedStyle(button).pointerEvents !== "none";
+        function activate(button) {
+            if (typeof button.onmousedown === "function" &&
+                (button.matches(".questionWidget-submitButton") || typeof button.onclick !== "function"))
+                button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+            else button.click();
+        }
+        function adjacentStepButton(activity, offset) {
+            const buttons = [...document.querySelectorAll('[id^="stepButton-"]')].filter(visible);
+            const step = activity?.step;
+            if (!step) return;
+            const selected = buttons.filter(button => button.matches('[aria-current="step"],.selected,.active'));
+            const current = (selected.length === 1 ? selected[0] : undefined) ??
+                [activity.currentStepNumber, step.number, step.id]
+                    .map(id => document.getElementById("stepButton-" + id))
+                    .find(button => buttons.includes(button));
+            if (!current) return;
+            return buttons[buttons.indexOf(current) + offset];
+        }
+        function continueButton(activity) {
+            const step = activity?.step;
+            if (!step) return;
+            const root = stepRoot(step, location.pathname.includes("/multisteps/"));
+            if (!visible(root)) return;
+            const candidates = [step.continueButton, step.questionWidget?.continueButton, activity.continueButton];
+            for (const id of new Set([step.id, step.number].filter(id => id != null))) {
+                candidates.push(document.getElementById("stepContinueButton-" + id),
+                    document.getElementById("continueButton-" + id));
+            }
+            candidates.push(...root.querySelectorAll('[id="continueButton"], [id^="continueButton-"], [id^="stepContinueButton-"], .continueButton'));
+            if (!step.questionWidget || step.questionWidget.answerSubmitted) {
+                candidates.push(document.getElementById("continueButton"));
+            }
+            return candidates.find(button => enabled(button) && button.textContent.trim().toLowerCase() === "continue");
+        }
         function atBoundary(field, key) {
             if (field.matches(".mq-editable-field")) {
                 const editor = mathField(field)?.__controller;
@@ -160,16 +197,16 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             const offset = previous.includes(key) ? -1 : next.includes(key) ? 1 : 0;
             if ((!offset && key !== "Enter") || !/^\/tasks(?:\/|$)/.test(location.pathname)) return;
 
-            const { assessment, assessmentPage, root, step, part, widget } = currentQuestion();
-            if (!visible(root) || !widget || widget.answerSubmitted ||
-                (assessmentPage ? assessment?.questionDiv !== root : !widgetOwned(root, widget, part))) return;
-            const modal = document.querySelector("dialog[open]");
+            const { activity, assessment, assessmentPage, root, step, part, widget } = currentQuestion();
+            const pending = visible(root) && widget && !widget.answerSubmitted &&
+                (assessmentPage ? assessment?.questionDiv === root : widgetOwned(root, widget, part));
+            const modal = document.querySelector("dialog[open],[aria-modal=true]");
             if (modal && !modal.contains(root)) return;
             const field = target.closest(".mq-editable-field") ?? target.closest(fieldSelector);
-            if (target.closest(".questionWidget-codeEditor")) return;
-            const activeField = field && root.contains(field) && editable(field);
-            if (offset) {
-                if (!activeField || !atBoundary(field, key)) return;
+            if (target.isContentEditable || target.closest(".questionWidget-codeEditor")) return;
+            const activeField = pending && field && root.contains(field) && editable(field);
+            if (offset && activeField) {
+                if (!atBoundary(field, key)) return;
                 const fields = [...root.querySelectorAll(fieldSelector)].filter(editable);
                 const index = fields.indexOf(field);
                 const adjacent = index < 0 ? undefined : fields[index + offset];
@@ -180,6 +217,32 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 else adjacent.focus();
                 return;
             }
+            const continuation = assessmentPage || modal ? undefined : continueButton(activity);
+            const submit = widget?.submitButton ?? activity?.step?.questionWidget?.submitButton;
+            const interactive = target.closest('input,textarea,select,button,a[href],[role="button"],[role="combobox"],[role="textbox"]');
+            const submitFocused = submit instanceof HTMLElement && submit.contains(target);
+            const taskControl = submitFocused || continuation?.contains(target) || target.closest('[id^="stepButton-"]');
+            const reading = !field && (!interactive || taskControl);
+            if (offset) {
+                if (assessmentPage || !activity || modal || !reading || document.getSelection()?.isCollapsed === false) return;
+                const adjacent = adjacentStepButton(activity, offset);
+                if (!enabled(adjacent)) return;
+                suppress(event);
+                activate(adjacent);
+                if (taskControl && document.activeElement === target) target.blur();
+                return;
+            }
+            if (continuation && !activeField && reading && document.getSelection()?.isCollapsed !== false &&
+                (!pending || !submitFocused || continuation.contains(target))) {
+                suppress(event);
+                if (event.repeat) return;
+                armed = undefined;
+                enterDown = true;
+                activate(continuation);
+                if (taskControl && document.activeElement === target) target.blur();
+                return;
+            }
+            if (!pending) return;
             const button = widget.submitButton;
             if (assessmentPage || !(button instanceof HTMLElement) ||
                 (!activeField && target !== document.body && !button.contains(target)) ||
@@ -188,17 +251,14 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             suppress(event);
             if (event.repeat) return;
             enterDown = true;
-            if (!visible(button) || button.closest("[inert]") ||
-                button.matches(":disabled,[disabled],[aria-disabled=true],.disabledButton")) {
+            if (!enabled(button)) {
                 armed = undefined;
                 return;
             }
             if (armed?.button === button && armed.root === root && armed.step === step &&
                 armed.part === part && armed.url === location.href && document.activeElement === button) {
                 armed = undefined;
-                if (button.matches(".questionWidget-submitButton") && typeof button.onmousedown === "function")
-                    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-                else button.click();
+                activate(button);
                 return;
             }
             if (button.tabIndex < 0 && !button.hasAttribute("tabindex")) button.tabIndex = -1;
