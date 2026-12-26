@@ -101,6 +101,7 @@ export const webAnswerModes = [
 export type WebAnswerMode = (typeof webAnswerModes)[number];
 export type WebAnswerSubmission = {
     png: string;
+    plainPng?: string;
     rect: PixelRect;
     screenId: number;
     mode: WebAnswerMode;
@@ -110,7 +111,7 @@ export type WebAnswerRecognition = WebAnswerSubmission & {
     archiveId: string;
     guideIds?: string[];
 };
-export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
+export type WebAnswerLog = Omit<WebAnswerSubmission, "png" | "plainPng"> & {
     archiveId: string;
     stage:
         | "pending"
@@ -121,6 +122,7 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
         | "fill-failed"
         | "filled";
     imageSha256: string;
+    plainImageSha256?: string;
     startedAt: string;
     updatedAt: string;
     siteId?: string;
@@ -132,6 +134,8 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png"> & {
     elapsedMs?: { recognition: number; conversion?: number; filling?: number };
     gateway?: { httpStatus: number; response: unknown };
     recognized?: RecognizedWebAnswer[];
+    fieldRecognitionError?: string;
+    plainRecognition?: Pick<FormulaResult, "latex" | "displayParts">;
     converted?: WebAnswer[];
     clipboard?: ResultClipboardStatus;
     receipt?: WebAnswerPageReceipt;

@@ -49,6 +49,10 @@ describe("archive retention", () => {
     it("moves only archives older than seven days; keeps the boundary, recent and future data", async () => {
         const f = await fixture();
         const old = await f.entry(7 * day + 1);
+        await writeFile(
+            join(old.target, "submission-plain-ink.png"),
+            "image-fixture",
+        );
         const keep = await Promise.all([
             f.entry(7 * day),
             f.entry(2 * day),

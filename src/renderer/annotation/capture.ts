@@ -38,6 +38,7 @@ type FormulaSelection = {
     outputFormat: OutputFormat;
     imageRect: PixelRect;
     guideIds?: string[];
+    plainPng?: string;
     exitAfterRecognition: boolean;
 };
 
@@ -114,7 +115,25 @@ function inkPng(
         source.width,
         source.height,
     );
-    return { png: crop.toDataURL(), imageRect, guideIds };
+    const png = crop.toDataURL();
+    let plainPng: string | undefined;
+    if (guideIds.length) {
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, crop.width, crop.height);
+        ctx.drawImage(
+            ink,
+            source.x,
+            source.y,
+            source.width,
+            source.height,
+            padding,
+            padding,
+            source.width,
+            source.height,
+        );
+        plainPng = crop.toDataURL();
+    }
+    return { png, imageRect, guideIds, plainPng };
 }
 export function installCompletion(
     snapshot: (formula: boolean, fullInk?: boolean) => Promise<CaptureSnapshot>,
@@ -457,7 +476,7 @@ export function installCompletion(
                     : undefined;
             let selection: Pick<
                 FormulaSelection,
-                "png" | "imageRect" | "guideIds"
+                "png" | "imageRect" | "guideIds" | "plainPng"
             > | null;
             let mode: WebAnswerMode = "latex";
             if (input === "region") {
@@ -488,10 +507,11 @@ export function installCompletion(
                 mode = input;
             }
             if (!selection) throw Error(t("请先写下最终答案"));
-            const { imageRect, png, guideIds } = selection;
+            const { imageRect, png, guideIds, plainPng } = selection;
             const submission = {
                 archiveId: crypto.randomUUID(),
                 png,
+                plainPng,
                 rect: absolute(imageRect),
                 screenId: frozen.screenId,
                 mode,

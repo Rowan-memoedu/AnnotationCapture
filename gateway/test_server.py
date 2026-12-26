@@ -1001,6 +1001,56 @@ class GatewayTests(unittest.TestCase):
                 ambiguous = {**payload, "context": {"question": question + layout, "fields": fields}}
                 self.assertEqual(self.request("/answer-fields", ambiguous, token)[1]["status"], "clarify")
 
+    def test_three_blanks_keep_confirmed_entries_when_mapping_repeats_the_full_batch(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2, 3)]
+        values = dict(zip((f["id"] for f in fields), ("159", "8", "151")))
+        question = "Enter the three values: a=[[s1]], b=[[s2]], c=[[s3]]"
+        candidates = [{"text": value, "rows": [[value]], "at": [100 + i * 40, 100 + i * 330]}
+                      for i, value in enumerate(values.values())]
+        payload = {"context": {"question": question, "fields": fields}, "png": png()}
+        for boxes, overlaps in (([], []),
+                                ([["s1", 50, 30, 300, 200]], []),
+                                ([["s1", 50, 30, 300, 200], ["s3", 100, 700, 350, 900]], ["s3"]),
+                                ([["s1", 50, 30, 300, 200], ["s3", 100, 700, 350, 900]], [])):
+            reading = {**handwritten(candidates=candidates, in_blanks=values), "overlaps": overlaps, "preferred": 0}
+            mapping = {"answers": values, "sources": dict(zip(values, range(3)))}
+            remaining = {key: i for key, i in mapping["sources"].items()
+                         if key not in {box[0] for box in boxes} - set(overlaps)}
+            partial_sources = {"answers": values, "sources": remaining}
+            for proposal in (mapping, partial_sources, {"answers": {**values, "s2": "88"}, "sources": mapping["sources"]}):
+                with self.subTest(boxes=boxes, overlaps=overlaps, proposal=proposal):
+                    self.upstream.replies = map(json.dumps, (reading, proposal))
+                    status, result = self.request("/answer-fields", {**payload, "fieldBoxes": boxes}, token)
+                    self.assertEqual(status, 200)
+                    if proposal in (mapping, partial_sources):
+                        self.assertEqual(result["status"], "ready")
+                        self.assertEqual({a["id"]: a["value"] for a in result["answers"]}, values)
+                    else:
+                        self.assertEqual(result["status"], "clarify")
+        # A returned full batch must not silently replace an already confirmed value.
+        self.upstream.replies = map(json.dumps, (reading, {"answers": {**values, "s1": "15"}, "sources": mapping["sources"]}))
+        self.assertEqual(self.request("/answer-fields", {**payload, "fieldBoxes": boxes}, token)[1]["status"], "clarify")
+
+    def test_remaining_cell_can_be_selected_from_a_complete_written_group(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in (1, 2)]
+        context = {"question": "a=[[s1]], b=[[s2]]", "fields": fields}
+        values = {"s1": r"-3e^{-3t}", "s2": "4"}
+        reading = handwritten(in_blanks={"s1": values["s1"]}, candidates=[{
+            "text": ", ".join(values.values()), "rows": [list(values.values())],
+        }])
+        for proposal in (mapped(values), mapped({"s2": "4"}), mapped({"s2": "14"})):
+            with self.subTest(proposal=proposal):
+                self.upstream.replies = map(json.dumps, (reading, proposal))
+                status, result = self.request("/answer-fields", {"context": context, "png": png(),
+                    "fieldBoxes": [["s1", 0, 0, 180, 200]]}, token)
+                self.assertEqual(status, 200)
+                if proposal["answers"]["s2"] == "4":
+                    self.assertEqual({a["id"]: a["value"] for a in result["answers"]}, values)
+                else:
+                    self.assertEqual(result["status"], "clarify")
+
     def test_semantic_mapping_gets_complete_transcription_when_layout_is_not_the_answer(self):
         token = self.login()
         fields = [{"id": f"s{i}", "format": "latex", "current": ""} for i in range(1, 3)]
