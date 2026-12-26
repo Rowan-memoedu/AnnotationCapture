@@ -605,8 +605,36 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             assert.ok((await bind()).error);
             assert.equal(await page.locator("#step-1 input").inputValue(), "10");
         }
+        const twoBlanks = await browser.newPage();
+        await twoBlanks.setContent('<div id="step-pair">First: <input> Second: <input><button disabled>Submit</button></div>');
+        await twoBlanks.addScriptTag({content: `window.academyQuestion = ${academyQuestion.toString()}`});
+        await twoBlanks.evaluate(() => {
+            const inputs = [...document.querySelectorAll("input")];
+            const button = document.querySelector("button");
+            window.grades = 0;
+            button.onclick = () => window.grades++;
+            window.studentLesson = {step:{id:"pair",questionWidget:{submitButton:button,answerSubmitted:false,
+                getStudentAnswer:()=>{const values=inputs.map(input=>input.value);while(values.at(-1)==="") values.pop(); return {freeResponseAnswers:window.compact ? values.filter(Boolean):values};}}}};
+        });
+        for (const compact of [false, true]) {
+            for (const index of [0, 1]) {
+                await twoBlanks.evaluate(compact => {
+                    window.compact = compact;
+                    for(const input of document.querySelectorAll("input")) input.value="";
+                }, compact);
+                const bound = await twoBlanks.evaluate(() => window.academyQuestion(null, [], false, {partial:true}));
+                assert.deepEqual(bound.snapshot.context.fields.map(field => field.current), ["", ""]);
+                const answer = [{id:`s${index+1}`,value:"8"}];
+                const receipt = await twoBlanks.evaluate(([snapshot, answers]) => window.academyQuestion(snapshot,answers,true,{partial:true}), [bound.snapshot,answer]);
+                assert.deepEqual(receipt.readback, answer);
+                assert.equal(receipt.filled, 1);
+                assert.deepEqual(await twoBlanks.locator("input").evaluateAll(nodes=>nodes.map(node=>node.value)), index===0?["8",""]:["","8"]);
+                assert.equal(await twoBlanks.evaluate(()=>window.grades),0);
+            }
+        }
+        await twoBlanks.close();
         console.log(
-            "Verified Lesson, Review, Multistep, and Quiz bindings, readback, stale questions, and no grading",
+            "Verified Lesson, Review, Multistep, and Quiz bindings, partial two-blank readback, stale questions, and no grading",
         );
     } finally {
         await browser.close();

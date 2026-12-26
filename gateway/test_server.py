@@ -555,6 +555,20 @@ class GatewayTests(unittest.TestCase):
         self.upstream.replies = map(json.dumps, (reading, mapped({"s1": "metres"})))
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
 
+    def test_one_of_two_empty_fields_is_an_explicit_target_with_or_without_a_guide(self):
+        token = self.login()
+        fields = [{"id": key, "format": "latex", "current": ""} for key in ("s1", "s2")]
+        for key in ("s1", "s2"):
+            for boxes in ([], [[key, 50, 100, 150, 300]]):
+                with self.subTest(key=key, boxes=boxes):
+                    context = {"question": "x = [[s1]], y = [[s2]]", "fields": fields, "targetIds": [key]}
+                    reading = handwritten("7", in_blanks={key: "7"} if boxes else {})
+                    self.upstream.replies = iter([json.dumps(reading)])
+                    status, result = self.request("/answer-fields", {"context": context, "png": png(), "fieldBoxes": boxes}, token)
+                    self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": key, "value": "7"}]}))
+                    sent = json.loads(self.upstream.requests[-1]["body"]["messages"][1]["content"][0]["text"])
+                    self.assertEqual(sent["targetIds"], [key])
+
     def test_false_field_guides_do_not_discard_a_valid_transcription_or_supply_a_value(self):
         token = self.login()
         context = {"question": "Enter an expression.\n[[s1]]",

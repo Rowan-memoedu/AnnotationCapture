@@ -25,10 +25,12 @@ import minimist from "minimist";
 import {
     type CaptureMode,
     type DiagnosticCategory,
+    inkCropPadding,
     type OutputFormat,
     type ScreenFrame,
     type WebAnswer,
     type WebAnswerLog,
+    type WebQuestionContext,
     webAnswerImageBoxes,
     webAnswerModes,
 } from "../../lib/annotation";
@@ -69,9 +71,9 @@ import {
     type WebAnswerTarget,
 } from "./webAnswerBridge";
 import {
-    captureResultAnswers,
+    positionedWebAnswerField,
     recognizeWebAnswers,
-    selectWebAnswerFields,
+    resolveCaptureResultAnswers,
 } from "./webAnswerFormats";
 import { warmWhiteboardCalculator } from "./whiteboardCalculator";
 
@@ -1184,7 +1186,26 @@ handle("fillCaptureFormulaResult", async (id) => {
         throw Error("识别结果已改变，请重新框选");
     const target = await readWebAnswerTarget();
     if (!target) throw Error(webAnswerReason || "未绑定网页题目");
-    return fillWebAnswers(target, captureResultAnswers(target, result));
+    const archived = archive.records.get(job.archiveId);
+    const display = screen
+        .getAllDisplays()
+        .find((entry) => entry.id === archived?.screenId);
+    const preferredId =
+        archived && display
+            ? positionedWebAnswerField(target, display, {
+                  x: archived.rect.x + job.rect.x - inkCropPadding,
+                  y: archived.rect.y + job.rect.y - inkCropPadding,
+                  width: job.rect.width + 2 * inkCropPadding,
+                  height: job.rect.height + 2 * inkCropPadding,
+              })
+            : undefined;
+    return fillWebAnswers(
+        target,
+        await resolveCaptureResultAnswers(target, result, {
+            preferredId,
+            chooseField: chooseWebAnswerField,
+        }),
+    );
 });
 handle("copyCaptureFormulaResult", (id) => jobs.copyCaptureResult(id));
 handle("captureConfig", () => config.public());
@@ -1311,16 +1332,13 @@ handle(
                       ([id]) => guideIds === undefined || guideIds.includes(id),
                   )
                 : [];
-            const selection = selectWebAnswerFields(target, guides);
-            log.fieldBoxes = selection.guides;
-            log.targetIds = selection.context.targetIds;
             if (mode !== "latex")
                 void warmWhiteboardCalculator().catch(() => {});
             const converted = await recognizeWebAnswers(
-                { ...target, context: selection.context },
+                target,
                 log,
                 request.signal,
-                () =>
+                (selection) =>
                     auth.recognizeFields(
                         png,
                         selection.context,
@@ -1328,7 +1346,7 @@ handle(
                             request.signal,
                             AbortSignal.timeout(45_000),
                         ]),
-                        log.fieldBoxes,
+                        selection.guides,
                         mode !== "latex",
                         (response) => {
                             log.gateway = response;
@@ -1347,6 +1365,13 @@ handle(
                         request.signal,
                         log.decimalPlaces,
                     ),
+                {
+                    guides,
+                    preferredId: display
+                        ? positionedWebAnswerField(target, display, rect)
+                        : undefined,
+                    chooseField: chooseWebAnswerField,
+                },
             );
             if (
                 request.signal.aborted ||
@@ -1365,6 +1390,27 @@ handle(
         }
     },
 );
+async function chooseWebAnswerField(
+    value: string,
+    fields: WebQuestionContext["fields"],
+) {
+    const { response } = await dialog.showMessageBox({
+        type: "question",
+        title: "选择待填写的空位",
+        message: `识别到 ${value.slice(0, 160)}，请选择对应空位。`,
+        buttons: [
+            "取消",
+            ...fields.map(
+                (field, index) =>
+                    `第 ${index + 1} 空${field.current ? "（已有答案）" : ""}`,
+            ),
+        ],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+    });
+    return fields[response - 1]?.id;
+}
 async function fillWebAnswers(
     target: WebAnswerTarget,
     answers: WebAnswer[],
