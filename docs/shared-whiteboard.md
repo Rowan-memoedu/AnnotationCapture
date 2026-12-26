@@ -12,3 +12,5 @@ AnnotationCapture 托盘的「打开独立白板」和 GraspMemoEdu 的题目白
 - 宿主用 `insertFormula` 写入排版后的单个公式对象。公式和等号作为一项圈选、移动、缩放和撤销，也随场景保存和恢复。原有文字场景仍可打开。
 - 宿主收到 `selection: {id, count}` 后，可用 `snapshotSelection` 获取只含所选笔迹的 PNG。`replaceSelection` 接受该快照的 `id` 和变量文本，只在选区仍然有效时替换，并写入画布撤销历史。识别服务和变量存储由宿主提供。
 - Web 产物对应源代码和构建脚本以同一标签提供，附 GPLv3 和依赖许可说明。更新时使用独立版本路径，已发布路径按原版本保留。
+
+- 声明 `annotation-whiteboard-selection-actions` 的嵌入构建支持覆盖模式宿主通过 `selectionActions` 配置提交、计算按钮及忙碌状态，按钮仅在有选区时显示。操作消息包含当前选区 ID；宿主可用同一 ID 回传状态或计算结果。选区快照还包含按原顺序保存的选中场景对象。独立桌面白板不启用宿主作答按钮。
