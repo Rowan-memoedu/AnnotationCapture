@@ -8,24 +8,38 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         !el.matches(":disabled,[readonly],[aria-disabled=true]") &&
         el.closest(".mq-textarea,.mq-editable-field") === (el.matches(".mq-editable-field") ? el : null);
 
-    // Scrolling updates activity.step even when the intro and the first exercise
-    // share the screen. Never guess between questions or advance a completed task.
-    function multistepTarget(activity) {
-        if (activity.done) return;
+    function stepRoot(step, multistep) {
+        const id = multistep ? step?.number : step?.id;
+        return id == null ? null : document.getElementById("step-" + id);
+    }
+
+    function inViewport(root) {
+        if (!visible(root) || root.closest("[inert]")) return false;
+        const box = root.getBoundingClientRect();
+        return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+    }
+
+    // Reading or scrolling through an explanation can move activity.step away
+    // from the answering widget. Only select a question owned by this activity.
+    function answeringStep(activity, multistep) {
+        if (!activity || activity.done === true) return;
         const cursor = activity.step;
-        const pending = step => step?.question && !step.question.answer &&
-            step.unlocked !== false && !step.questionWidget?.answerSubmitted;
-        if (cursor?.question) return pending(cursor) &&
-            (!Array.isArray(activity.steps) || activity.steps.includes(cursor)) ? cursor : undefined;
-        if (!Array.isArray(activity.steps)) return;
-        const candidates = activity.steps.filter(step => {
-            if (!pending(step) || !step.unlocked) return false;
-            const root = document.getElementById("step-" + step.number);
-            if (!visible(root)) return false;
-            const box = root.getBoundingClientRect();
-            return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
-        });
+        const steps = Array.isArray(activity.steps) ? activity.steps : [cursor];
+        const cursorBelongs = !multistep || steps.includes(cursor);
+        const pending = step => {
+            if (!step || step.unlocked === false) return false;
+            const widget = step.questionWidget;
+            if (multistep && (!step.question || (widget?.answerSubmitted ?? Boolean(step.question.answer)))) return false;
+            if (widget?.answerSubmitted) return false;
+            return Boolean(widget || step.question);
+        };
+        if (cursorBelongs && pending(cursor) && inViewport(stepRoot(cursor, multistep))) return cursor;
+        const candidates = steps.filter(step => pending(step) && (!multistep || step.unlocked === true) &&
+            inViewport(stepRoot(step, multistep)));
         if (candidates.length === 1) return candidates[0];
+        // An off-screen current question may still be intentionally bound to the
+        // current activity. Do not guess if there is more than one candidate.
+        if (!candidates.length && cursorBelongs && pending(cursor)) return cursor;
     }
 
     function currentQuestion() {
@@ -38,7 +52,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 ? window.studentReview
                 : studentReview;
         const multistep = location.pathname.includes("/multisteps/")
-            ? window.studentMultistep
+            ? (typeof studentMultistep === "undefined" ? window.studentMultistep : studentMultistep)
             : undefined;
         const assessmentPage = /^\/tasks\/\d+\/tests\/\d+(?:\/|$)/.test(location.pathname);
         const assessment = assessmentPage
@@ -48,9 +62,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             ? reviewPage
             : lessonPage ?? reviewPage);
         const quiz = assessment?.question;
-        const step = assessmentPage ? quiz : multistep ? multistepTarget(multistep) : activity?.step;
+        const step = assessmentPage ? quiz : answeringStep(activity, Boolean(multistep));
         const questionId = multistep ? step?.number : step?.id;
-        const root = step && document.getElementById((quiz ? "question-" : "step-") + questionId);
+        const root = quiz ? document.getElementById("question-" + questionId) : stepRoot(step, Boolean(multistep));
         const part = multistep && step?.question;
         const quizParser = quiz?.freeResponseParser;
         const nativeWidget = step?.questionWidget;
@@ -77,6 +91,11 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 }
                 : undefined);
         return { activity, assessment, assessmentPage, quiz, step, questionId, root, part, quizParser, editors, widget };
+    }
+
+    function widgetOwned(root, widget, part) {
+        return widget?.submitButton && root.contains(widget.submitButton) && (!widget.element || root.contains(widget.element)) &&
+            (!part || !widget.question || widget.question === part);
     }
 
     if (options.keyboard) {
@@ -143,7 +162,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
 
             const { assessment, assessmentPage, root, step, part, widget } = currentQuestion();
             if (!visible(root) || !widget || widget.answerSubmitted ||
-                (assessmentPage && assessment?.questionDiv !== root)) return;
+                (assessmentPage ? assessment?.questionDiv !== root : !widgetOwned(root, widget, part))) return;
             const modal = document.querySelector("dialog[open]");
             if (modal && !modal.contains(root)) return;
             const field = target.closest(".mq-editable-field") ?? target.closest(fieldSelector);
@@ -213,12 +232,11 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             !widget?.getStudentAnswer ||
             !widget.submitButton
         )
-            throw /^\/tasks(?:\/|$)/.test(location.pathname) || step
+            throw /^\/tasks(?:\/|$)/.test(location.pathname) || activity || step
                 ? loading("Math Academy 题目尚未就绪，请稍后重试")
                 : Error("当前没有待作答的 Math Academy 题目");
-        if (part && (widget.question && widget.question !== part ||
-            widget.element && widget.element !== root || !root.contains(widget.submitButton)))
-            throw loading("多步题控件尚未对应当前小问");
+        if (!quiz && !widgetOwned(root, widget, part))
+            throw loading("答题控件尚未对应当前题目");
         if (widget.answerSubmitted) throw Error("当前没有待作答的 Math Academy 题目");
         if (!visible(root)) throw loading("当前题目未显示");
         const answer = () => widget.getStudentAnswer();
@@ -583,13 +601,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const written = [];
         const writeStarted = performance.now();
         const boundWidget = step.questionWidget;
-        const stillCurrent = () =>
-            document.getElementById((quiz ? "question-" : "step-") + questionId) === root &&
-            (quiz ? assessment.question === quiz && assessment.questionDiv === root
-                : part ? window.studentMultistep === activity && multistepTarget(activity) === step &&
-                    step.question === part && step.questionWidget === boundWidget && visible(root)
-                : activity.step === step && step.questionWidget === widget) &&
-            !widget.answerSubmitted;
+        const stillCurrent = () => {
+            const current = currentQuestion();
+            return current.step === step && current.root === root && !widget.answerSubmitted &&
+                (quiz ? current.assessment === assessment && assessment.questionDiv === root
+                    : current.activity === activity && step.questionWidget === boundWidget &&
+                        widgetOwned(root, current.widget, part) && (!part || current.part === part && visible(root)));
+        };
         try {
             for (const [c, value] of planned) {
                 if (!stillCurrent() || !root.contains(c.el))

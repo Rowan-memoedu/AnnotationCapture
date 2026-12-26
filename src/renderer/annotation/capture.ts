@@ -143,6 +143,14 @@ export function installCompletion(
             hidden: true,
         })
         .addInto();
+    new ResizeObserver(([entry]) => {
+        const width = entry.borderBoxSize[0]?.inlineSize;
+        if (width)
+            document.documentElement.style.setProperty(
+                "--ac-capture-results-width",
+                `${width}px`,
+            );
+    }).observe(results.el);
     async function showResult(id: string) {
         const slot = view().attr({ hidden: true }).addInto(results);
         const result = await invoke("captureFormulaResult", id).catch(
