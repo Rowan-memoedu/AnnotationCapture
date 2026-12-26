@@ -1245,7 +1245,7 @@ class Provider:
                     trace["mappingMs"] = round((time.monotonic() - mapping_started) * 1000)
             if trace is not None:
                 trace["mapping"] = mapping
-            mapped = checked_answer_mapping(mapping, question, candidates, choices)
+            mapped = checked_answer_mapping(mapping, question, candidates, choices, direct)
             if mapped["status"] == "clarify":
                 return clarify if clarify is CHOICE_CLARIFY else mapped
             direct.update((answer["id"], answer["value"]) for answer in mapped["answers"])
@@ -1505,7 +1505,7 @@ def written_excerpt(value, written):
     return False
 
 
-def checked_answer_mapping(content, context, candidates, local_choices):
+def checked_answer_mapping(content, context, candidates, local_choices, confirmed=None):
     mapping = answer_object(content)
     if mapping.get("status") == "clarify":
         return fill_result(content, context)
@@ -1513,20 +1513,25 @@ def checked_answer_mapping(content, context, candidates, local_choices):
     if not isinstance(proposed, dict):
         return ANSWER_CLARIFY
     fields = target_fields(context)
-    if proposed.keys() != fields.keys() or any(not isinstance(value, str) or not value.strip() or
-                                                len(value) > 2048 for value in proposed.values()):
+    confirmed = confirmed or {}
+    if (not fields.keys() <= proposed.keys() <= fields.keys() | confirmed.keys() or
+            any(not isinstance(value, str) or not value.strip() or len(value) > 2048
+                for value in proposed.values())):
+        return ANSWER_CLARIFY
+    if any(proposed[key].strip() != confirmed[key] for key in confirmed.keys() & proposed.keys()):
         return ANSWER_CLARIFY
     if "sources" in mapping:
         sources = mapping["sources"]
         if (mapping.keys() != {"sources", "answers"} or not isinstance(sources, dict)
-                or sources.keys() != fields.keys()):
+                or not fields.keys() <= sources.keys() <= proposed.keys()):
             return ANSWER_CLARIFY
     elif mapping.keys() <= {"source", "answers", "template", "expression"}:
-        sources = dict.fromkeys(fields, mapping.get("source"))
+        sources = dict.fromkeys(proposed, mapping.get("source"))
     else:
         return ANSWER_CLARIFY
-    if not all(type(index) is int and 0 <= index < len(candidates) for index in sources.values()):
+    if not all(type(sources[key]) is int and 0 <= sources[key] < len(candidates) for key in fields):
         return ANSWER_CLARIFY
+    proposed = {key: proposed[key] for key in fields}
     equivalent = {}
     template = mapping.get("template")
     if isinstance(template, str) and template in context["question"]:
@@ -1543,7 +1548,7 @@ def checked_answer_mapping(content, context, candidates, local_choices):
         field = fields[key]
         candidate = candidates[sources[key]]
         written, rows = candidate["text"], candidate["rows"]
-        whole_group = len(fields) == 1 and sum(map(len, rows)) > 1
+        whole_group = len(fields) + len(confirmed) == 1 and sum(map(len, rows)) > 1
         evidence = [written]
         if not whole_group:
             evidence.extend(cell.strip() for row in rows for cell in row)
@@ -1556,7 +1561,7 @@ def checked_answer_mapping(content, context, candidates, local_choices):
         elif field["format"] == "latex":
             same_arrangement = False
             try:
-                if rows and len(fields) == 1:
+                if rows and len(fields) + len(confirmed) == 1:
                     arranged = "[" + ",".join("[" + ",".join(calculator_notation(cell) for cell in row) + "]"
                                               for row in rows) + "]"
                     same_arrangement = calculator_notation(value) == arranged

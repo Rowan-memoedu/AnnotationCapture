@@ -69,9 +69,8 @@ import {
     type WebAnswerTarget,
 } from "./webAnswerBridge";
 import {
-    calculateWebAnswers,
     captureResultAnswers,
-    formatWebAnswers,
+    recognizeWebAnswers,
     selectWebAnswerFields,
 } from "./webAnswerFormats";
 import { warmWhiteboardCalculator } from "./whiteboardCalculator";
@@ -1243,6 +1242,7 @@ handle(
     async ({
         archiveId,
         png,
+        plainPng,
         rect,
         screenId,
         mode,
@@ -1272,6 +1272,9 @@ handle(
             rect.height !== size.height
         )
             throw Error("笔迹图无效");
+        const plainInk = plainPng ? decodePng(plainPng) : undefined;
+        if (plainInk && !plainInk.subarray(16, 24).equals(ink.subarray(16, 24)))
+            throw Error("笔迹图无效");
         const now = new Date().toISOString();
         const log: WebAnswerLog = {
             archiveId,
@@ -1280,6 +1283,9 @@ handle(
             screenId,
             stage: "pending",
             imageSha256: createHash("sha256").update(ink).digest("hex"),
+            plainImageSha256: plainInk
+                ? createHash("sha256").update(plainInk).digest("hex")
+                : undefined,
             startedAt: now,
             updatedAt: now,
             siteId: target.siteId,
@@ -1296,7 +1302,6 @@ handle(
         webAnswerAttempt = attempt;
         const request = new AbortController();
         webAnswerRequest = request;
-        const timer = setTimeout(() => request.abort(), 45000);
         try {
             const display = screen
                 .getAllDisplays()
@@ -1309,40 +1314,40 @@ handle(
             const selection = selectWebAnswerFields(target, guides);
             log.fieldBoxes = selection.guides;
             log.targetIds = selection.context.targetIds;
-            const recognitionStarted = performance.now();
-            const elapsedMs: NonNullable<WebAnswerLog["elapsedMs"]> = {
-                recognition: 0,
-            };
-            log.elapsedMs = elapsedMs;
             if (mode !== "latex")
                 void warmWhiteboardCalculator().catch(() => {});
-            const answers = await auth
-                .recognizeFields(
-                    png,
-                    selection.context,
-                    request.signal,
-                    log.fieldBoxes,
-                    mode !== "latex",
-                    (response) => {
-                        log.gateway = response;
-                    },
-                    log.decimalPlaces,
-                )
-                .finally(() => {
-                    elapsedMs.recognition =
-                        performance.now() - recognitionStarted;
-                });
-            log.recognized = answers;
-            const conversionStarted = performance.now();
-            const converted =
-                mode === "latex"
-                    ? formatWebAnswers(target, answers)
-                    : await calculateWebAnswers(
-                          target,
-                          answers,
-                          log.decimalPlaces,
-                      );
-            elapsedMs.conversion = performance.now() - conversionStarted;
+            const converted = await recognizeWebAnswers(
+                { ...target, context: selection.context },
+                log,
+                request.signal,
+                () =>
+                    auth.recognizeFields(
+                        png,
+                        selection.context,
+                        AbortSignal.any([
+                            request.signal,
+                            AbortSignal.timeout(45_000),
+                        ]),
+                        log.fieldBoxes,
+                        mode !== "latex",
+                        (response) => {
+                            log.gateway = response;
+                        },
+                        log.decimalPlaces,
+                    ),
+                () =>
+                    jobs.readForFill(
+                        plainPng ?? png,
+                        mode === "latex" &&
+                            target.context.fields.every(
+                                (field) => field.format === "text",
+                            )
+                            ? "text"
+                            : mode,
+                        request.signal,
+                        log.decimalPlaces,
+                    ),
+            );
             if (
                 request.signal.aborted ||
                 target !== webAnswerTarget ||
@@ -1356,7 +1361,6 @@ handle(
             log.error = error instanceof Error ? error.message : String(error);
             throw error;
         } finally {
-            clearTimeout(timer);
             if (webAnswerRequest === request) webAnswerRequest = undefined;
         }
     },

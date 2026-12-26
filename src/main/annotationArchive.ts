@@ -79,7 +79,19 @@ export class ArchiveStore {
                 webInk.readUInt32BE(20) !== input.webAnswer.rect.height)
         )
             throw new Error("笔迹图与识别选区尺寸不一致");
-        const saveHash = submissionHash ? hash + submissionHash : hash;
+        const plainInk = input.webAnswer?.plainPng
+            ? decodePng(input.webAnswer.plainPng)
+            : undefined;
+        if (
+            plainInk &&
+            webInk &&
+            !plainInk.subarray(16, 24).equals(webInk.subarray(16, 24))
+        )
+            throw new Error("笔迹图与识别选区尺寸不一致");
+        const plainHash = plainInk
+            ? createHash("sha256").update(plainInk).digest("hex")
+            : undefined;
+        const saveHash = hash + (submissionHash ?? "") + (plainHash ?? "");
         if (
             input.annotations &&
             JSON.stringify(input.annotations).length > 20_000_000
@@ -91,7 +103,14 @@ export class ArchiveStore {
                 throw new Error("同一截图已归档，不能覆盖");
             return pending.promise;
         }
-        const promise = this.commit(input, png, hash, webInk).catch((error) => {
+        const promise = this.commit(
+            input,
+            png,
+            hash,
+            webInk,
+            plainInk,
+            plainHash,
+        ).catch((error) => {
             this.saves.delete(input.id);
             throw error;
         });
@@ -104,6 +123,8 @@ export class ArchiveStore {
         png: Buffer,
         hash: string,
         webInk?: Buffer,
+        plainInk?: Buffer,
+        plainHash?: string,
     ) {
         const date = new Date(input.capturedAt);
         const day = [
@@ -139,12 +160,19 @@ export class ArchiveStore {
                 screenId,
                 stage: "pending",
                 imageSha256: createHash("sha256").update(webInk).digest("hex"),
+                plainImageSha256: plainHash,
                 startedAt: now,
                 updatedAt: now,
             };
             await writeFile(join(pending, "submission-ink.png"), webInk, {
                 flag: "wx",
             });
+            if (plainInk)
+                await writeFile(
+                    join(pending, "submission-plain-ink.png"),
+                    plainInk,
+                    { flag: "wx" },
+                );
             await writeFile(
                 join(pending, "submission.json"),
                 JSON.stringify(submission, null, 2),
@@ -268,7 +296,10 @@ export class ArchiveStore {
 
     async saveWebAnswer(log: WebAnswerLog) {
         const { output, original } = await this.webAnswerRecord(log.archiveId);
-        if (original.imageSha256 !== log.imageSha256)
+        if (
+            original.imageSha256 !== log.imageSha256 ||
+            original.plainImageSha256 !== log.plainImageSha256
+        )
             throw new Error("识别记录与归档笔迹不匹配");
         await atomicWrite(output, JSON.stringify(log, null, 2));
         this.diagnostics?.log("web-answer", {

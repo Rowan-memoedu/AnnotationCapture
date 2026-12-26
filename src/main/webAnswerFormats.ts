@@ -1,7 +1,9 @@
-import type {
-    FormulaResult,
-    RecognizedWebAnswer,
-    WebAnswerImageBox,
+import {
+    type FormulaResult,
+    type RecognizedWebAnswer,
+    type WebAnswerImageBox,
+    type WebAnswerLog,
+    webAnswerFieldTargets,
 } from "../../lib/annotation";
 import { mathAcademyOutput, normalizeAcademyLatex } from "./mathAcademy";
 import type { WebAnswerTarget } from "./webAnswerBridge";
@@ -98,8 +100,11 @@ export function captureResultAnswers(
         parts.length === 1 && fields.length > 1
             ? splitEntries(parts[0])
             : parts;
-    const targets =
-        target.partial && values.length === fields.length ? fields : empty;
+    const targets = target.context.targetIds
+        ? webAnswerFieldTargets(target.context)
+        : target.partial && values.length === fields.length
+          ? fields
+          : empty;
     if (
         !values.length ||
         values.length !== targets.length ||
@@ -154,4 +159,61 @@ export async function calculateWebAnswers(
         })),
     );
     return formatWebAnswers(target, converted);
+}
+
+export async function recognizeWebAnswers(
+    target: Pick<WebAnswerTarget, "siteId" | "context" | "partial">,
+    log: WebAnswerLog,
+    signal: AbortSignal,
+    readFields: () => Promise<RecognizedWebAnswer[]>,
+    readPlain: () => Promise<Pick<FormulaResult, "latex" | "displayParts">>,
+) {
+    const elapsed = { recognition: 0, conversion: 0 };
+    log.elapsedMs = elapsed;
+    const started = performance.now();
+    try {
+        try {
+            log.recognized = await readFields();
+        } finally {
+            elapsed.recognition = performance.now() - started;
+        }
+        signal.throwIfAborted();
+        const conversionStarted = performance.now();
+        try {
+            return log.mode === "latex"
+                ? formatWebAnswers(target, log.recognized)
+                : await calculateWebAnswers(
+                      target,
+                      log.recognized,
+                      log.decimalPlaces,
+                  );
+        } finally {
+            elapsed.conversion = performance.now() - conversionStarted;
+        }
+    } catch (error) {
+        signal.throwIfAborted();
+        if (
+            target.siteId !== "math-academy" ||
+            !target.context.fields.length ||
+            target.context.fields.some(
+                (field) => field.format !== "latex" && field.format !== "text",
+            )
+        )
+            throw error;
+        log.fieldRecognitionError =
+            error instanceof Error ? error.message : String(error);
+        const fallbackStarted = performance.now();
+        try {
+            log.plainRecognition = await readPlain();
+        } finally {
+            elapsed.recognition += performance.now() - fallbackStarted;
+        }
+        signal.throwIfAborted();
+        const conversionStarted = performance.now();
+        try {
+            return captureResultAnswers(target, log.plainRecognition);
+        } finally {
+            elapsed.conversion += performance.now() - conversionStarted;
+        }
+    }
 }

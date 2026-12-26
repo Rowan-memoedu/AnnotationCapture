@@ -212,6 +212,7 @@ describe("archive correctness", () => {
             ...input,
             webAnswer: {
                 png: ink,
+                plainPng: png(2, 2),
                 rect: { x: 20, y: 30, width: 2, height: 2 },
                 screenId: input.screenId,
                 mode: "calculatorCas",
@@ -225,6 +226,12 @@ describe("archive correctness", () => {
                 "base64",
             ),
         ).toBe(ink.slice(22));
+        expect(
+            (await readFile(join(dir, "submission-plain-ink.png"))).toString(
+                "base64",
+            ),
+        ).toBe(ink.slice(22));
+        expect(pending.plainImageSha256).toBe(pending.imageSha256);
         expect(pending.stage).toBe("pending");
         expect(pending.mode).toBe("calculatorCas");
         const completed = {
@@ -243,6 +250,9 @@ describe("archive correctness", () => {
         };
         await expect(
             archive.saveWebAnswer({ ...completed, imageSha256: "other" }),
+        ).rejects.toThrow("不匹配");
+        await expect(
+            archive.saveWebAnswer({ ...completed, plainImageSha256: "other" }),
         ).rejects.toThrow("不匹配");
         await archive.saveWebAnswer(completed);
         expect(JSON.parse(await readFile(tracePath, "utf8"))).toEqual(
@@ -348,6 +358,43 @@ describe("formula task boundaries", () => {
         expect(writes).toEqual(["x^2+1"]);
     });
 
+    it.each(["latex", "calculatorCas", "calculatorDecimal", "text"] as const)(
+        "submission fallback uses exactly the ordinary %s recognition result without copying",
+        async (format) => {
+            vi.stubEnv(
+                "ANNOTATION_CALCULATOR_ROOT",
+                resolve("scripts/build-inputs/calculator"),
+            );
+            try {
+                const formulas = ["159", "8", "151"];
+                const recognize = vi.fn<FormulaProvider["recognize"]>(
+                    async (_png, _signal, _format, _mode, multiple) => ({
+                        latex: formulas.join(", "),
+                        ...(multiple ? { formulas } : {}),
+                        model: "fixture",
+                    }),
+                );
+                const { jobs, create, writes } = await setup({ recognize });
+                const job = await create(format, true);
+                await jobs.run(job.id);
+                const manual = await jobs.captureResult(job.id);
+                const automatic = await jobs.readForFill(
+                    png(2, 2),
+                    format,
+                    new AbortController().signal,
+                    3,
+                );
+                expect(automatic).toEqual(manual);
+                expect(writes).toEqual([job.latex]);
+                expect(jobs.jobs.size).toBe(1);
+                expect(recognize.mock.calls[0].slice(2)).toEqual(
+                    recognize.mock.calls[1].slice(2),
+                );
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        },
+    );
     it("can cancel a selection whose archive never completed", async () => {
         const recognize = vi.fn(async (_png, signal: AbortSignal) => {
             await new Promise<void>((resolve) =>

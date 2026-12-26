@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import {
     guideCoversEntry,
     type WebAnswerImageBox,
+    type WebAnswerLog,
     type WebQuestionContext,
     webAnswerFieldTargets,
     webAnswerImageBoxes,
@@ -12,6 +13,7 @@ import { WebAnswerBridge } from "../../src/main/webAnswerBridge";
 import {
     captureResultAnswers,
     formatWebAnswers,
+    recognizeWebAnswers,
     selectWebAnswerFields,
 } from "../../src/main/webAnswerFormats";
 
@@ -328,4 +330,153 @@ it("offers full batches to the existing conflict check and rejects incompatible 
             { latex: "1" },
         ),
     ).toThrow(/文本框/);
+});
+
+function submissionLog(mode: WebAnswerLog["mode"] = "latex"): WebAnswerLog {
+    return {
+        archiveId: "fixture",
+        rect: { x: 0, y: 0, width: 80, height: 80 },
+        screenId: 1,
+        mode,
+        stage: "pending",
+        imageSha256: "fixture",
+        startedAt: "",
+        updatedAt: "",
+    };
+}
+
+it.each([
+    {
+        name: "three independent integers",
+        values: ["159", "8", "151"],
+        current: ["", "", ""],
+        guides: [],
+    },
+    {
+        name: "three integers with selected guides",
+        values: ["159", "8", "151"],
+        current: ["", "", ""],
+        guides: ["s1", "s3"],
+    },
+    {
+        name: "separate horizontal or vertical fractions",
+        values: ["-\\dfrac{3}{5}", "\\frac{7}{2}", "-1"],
+        current: ["", "", ""],
+        guides: ["s3"],
+    },
+    {
+        name: "two answers after failed contextual mapping",
+        values: ["-3e^{-3t}", "4"],
+        current: ["", ""],
+        guides: ["s1"],
+    },
+    {
+        name: "two remaining answers on a partially filled page",
+        values: ["159", "151"],
+        current: ["", "8", ""],
+        guides: [],
+    },
+    {
+        name: "overwrite a guided filled answer",
+        values: ["8"],
+        current: ["159", "0", "151"],
+        guides: ["s2"],
+    },
+])(
+    "direct submission recovers $name using shared recognition and fill mapping",
+    async ({ values, current, guides }) => {
+        const target = {
+            siteId: "math-academy",
+            partial: true,
+            context: {
+                question: current.map((_, i) => `[[s${i + 1}]]`).join(" "),
+                fields: current.map((value, i) => ({
+                    id: `s${i + 1}`,
+                    format: "latex" as const,
+                    current: value,
+                })),
+            },
+        };
+        const selection = selectWebAnswerFields(
+            target,
+            guides.map((id) => [id, 0, 0, 100, 100]),
+        );
+        const selected = { ...target, context: selection.context };
+        const displayParts = values.map((text) => ({ text }));
+        const ordinary = { latex: values.join(", "), displayParts };
+        const readFields = vi.fn().mockRejectedValue(Error("逐框识别未确认"));
+        const readPlain = vi.fn().mockResolvedValue(ordinary);
+        const log = submissionLog();
+        expect(
+            await recognizeWebAnswers(
+                selected,
+                log,
+                new AbortController().signal,
+                readFields,
+                readPlain,
+            ),
+        ).toEqual(captureResultAnswers(selected, ordinary));
+        expect(readFields).toHaveBeenCalledTimes(1);
+        expect(readPlain).toHaveBeenCalledTimes(1);
+        expect(log.plainRecognition).toEqual(ordinary);
+        expect(log.fieldRecognitionError).toBe("逐框识别未确认");
+    },
+);
+
+it("retains a contextual mapping when available, and preserves incomplete, aborted and option-field safeguards", async () => {
+    const recognized = [
+        { id: "s1", value: "7" },
+        { id: "s3", value: "9" },
+    ];
+    const readFields = vi.fn().mockResolvedValue(recognized);
+    const readPlain = vi.fn().mockResolvedValue({ latex: "7" });
+    const controller = new AbortController();
+    expect(
+        await recognizeWebAnswers(
+            resultTarget,
+            submissionLog(),
+            controller.signal,
+            readFields,
+            readPlain,
+        ),
+    ).toEqual(recognized);
+    expect(readPlain).not.toHaveBeenCalled();
+    readFields.mockRejectedValue(Error("逐框失败"));
+    await expect(
+        recognizeWebAnswers(
+            resultTarget,
+            submissionLog(),
+            controller.signal,
+            readFields,
+            readPlain,
+        ),
+    ).rejects.toThrow(/数量/);
+    readPlain.mockClear();
+    const choice = {
+        ...resultTarget,
+        context: {
+            question: "[[s1]]",
+            fields: [{ id: "s1", current: "", format: "choice" as const }],
+        },
+    };
+    await expect(
+        recognizeWebAnswers(
+            choice,
+            submissionLog(),
+            controller.signal,
+            readFields,
+            readPlain,
+        ),
+    ).rejects.toThrow("逐框失败");
+    controller.abort();
+    await expect(
+        recognizeWebAnswers(
+            resultTarget,
+            submissionLog(),
+            controller.signal,
+            readFields,
+            readPlain,
+        ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(readPlain).not.toHaveBeenCalled();
 });
