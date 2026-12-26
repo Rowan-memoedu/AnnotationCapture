@@ -8,9 +8,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { prepareProfile, isolateWindow } = require('./acceptance-window.cjs');
 
-const values = ['159', '8', '151'];
-const fields = values.map((_, i) => ({ id: `s${i + 1}`, format: 'latex', current: '' }));
-const expected = fields.map(({ id }, i) => ({ id, value: values[i] }));
+let values = ['159', '8', '151'];
+let fields = values.map((_, i) => ({ id: `s${i + 1}`, format: 'latex', current: '' }));
+let expected = fields.map(({ id }, i) => ({ id, value: values[i] }));
 const evidence = process.env.ANNOTATION_EVIDENCE || os.tmpdir();
 fs.mkdirSync(evidence, { recursive: true });
 const profile = fs.mkdtempSync(path.join(evidence, 'academy-equivalence-'));
@@ -18,6 +18,7 @@ prepareProfile(profile, { archiveRoot: path.join(profile, 'archives'), exitAfter
 const requests = [];
 const fills = [];
 let guideBoxes = [];
+let partialTarget, returnReady = false;
 let app, peer;
 const server = http.createServer(async (req, res) => {
     let body = '';
@@ -26,7 +27,10 @@ const server = http.createServer(async (req, res) => {
     if (req.url === '/login') return res.end(JSON.stringify({ token: 'T'.repeat(43), accountId: 'fixture', label: 'fixture', providerReady: true }));
     if (req.url === '/session') return res.end(JSON.stringify({ label: 'fixture', providerReady: true }));
     if (req.url === '/answer-fields') {
-        requests.push({ route: req.url, input: JSON.parse(body) });
+        const input = JSON.parse(body);
+        requests.push({ route: req.url, input });
+        if (partialTarget) assert.deepEqual(input.context.targetIds, [partialTarget]);
+        if (returnReady) return res.end(JSON.stringify({ status: 'ready', answers: expected }));
         return res.end(JSON.stringify({ status: 'clarify', message: 'fixture: contextual mapping rejected' }));
     }
     if (req.url === '/recognize') {
@@ -58,7 +62,7 @@ async function attachBrowser() {
             const binding = { token: 'fixture', siteId: 'math-academy', studying: true, partial: true };
             if (message.action === 'bind') result = { ...binding, deferred: true };
             else if (message.action === 'question') result = { ...binding,
-                context: { question: 'Fill [[s1]], [[s2]], [[s3]]', fields }, fieldBoxSpace: 'screen', fieldBoxes: guideBoxes };
+                context: { question: 'Fill ' + fields.map(({id}) => `[[${id}]]`).join(', '), fields }, fieldBoxSpace: 'screen', fieldBoxes: guideBoxes };
             else if (message.action === 'fill') {
                 assert.equal(message.token, binding.token);
                 assert.deepEqual(message.answers, expected);
@@ -166,7 +170,84 @@ async function main() {
         assert.deepEqual(log.receipt.readback, expected);
         assert.equal(log.plainRecognition.latex, values.join(', '));
     }
-    console.log('Verified manual recognition/fill, direct and region submissions, with and without guides, all three answers and archive receipts');
+    const batchExpected = expected;
+    fields = ['s1', 's2'].map(id => ({id, format: 'latex', current: ''}));
+    const partialCases = [
+        {name:'direct first', id:'s1', region:false, below:false, ready:true},
+        {name:'direct second', id:'s2', region:false, below:false, ready:false},
+        {name:'region first', id:'s1', region:true, below:false, ready:false},
+        {name:'region second', id:'s2', region:true, below:false, ready:true},
+        {name:'direct below second', id:'s2', region:false, below:true, ready:false},
+        {name:'region below first', id:'s1', region:true, below:true, ready:false},
+        {name:'manual first', id:'s1', manual:true, below:false},
+        {name:'manual second', id:'s2', manual:true, below:true},
+    ];
+    const partialFills = [];
+    for (const test of partialCases) {
+        partialTarget = test.id;
+        returnReady = test.ready;
+        values = [test.id === 's1' ? '12' : '8'];
+        expected = [{id: test.id, value: values[0]}];
+        partialFills.push(expected);
+        const start = requests.length;
+        guideBoxes = [];
+        const opened = app.waitForEvent('window');
+        await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
+        const canvas = await opened;
+        await canvas.waitForFunction(() => document.body.dataset.acReady === 'true');
+        await isolateWindow(app, canvas, true);
+        await canvas.waitForFunction(() => document.querySelector('#draw_free_pencil')?.classList.contains('select'));
+        const geometry = await canvas.locator('#main_photo').boundingBox();
+        const x = geometry.x + 260, y = geometry.y + 180;
+        const separation = 260;
+        guideBoxes = fields.map(({id}, i) => ({ id, x: display.x + x + i * separation - 12,
+            y: display.y + y - 10, width: 68, height: 48 }));
+        const answerX = x + (test.id === 's2' ? separation : 0), answerY = y + (test.below ? 62 : 0);
+        await drag(canvas, [answerX, answerY], [answerX + 38, answerY + 24]);
+        const closed = canvas.waitForEvent('close', {timeout: 20000});
+        if (test.manual) {
+            await canvas.keyboard.press('Control+Shift+Enter');
+            const selection = canvas.locator('#ac-selection');
+            await selection.waitFor();
+            const box = await selection.boundingBox();
+            const coordinate = (px, py) => [box.x + (px - geometry.x) / geometry.width * box.width,
+                box.y + (py - geometry.y) / geometry.height * box.height];
+            await drag(canvas, coordinate(answerX - 10, answerY - 10), coordinate(answerX + 48, answerY + 34));
+            await canvas.locator('.ac-fill-result').waitFor();
+            await canvas.locator('.ac-fill-result').click();
+        } else if (test.region) {
+            await canvas.locator('#tool_web_answer_submit').hover();
+            await canvas.locator('#draw_submit_region').click();
+            await canvas.locator('#ac-selection').waitFor();
+            await selectAll(canvas);
+        } else await canvas.locator('#tool_web_answer_submit').click();
+        await closed.catch(async error => {
+            console.error(test.name, await canvas.locator('#ac-capture-status').textContent().catch(() => ''));
+            throw error;
+        });
+        const calls = requests.slice(start);
+        assert.deepEqual(calls.map(call => call.route), test.manual ? ['/recognize'] : ['/recognize', '/answer-fields'], test.name);
+        if (!test.manual) {
+            assert.deepEqual(calls[1].input.context.targetIds, [test.id], test.name);
+            assert.equal(Boolean(calls[1].input.fieldBoxes?.length), !test.below, test.name);
+        }
+        assert.deepEqual(fills.at(-1), expected, test.name);
+    }
+    assert.deepEqual(fills, [...Array(5).fill(batchExpected), ...partialFills]);
+    const allLogs = fs.readdirSync(path.join(profile, 'archives'), {recursive: true}).filter(file => path.basename(file) === 'submission.json');
+    const submittedCases = partialCases.filter(test => !test.manual);
+    assert.equal(allLogs.length, 4 + submittedCases.length);
+    const partialLogs = allLogs.map(file => JSON.parse(fs.readFileSync(path.join(profile, 'archives', file)))).filter(log => log.context.fields.length === 2);
+    assert.equal(partialLogs.length, submittedCases.length);
+    for (const log of partialLogs) {
+        assert.equal(log.stage, 'filled');
+        assert.equal(log.converted.length, 1);
+        assert.equal(log.partialTargetId, log.converted[0].id);
+        assert.deepEqual(log.targetIds, [log.partialTargetId]);
+        assert.deepEqual(log.receipt.readback, log.converted);
+        assert.equal(log.plainRecognition.latex, log.converted[0].value);
+    }
+    console.log('Verified all three answers and single first or second blank, direct and region submission, with and without overlapping guides, and exact archive readback');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
     peer?.destroy();

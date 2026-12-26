@@ -3,6 +3,7 @@ import {
     type ArchiveRecord,
     guideCoversEntry,
     inkBounds,
+    inkCropPadding,
     type OutputFormat,
     outputFormatLabels,
     outputFormats,
@@ -59,7 +60,7 @@ function inkPng(
         width: bounds.width,
         height: bounds.height,
     };
-    const padding = 20;
+    const padding = inkCropPadding;
     const crop = ele("canvas").attr({
         width: source.width + 2 * padding,
         height: source.height + 2 * padding,

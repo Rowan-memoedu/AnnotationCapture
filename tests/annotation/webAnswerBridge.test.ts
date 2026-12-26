@@ -13,7 +13,9 @@ import { WebAnswerBridge } from "../../src/main/webAnswerBridge";
 import {
     captureResultAnswers,
     formatWebAnswers,
+    positionedWebAnswerField,
     recognizeWebAnswers,
+    resolveCaptureResultAnswers,
     selectWebAnswerFields,
 } from "../../src/main/webAnswerFormats";
 
@@ -450,7 +452,7 @@ it("retains a contextual mapping when available, and preserves incomplete, abort
             readFields,
             readPlain,
         ),
-    ).rejects.toThrow(/数量/);
+    ).rejects.toThrow(/对应的空位/);
     readPlain.mockClear();
     const choice = {
         ...resultTarget,
@@ -479,4 +481,333 @@ it("retains a contextual mapping when available, and preserves incomplete, abort
         ),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(readPlain).not.toHaveBeenCalled();
+});
+
+const twoBlankTarget = {
+    siteId: "math-academy",
+    partial: true,
+    context: {
+        question: "x=[[s1]], y=[[s2]]",
+        fields: [
+            { id: "s1", format: "latex", current: "" },
+            { id: "s2", format: "latex", current: "" },
+        ],
+    } satisfies WebQuestionContext,
+};
+const display = {
+    bounds: { x: -800, y: 100, width: 800, height: 600 },
+    scaleFactor: 1.5,
+};
+const screenBoxes = [
+    { id: "s1", x: -690, y: 220, width: 60, height: 30 },
+    { id: "s2", x: -430, y: 220, width: 60, height: 30 },
+];
+function croppedInk(x: number, y: number, width: number, height: number) {
+    return {
+        x: (x - display.bounds.x) * display.scaleFactor - 20,
+        y: (y - display.bounds.y) * display.scaleFactor - 20,
+        width: width * display.scaleFactor + 40,
+        height: height * display.scaleFactor + 40,
+    };
+}
+it("locates a single written answer on either blank, including adjacent ink and scaled negative display origins", () => {
+    const target = { ...twoBlankTarget, fieldBoxes: screenBoxes };
+    expect(
+        positionedWebAnswerField(
+            target,
+            display,
+            croppedInk(-682, 225, 43, 19),
+        ),
+    ).toBe("s1");
+    expect(
+        positionedWebAnswerField(
+            target,
+            display,
+            croppedInk(-425, 229, 46, 20),
+        ),
+    ).toBe("s2");
+    expect(
+        positionedWebAnswerField(
+            target,
+            display,
+            croppedInk(-430, 264, 45, 20),
+        ),
+    ).toBe("s2");
+    expect(
+        positionedWebAnswerField(
+            target,
+            display,
+            croppedInk(-688, 222, 304, 22),
+        ),
+    ).toBeUndefined();
+    expect(
+        positionedWebAnswerField(
+            target,
+            display,
+            croppedInk(-552, 225, 28, 20),
+        ),
+    ).toBeUndefined();
+    expect(
+        positionedWebAnswerField(
+            target,
+            display,
+            croppedInk(-430, 400, 45, 20),
+        ),
+    ).toBeUndefined();
+    const column = {
+        ...twoBlankTarget,
+        fieldBoxes: [screenBoxes[0], { ...screenBoxes[1], x: -690, y: 370 }],
+    };
+    expect(
+        positionedWebAnswerField(
+            column,
+            display,
+            croppedInk(-681, 374, 43, 19),
+        ),
+    ).toBe("s2");
+    expect(
+        positionedWebAnswerField(
+            column,
+            display,
+            croppedInk(-682, 225, 43, 170),
+        ),
+    ).toBeUndefined();
+});
+
+it.each(["s1", "s2"])(
+    "reads only selected %s even when both blanks are empty",
+    async (id) => {
+        const result = {
+            latex: "-3e^{-2t}",
+            displayParts: [{ text: "-3e^{-2t}" }],
+        };
+        const readPlain = vi.fn().mockResolvedValue(result);
+        const readFields = vi
+            .fn()
+            .mockResolvedValue([{ id, value: result.latex }]);
+        const chooseField = vi.fn();
+        const log = submissionLog();
+        expect(
+            await recognizeWebAnswers(
+                twoBlankTarget,
+                log,
+                new AbortController().signal,
+                readFields,
+                readPlain,
+                { preferredId: id, chooseField },
+            ),
+        ).toEqual([{ id, value: result.latex }]);
+        expect(readFields).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                context: expect.objectContaining({ targetIds: [id] }),
+            }),
+        );
+        expect(readPlain).toHaveBeenCalledTimes(1);
+        expect(chooseField).not.toHaveBeenCalled();
+        expect(log.partialTargetId).toBe(id);
+    },
+);
+
+it.each(["latex", "calculatorCas", "calculatorDecimal"] as const)(
+    "falls back to the ordinary single %s result without touching the other blank",
+    async (mode) => {
+        const readPlain = vi
+            .fn()
+            .mockResolvedValue({ latex: "8", displayParts: [{ text: "8" }] });
+        const readFields = vi
+            .fn()
+            .mockRejectedValue(Error("fixture unable to map"));
+        const log = submissionLog(mode);
+        expect(
+            await recognizeWebAnswers(
+                twoBlankTarget,
+                log,
+                new AbortController().signal,
+                readFields,
+                readPlain,
+                { preferredId: "s2" },
+            ),
+        ).toEqual([{ id: "s2", value: "8" }]);
+        expect(readFields).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                context: expect.objectContaining({ targetIds: ["s2"] }),
+            }),
+        );
+        expect(readPlain).toHaveBeenCalledTimes(1);
+    },
+);
+
+it("retains complete batches written together near a single blank, even after a failed field mapping", async () => {
+    const readFields = vi
+        .fn()
+        .mockRejectedValue(Error("fixture unable to map"));
+    const readPlain = vi.fn().mockResolvedValue({
+        latex: "12, 8",
+        displayParts: [{ text: "12" }, { text: "8" }],
+    });
+    const log = submissionLog();
+    expect(
+        await recognizeWebAnswers(
+            twoBlankTarget,
+            log,
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { preferredId: "s1", guides: [["s1", 0, 0, 100, 100]] },
+        ),
+    ).toEqual([
+        { id: "s1", value: "12" },
+        { id: "s2", value: "8" },
+    ]);
+    expect(readFields.mock.calls[0][0].context.targetIds).toBeUndefined();
+    expect(readPlain).toHaveBeenCalledTimes(1);
+});
+
+it("uses a unique guide for a single OCR entry when the cropped ink cannot provide a reliable position", async () => {
+    const readFields = vi
+        .fn()
+        .mockRejectedValue(Error("fixture unable to map"));
+    const readPlain = vi.fn().mockResolvedValue({ latex: "8" });
+    const chooseField = vi.fn();
+    expect(
+        await recognizeWebAnswers(
+            twoBlankTarget,
+            submissionLog(),
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { guides: [["s2", 0, 0, 100, 100]], chooseField },
+        ),
+    ).toEqual([{ id: "s2", value: "8" }]);
+    expect(chooseField).not.toHaveBeenCalled();
+});
+
+it("allows the user to disambiguate an unpositioned single answer and refuses to invent a destination", async () => {
+    const readFields = vi
+        .fn()
+        .mockRejectedValue(Error("fixture unable to map"));
+    const readPlain = vi.fn().mockResolvedValue({ latex: "8" });
+    const chooseField = vi.fn().mockResolvedValue("s2");
+    expect(
+        await recognizeWebAnswers(
+            twoBlankTarget,
+            submissionLog(),
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { chooseField },
+        ),
+    ).toEqual([{ id: "s2", value: "8" }]);
+    expect(chooseField).toHaveBeenCalledExactlyOnceWith(
+        "8",
+        twoBlankTarget.context.fields,
+    );
+    chooseField.mockResolvedValue(undefined);
+    await expect(
+        recognizeWebAnswers(
+            twoBlankTarget,
+            submissionLog(),
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { chooseField },
+        ),
+    ).rejects.toThrow(/对应的空位/);
+});
+
+it("still attempts exact single-field contextual recognition when ordinary OCR was unavailable", async () => {
+    const readFields = vi
+        .fn()
+        .mockRejectedValueOnce(Error("fixture unable to map"))
+        .mockResolvedValueOnce([{ id: "s2", value: "8" }]);
+    const readPlain = vi.fn().mockRejectedValue(Error("fixture unreadable"));
+    expect(
+        await recognizeWebAnswers(
+            twoBlankTarget,
+            submissionLog(),
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { preferredId: "s2" },
+        ),
+    ).toEqual([{ id: "s2", value: "8" }]);
+    expect(readFields.mock.calls[0][0].context.targetIds).toBeUndefined();
+    expect(readFields.mock.calls[1][0].context.targetIds).toEqual(["s2"]);
+});
+
+it("uses the same single-blank resolver for ordinary recognition followed by fill", async () => {
+    expect(
+        await resolveCaptureResultAnswers(
+            twoBlankTarget,
+            { latex: "8" },
+            { preferredId: "s2" },
+        ),
+    ).toEqual([{ id: "s2", value: "8" }]);
+    expect(
+        await resolveCaptureResultAnswers(
+            twoBlankTarget,
+            { latex: "12,8" },
+            { preferredId: "s1" },
+        ),
+    ).toEqual([
+        { id: "s1", value: "12" },
+        { id: "s2", value: "8" },
+    ]);
+    expect(
+        await resolveCaptureResultAnswers(
+            twoBlankTarget,
+            { latex: "8" },
+            { chooseField: async () => "s1" },
+        ),
+    ).toEqual([{ id: "s1", value: "8" }]);
+});
+it("retries only the nearby blank when scratch work produces more than one OCR entry and whole-question matching fails", async () => {
+    const readFields = vi
+        .fn()
+        .mockRejectedValueOnce(Error("fixture whole-question mismatch"))
+        .mockResolvedValueOnce([{ id: "s2", value: "8" }]);
+    const readPlain = vi.fn().mockResolvedValue({
+        latex: "1+3, 2*4, 8",
+        displayParts: [{ text: "1+3" }, { text: "2*4" }, { text: "8" }],
+    });
+    expect(
+        await recognizeWebAnswers(
+            twoBlankTarget,
+            submissionLog(),
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { preferredId: "s2" },
+        ),
+    ).toEqual([{ id: "s2", value: "8" }]);
+    expect(readFields.mock.calls[0][0].context.targetIds).toBeUndefined();
+    expect(readFields.mock.calls[1][0].context.targetIds).toEqual(["s2"]);
+});
+
+it("uses an explicit target when only one of two dropdown blanks is annotated", async () => {
+    const target = {
+        ...twoBlankTarget,
+        context: {
+            question: "Choices [[s1]] [[s2]]",
+            fields: twoBlankTarget.context.fields.map((field) => ({
+                ...field,
+                format: "dropdown" as const,
+                options: ["o1", "o2"],
+                optionLabels: ["7", "8"],
+            })),
+        },
+    };
+    const readPlain = vi.fn().mockResolvedValue({ latex: "8" });
+    const readFields = vi.fn().mockResolvedValue([{ id: "s2", value: "o2" }]);
+    expect(
+        await recognizeWebAnswers(
+            target,
+            submissionLog(),
+            new AbortController().signal,
+            readFields,
+            readPlain,
+            { preferredId: "s2" },
+        ),
+    ).toEqual([{ id: "s2", value: "o2" }]);
+    expect(readFields.mock.calls[0][0].context.targetIds).toEqual(["s2"]);
 });

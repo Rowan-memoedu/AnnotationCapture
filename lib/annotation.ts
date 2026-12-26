@@ -93,6 +93,7 @@ export function webAnswerImageBoxes(
             : [];
     });
 }
+export const inkCropPadding = 20;
 export const webAnswerModes = [
     "latex",
     "calculatorCas",
@@ -135,6 +136,7 @@ export type WebAnswerLog = Omit<WebAnswerSubmission, "png" | "plainPng"> & {
     gateway?: { httpStatus: number; response: unknown };
     recognized?: RecognizedWebAnswer[];
     fieldRecognitionError?: string;
+    partialTargetId?: string;
     plainRecognition?: Pick<FormulaResult, "latex" | "displayParts">;
     converted?: WebAnswer[];
     clipboard?: ResultClipboardStatus;
