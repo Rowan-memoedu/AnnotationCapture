@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+    lstat,
+    mkdir,
+    readdir,
+    readFile,
+    rename,
+    writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import type {
+    ArchiveHistoryEntry,
     ArchiveRecord,
     CaptureInput,
     FormulaResult,
@@ -157,6 +165,83 @@ export class ArchiveStore {
                 stage: "pending",
             });
         return record;
+    }
+
+    private async historyRecord(root: string, day: string, id: string) {
+        if (
+            !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+            !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+        )
+            throw new Error("归档编号无效");
+        const directory = join(root, day, id);
+        const metadata = join(directory, "capture.json");
+        const png = join(directory, "capture.png");
+        if (
+            !(await lstat(root)).isDirectory() ||
+            !(await lstat(join(root, day))).isDirectory() ||
+            !(await lstat(directory)).isDirectory() ||
+            !(await lstat(metadata)).isFile() ||
+            !(await lstat(png)).isFile()
+        )
+            throw new Error("归档文件无效");
+        const record = JSON.parse(
+            await readFile(metadata, "utf8"),
+        ) as ArchiveRecord;
+        if (
+            record.id !== id ||
+            !Number.isFinite(Date.parse(record.capturedAt)) ||
+            !/^[a-f0-9]{64}$/.test(record.sha256)
+        )
+            throw new Error("归档文件无效");
+        return { record, png };
+    }
+
+    async history(): Promise<ArchiveHistoryEntry[]> {
+        const root = this.root();
+        const entries: ArchiveHistoryEntry[] = [];
+        let days: string[];
+        try {
+            days = await readdir(root);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+            throw error;
+        }
+        for (const day of days) {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+            const directory = join(root, day);
+            if (!(await lstat(directory).catch(() => null))?.isDirectory())
+                continue;
+            const items = await readdir(directory).catch((error) => {
+                if ((error as NodeJS.ErrnoException).code === "ENOENT")
+                    return [];
+                throw error;
+            });
+            for (const id of items) {
+                try {
+                    const { record } = await this.historyRecord(root, day, id);
+                    entries.push({ day, id, capturedAt: record.capturedAt });
+                } catch {
+                    // Ignore incomplete, foreign and removed archives.
+                }
+            }
+        }
+        return entries.sort(
+            (a, b) =>
+                Date.parse(b.capturedAt) - Date.parse(a.capturedAt) ||
+                b.id.localeCompare(a.id),
+        );
+    }
+
+    async preview(entry: ArchiveHistoryEntry) {
+        const { record, png } = await this.historyRecord(
+            this.root(),
+            entry.day,
+            entry.id,
+        );
+        const image = await readFile(png);
+        if (createHash("sha256").update(image).digest("hex") !== record.sha256)
+            throw new Error("归档图片校验失败");
+        return `data:image/png;base64,${image.toString("base64")}`;
     }
 
     private async webAnswerRecord(id: string) {

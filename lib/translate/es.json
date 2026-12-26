@@ -837,5 +837,9 @@
     "deriv3": "Leyendo ambas líneas…",
     "deriv4": "Toca para insertar la sugerencia",
     "deriv5": "Sugerencia insertada. Puedes deshacerla.",
-    "deriv6": "La sugerencia no está disponible"
+    "deriv6": "La sugerencia no está disponible",
+    "achistory1": "Anotación anterior",
+    "achistory2": "Anotación siguiente",
+    "achistory3": "Historial de anotaciones",
+    "achistory4": "Cargando el historial de anotaciones…"
 }

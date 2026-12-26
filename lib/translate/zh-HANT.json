@@ -904,5 +904,9 @@
     "acdiagnostics14": "上傳尚未完成，稍後會自動重試",
     "acdiagnostics15": "診斷記錄等待上傳",
     "acdiagnostics16": "上次上傳成功",
-    "acdiagnostics17": "已開啟，等待新記錄"
+    "acdiagnostics17": "已開啟，等待新記錄",
+    "achistory1": "上一則註解",
+    "achistory2": "下一則註解",
+    "achistory3": "歷史註解",
+    "achistory4": "正在讀取歷史註解…"
 }
