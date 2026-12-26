@@ -1,5 +1,6 @@
 import {
     type FormulaResult,
+    formulaTextParts,
     inkCropPadding,
     type PixelRect,
     type RecognizedWebAnswer,
@@ -153,9 +154,7 @@ function captureResultValues(
     result: Pick<FormulaResult, "latex" | "displayParts">,
     split: boolean,
 ) {
-    const parts = result.displayParts?.map((part) => part.text) ?? [
-        result.latex,
-    ];
+    const parts = formulaTextParts(result);
     return parts.length === 1 && split ? splitEntries(parts[0]) : parts;
 }
 

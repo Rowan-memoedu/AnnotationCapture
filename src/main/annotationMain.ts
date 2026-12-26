@@ -28,6 +28,7 @@ import {
     inkCropPadding,
     type OutputFormat,
     type ScreenFrame,
+    usesMathAcademyFormat,
     type WebAnswer,
     type WebAnswerLog,
     type WebQuestionContext,
@@ -1174,7 +1175,11 @@ handle("captureFormulaResult", async (id) => {
     if (!result) return null;
     const canFill = captureResults.has(id);
     if (canFill) captureResults.set(id, result);
-    return { ...result, canFill };
+    return {
+        ...result,
+        canFill,
+        academyFormat: usesMathAcademyFormat(jobs.get(id)),
+    };
 });
 handle("fillCaptureFormulaResult", async (id) => {
     const result = captureResults.get(id);
@@ -1207,7 +1212,9 @@ handle("fillCaptureFormulaResult", async (id) => {
         }),
     );
 });
-handle("copyCaptureFormulaResult", (id) => jobs.copyCaptureResult(id));
+handle("copyCaptureFormulaResult", (id, partIndex, editedPart) =>
+    jobs.copyCaptureResult(id, partIndex, editedPart),
+);
 handle("captureConfig", () => config.public());
 handle("configureTools", (input) => {
     const result = config.saveTools(input);

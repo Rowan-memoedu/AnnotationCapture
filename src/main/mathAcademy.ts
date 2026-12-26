@@ -115,3 +115,11 @@ export function mathAcademyOutput(source: string): string {
     sequence();
     return value;
 }
+
+/** Preserve the boundaries supplied by recognition or by the per-result editor. */
+export function mathAcademyResults(sources: readonly string[]) {
+    if (!sources.length || sources.length > 12)
+        throw Error("Math Academy 公式数量无效");
+    const parts = sources.map(mathAcademyOutput);
+    return { parts, text: parts.join(", ") };
+}

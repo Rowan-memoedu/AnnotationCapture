@@ -231,6 +231,36 @@ export type FormulaResult = {
     model?: string;
     durationMs?: number;
 };
+export function usesMathAcademyFormat(
+    result: Pick<
+        FormulaResult,
+        "outputFormat" | "academyStudy" | "detectedType"
+    >,
+) {
+    const format = result.outputFormat ?? "latex";
+    return (
+        format === "mathAcademy" ||
+        format === "calculatorCas" ||
+        (result.academyStudy === true &&
+            ([
+                "inlineMath",
+                "latex",
+                "markdown",
+                "calculator",
+                "calculatorDecimal",
+            ].includes(format) ||
+                (format === "auto" && result.detectedType === "formula")))
+    );
+}
+
+export function formulaTextParts(
+    result: Pick<FormulaResult, "latex" | "displayParts">,
+) {
+    return result.displayParts?.length
+        ? result.displayParts.map(({ text }) => text)
+        : [result.latex];
+}
+
 export const ocrProviders = ["openai", "deepseek"] as const;
 export type OcrProvider = (typeof ocrProviders)[number];
 export type DrawingStyle = {
@@ -494,13 +524,18 @@ export type AnnotationMessages = {
         preparedId?: string;
         decimalPlaces?: number;
     }) => FormulaResult;
-    captureFormulaResult: (
-        id: string,
-    ) =>
-        | (Pick<FormulaResult, "latex" | "displayParts"> & { canFill: boolean })
+    captureFormulaResult: (id: string) =>
+        | (Pick<FormulaResult, "latex" | "displayParts"> & {
+              canFill: boolean;
+              academyFormat: boolean;
+          })
         | null;
     fillCaptureFormulaResult: (id: string) => WebAnswerPageReceipt | null;
-    copyCaptureFormulaResult: (id: string) => void;
+    copyCaptureFormulaResult: (
+        id: string,
+        partIndex?: number,
+        editedPart?: string,
+    ) => void;
     state: () => AppState;
     clipboardStatus: () => { available: boolean; confirmedIds: string[] };
     configure: (config: ConfigInput) => PublicConfig;
@@ -508,7 +543,7 @@ export type AnnotationMessages = {
         categories: DiagnosticCategory[],
     ) => DiagnosticCategory[];
     configureTools: (config: ToolConfigInput) => PublicConfig;
-    copy: (id: string, text: string) => FormulaResult;
+    copy: (id: string, text: string | string[]) => FormulaResult;
     retry: (id: string) => FormulaResult;
     openArchive: () => void;
     capture: (mode?: CaptureMode) => void;
