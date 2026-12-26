@@ -40,18 +40,75 @@ b</textarea>
         });
     </script>`;
 
+// The site's bottom navigation controls remain the source of truth for switching blocks.
+const reading = `
+    <section id="step-101"><div id="stepContinueButton-101" role="button">Continue</div></section>
+    <section id="step-102"><input id="first"><input id="second">
+        <div id="submit" role="button">Submit</div><button id="continueButton-102" hidden>Continue</button>
+    </section>
+    <section id="step-103"><button id="continueButton-103">Continue</button></section>
+    <section id="step-104">Locked</section>
+    <footer>
+        <div id="stepButton-1" role="button">1</div><div id="stepButton-2" role="button">2</div>
+        <div id="stepButton-3" role="button">3</div><div id="stepButton-4" class="disabledButton" role="button">4</div>
+    </footer>
+    <input id="other-input"><select id="selection"><option>A</option><option>B</option></select>
+    <div id="editor" contenteditable="true">editable</div><a id="other-action" href="#other">Other</a>
+    <dialog id="dialog"><button>Close</button></dialog>
+    <script>
+        window.grades = 0;
+        window.navigation = [];
+        window.continues = [];
+        window.nativeKeys = [];
+        const byId = id => document.getElementById(id);
+        const submit = byId('submit');
+        const answerContinue = byId('continueButton-102');
+        const answer = { submitButton: submit, answerSubmitted: false };
+        const steps = [101, 102, 103, 104].map((id, i) => ({ id, number: i + 1, unlocked: i < 3 }));
+        steps[1].questionWidget = answer;
+        steps[1].question = { id: 10 };
+        const activity = { steps, step: steps[0], currentStepNumber: 1 };
+        window.fixtureActivity = activity;
+        if (location.pathname.endsWith('/review')) {
+            window.studentReview = activity;
+            answerContinue.id = 'continueButton';
+            document.body.append(answerContinue);
+        } else if (location.pathname.includes('/multisteps/')) {
+            window.studentMultistep = activity;
+            steps.forEach(step => { byId('step-' + step.id).id = 'step-' + step.number; });
+        } else window.studentLesson = activity;
+        function selectStep(number) {
+            activity.currentStepNumber = number;
+            activity.step = steps[number - 1];
+            window.navigation.push(number);
+        }
+        for (let i = 1; i <= 4; i++) byId('stepButton-' + i).onclick = () => selectStep(i);
+        byId('stepContinueButton-101').onmousedown = () => { window.continues.push(1); selectStep(2); };
+        answerContinue.onclick = () => { window.continues.push(2); answerContinue.hidden = true; selectStep(3); };
+        byId('continueButton-103').onclick = () => { window.continues.push(3); };
+        submit.onclick = () => { window.grades++; answer.answerSubmitted = true; answerContinue.hidden = false; };
+        for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
+            if (event.key === 'Enter') window.nativeKeys.push(type);
+        });
+    </script>`;
+
 async function main() {
     assert.ok(evidence && path.isAbsolute(evidence), "Set ANNOTATION_EVIDENCE to an absolute output directory");
     fs.mkdirSync(evidence, { recursive: true });
     const profile = fs.mkdtempSync(path.join(evidence, "keyboard-"));
     const context = await chromium.launchPersistentContext(profile, {
-        channel, headless: true,
+        ...(process.env.ANNOTATION_BROWSER_EXE
+            ? { executablePath: process.env.ANNOTATION_BROWSER_EXE }
+            : { channel }),
+        headless: true,
         args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
     });
     try {
         await context.route("https://**/*", route => {
             if (route.request().url() === host + "/tasks/1/lesson")
                 return route.fulfill({ contentType: "text/html", body: lesson });
+            if (["/tasks/2/lesson", "/tasks/2/review", "/tasks/2/multisteps/9"].some(path => route.request().url() === host + path))
+                return route.fulfill({ contentType: "text/html", body: reading });
             if (route.request().url() === host + "/tasks/1/tests/9")
                 return route.fulfill({contentType:"text/html", body: `
                     <div id="question-1"><input id="q1"><input id="q2"></div>
@@ -130,6 +187,77 @@ async function main() {
         await page.locator("#left").evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: false })));
         await active("left");
 
+        for (const taskPath of ["/tasks/2/lesson", "/tasks/2/review", "/tasks/2/multisteps/9"]) {
+            await page.goto(host + taskPath);
+            await installed();
+            const block = () => page.evaluate(() => window.fixtureActivity.currentStepNumber);
+            const continued = () => page.evaluate(() => window.continues);
+            const blur = () => page.evaluate(() => document.activeElement.blur());
+            await key("ArrowRight");
+            assert.equal(await block(), 2);
+            await key("ArrowDown");
+            assert.equal(await block(), 3);
+            await key("ArrowRight"); // Locked next block.
+            assert.equal(await block(), 3);
+            await key("ArrowLeft");
+            assert.equal(await block(), 2);
+            await key("ArrowUp");
+            assert.equal(await block(), 1);
+            await key("ArrowUp");
+            assert.equal(await block(), 1);
+            assert.deepEqual(await page.evaluate(() => window.navigation), [2, 3, 2, 1]);
+
+            for (const id of ["other-input", "selection", "editor", "other-action"]) {
+                await page.locator("#" + id).focus();
+                await key("ArrowRight");
+                assert.equal(await block(), 1);
+            }
+            await blur();
+            await page.evaluate(() => document.querySelector('#dialog').showModal());
+            await key("ArrowRight");
+            assert.equal(await block(), 1);
+            await page.evaluate(() => document.querySelector('#dialog').close());
+            await blur();
+            await page.keyboard.down("Enter");
+            assert.equal(await block(), 2);
+            assert.deepEqual(await continued(), [1]);
+            await page.keyboard.down("Enter");
+            await page.keyboard.up("Enter");
+            assert.deepEqual(await continued(), [1]);
+            assert.equal(await grades(), 0);
+            assert.deepEqual(await page.evaluate(() => window.nativeKeys), []);
+
+            await page.locator("#first").focus();
+            await key("ArrowRight");
+            await active("second");
+            await key("ArrowDown"); // Do not leave the last answer field.
+            await active("second");
+            assert.equal(await block(), 2);
+            await key("Enter");
+            await active("submit");
+            assert.equal(await grades(), 0);
+            await key("ArrowUp"); // Navigate away from the armed Submit.
+            assert.equal(await block(), 1);
+            await key("ArrowRight");
+            assert.equal(await block(), 2);
+            await key("Enter");
+            await active("submit");
+            assert.equal(await grades(), 0);
+            await key("Enter");
+            assert.equal(await grades(), 1);
+            await key("Enter"); // The same focused Submit was replaced by Continue.
+            assert.deepEqual(await continued(), [1, 2]);
+            assert.equal(await block(), 3);
+            await blur();
+            await page.locator("#continueButton-103").evaluate(el => el.disabled = true);
+            await key("Enter");
+            assert.deepEqual(await continued(), [1, 2]);
+            await page.locator("#continueButton-103").evaluate(el => el.disabled = false);
+            await key("Enter");
+            assert.deepEqual(await continued(), [1, 2, 3]);
+            assert.equal(await grades(), 1);
+        }
+
         await page.goto(host + "/tasks/1/tests/9");
         await installed();
         await page.locator("#q1").focus();
@@ -139,7 +267,7 @@ async function main() {
         await key("Enter");
         await active("q2");
         assert.equal(await grades(), 0);
-        console.log(`${channel} verified: caret boundaries, four arrows, two separate Enter presses, disabled and stale submit, and quiz isolation`);
+        console.log(`${channel} verified: caret boundaries, four arrows, two separate Enter presses, disabled and stale submit, single Enter Continue, native block navigation, and quiz isolation`);
     } finally {
         await context.close();
     }
