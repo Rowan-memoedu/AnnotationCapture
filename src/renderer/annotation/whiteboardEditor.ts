@@ -69,6 +69,15 @@ let measuredItems: Item[] | undefined;
 let selected = new Set<number>();
 let selectionId = 0;
 let selectionPort: MessagePort | undefined;
+let selectionActions:
+    | {
+          submit: boolean;
+          calculate: boolean;
+          busy: boolean;
+          message?: string;
+          id?: number;
+      }
+    | undefined;
 let overlay = false;
 let selectionAnchor: Position | undefined;
 let selectionClipboard: Item[] = [];
@@ -241,6 +250,47 @@ function choose(mode: Tool) {
     render();
 }
 
+const actionGroup = document.createElement("div");
+actionGroup.className = "whiteboardSelectionActions";
+actionGroup.hidden = true;
+const actionSubmit = button(
+    "提交",
+    "Submit",
+    () => requestSelectionAction("submit"),
+    actionGroup,
+);
+const actionCalculate = button(
+    "计算",
+    "Calculate",
+    () => requestSelectionAction("calculate"),
+    actionGroup,
+);
+const actionMessage = document.createElement("output");
+actionMessage.setAttribute("role", "status");
+actionGroup.append(actionMessage);
+tools.append(actionGroup);
+
+function requestSelectionAction(action: "submit" | "calculate") {
+    if (selected.size && selectionActions?.[action] && !selectionActions.busy) {
+        selectionPort?.postMessage({
+            selectionAction: { action, id: selectionId },
+        });
+    }
+}
+
+function refreshSelectionActions() {
+    actionGroup.hidden = !overlay || !selectionActions || !selected.size;
+    actionSubmit.disabled =
+        locked || !selectionActions?.submit || selectionActions.busy;
+    actionCalculate.disabled =
+        locked || !selectionActions?.calculate || selectionActions.busy;
+    actionMessage.textContent =
+        selectionActions?.id === selectionId
+            ? selectionActions.message || ""
+            : "";
+    actionMessage.hidden = !actionMessage.textContent;
+}
+
 function select(next = new Set<number>()) {
     if (!selected.size && !next.size) return;
     selected = next;
@@ -248,6 +298,7 @@ function select(next = new Set<number>()) {
     selectionPort?.postMessage({
         selection: { id: ++selectionId, count: next.size },
     });
+    refreshSelectionActions();
 }
 
 function update(next: Item[], nextSelection?: Set<number>) {
@@ -441,6 +492,7 @@ function render() {
     undoButton.disabled = locked || !undo.length;
     redoButton.disabled = locked || !redo.length;
     deleteButton.disabled = locked || !selected.size;
+    refreshSelectionActions();
     if (!frame)
         frame = requestAnimationFrame(() => {
             frame = 0;
@@ -1218,9 +1270,9 @@ function setLocked(value: boolean) {
     render();
 }
 
-function encodePng(canvas: HTMLCanvasElement) {
+function encodePng(canvas: HTMLCanvasElement, limit = !overlay) {
     const pixels = canvas.width * canvas.height;
-    if (!overlay && pixels > maxPaperSnapshotPixels) {
+    if (limit && pixels > maxPaperSnapshotPixels) {
         // The website's recognition endpoint accepts at most four megapixels.
         const scale = Math.sqrt(maxPaperSnapshotPixels / pixels);
         const output = document.createElement("canvas");
@@ -1307,7 +1359,11 @@ function snapshotSelection() {
             : undefined;
     return {
         id,
-        png: encodePng(cropped),
+        scene: {
+            version: 1,
+            items: items.filter((_, index) => selected.has(index)),
+        },
+        png: encodePng(cropped, true),
         ...(expression ? { expression } : {}),
     };
 }
@@ -1474,7 +1530,10 @@ function connect(event: MessageEvent) {
         try {
             let result: unknown;
             if (command === "lock") setLocked(value === true);
-            else if (command === "focusCanvas" && overlay)
+            else if (command === "selectionActions" && overlay) {
+                selectionActions = value || undefined;
+                refreshSelectionActions();
+            } else if (command === "focusCanvas" && overlay)
                 board.focus({ preventScroll: true });
             else if (command === "reportGeometry") {
                 reportGeometry = value === true;

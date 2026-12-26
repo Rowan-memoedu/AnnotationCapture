@@ -120,3 +120,19 @@ html[data-overlay] {
 [data-overlay] .whiteboardShapeOptions {
     inset: auto auto 100% 0;
 }
+
+.whiteboardSelectionActions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+.whiteboardSelectionActions[hidden],
+.whiteboardSelectionActions output[hidden] {
+    display: none;
+}
+.whiteboardSelectionActions output {
+    max-width: min(40vw, 420px);
+    overflow-wrap: anywhere;
+}
