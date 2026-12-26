@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import {
     type FormulaDisplayPart,
     type FormulaResult,
+    formulaTextParts,
     type OutputFormat,
     outputFormats,
     type PixelRect,
+    usesMathAcademyFormat,
 } from "../../lib/annotation";
 import type { ArchiveStore } from "./annotationArchive";
 import {
@@ -12,7 +14,7 @@ import {
     type Recognition,
     unwrapLatex,
 } from "./formulaProvider";
-import { mathAcademyOutput } from "./mathAcademy";
+import { mathAcademyOutput, mathAcademyResults } from "./mathAcademy";
 import type { ResultClipboard } from "./resultClipboard";
 import {
     calculateWhiteboardResult,
@@ -31,22 +33,6 @@ function calculatorOutput(format: OutputFormat) {
         format === "calculator" ||
         format === "calculatorCas" ||
         format === "calculatorDecimal"
-    );
-}
-
-function academyFormula(
-    result: Pick<
-        FormulaResult,
-        "outputFormat" | "academyStudy" | "detectedType"
-    >,
-) {
-    const format = result.outputFormat ?? "latex";
-    return (
-        format === "mathAcademy" ||
-        (result.academyStudy &&
-            (["inlineMath", "latex", "markdown"].includes(format) ||
-                (format === "auto" && result.detectedType === "formula") ||
-                calculatorOutput(format)))
     );
 }
 
@@ -102,7 +88,7 @@ async function applyRecognition(
             displayPart(result, text),
         );
     if (calculatorOutput(format)) {
-        const academy = format === "calculatorCas" || result.academyStudy;
+        const academy = usesMathAcademyFormat(result);
         const formulas =
             format === "calculatorDecimal" && recognized.calculatorParts
                 ? recognized.calculatorParts
@@ -173,12 +159,12 @@ async function applyRecognition(
             if (academy) result.outputIssue = result.message;
             return false;
         }
-    } else if (academyFormula(result)) {
+    } else if (usesMathAcademyFormat(result)) {
         try {
-            const parts = (recognized.formulas ?? [recognized.latex]).map(
-                mathAcademyOutput,
+            const { parts, text } = mathAcademyResults(
+                recognized.formulas ?? [recognized.latex],
             );
-            result.latex = parts.join(", ");
+            result.latex = text;
             result.displayParts = parts.map((text) => ({
                 text,
                 latex: text,
@@ -399,10 +385,9 @@ export class FormulaJobs {
             const outcome = await this.clipboard.copy(result.latex);
             if (outcome === "copied") {
                 result.status = "copied";
-                result.message =
-                    academyFormula(result) || format === "calculatorCas"
-                        ? "Math Academy 公式已复制"
-                        : "识别结果已复制到剪贴板";
+                result.message = usesMathAcademyFormat(result)
+                    ? "Math Academy 公式已复制"
+                    : "识别结果已复制到剪贴板";
             } else {
                 result.status = "review";
                 result.message =
@@ -460,30 +445,86 @@ export class FormulaJobs {
         );
     }
 
-    async copyCaptureResult(id: string) {
+    async copyCaptureResult(
+        id: string,
+        partIndex?: number,
+        editedPart?: string,
+    ) {
         const result = this.get(id);
-        if (result.outputIssue) throw Error(result.outputIssue);
         if (result.status !== "copied" && result.status !== "review")
             throw Error("识别结果尚未就绪");
+        const academy = usesMathAcademyFormat(result);
+        const parts = formulaTextParts(result);
+        if (partIndex !== undefined) {
+            if (
+                !academy ||
+                !Number.isInteger(partIndex) ||
+                partIndex < 0 ||
+                partIndex >= parts.length
+            )
+                throw Error("无效的公式结果编号");
+            if (result.outputIssue && editedPart === undefined)
+                throw Error(result.outputIssue);
+            if (editedPart !== undefined && typeof editedPart !== "string")
+                throw Error("公式内容无效");
+            await this.copyResultText(
+                mathAcademyResults([editedPart ?? parts[partIndex]]).text,
+            );
+            return;
+        }
+        if (result.outputIssue) throw Error(result.outputIssue);
         await this.copyResultText(
-            academyFormula(result)
-                ? mathAcademyOutput(result.latex)
-                : result.latex,
+            academy ? mathAcademyResults(parts).text : result.latex,
         );
     }
 
-    async copy(id: string, text: string) {
+    async copy(id: string, text: string | string[]) {
         const result = this.get(id);
-        if (!result.latex || !text.trim() || text.length > 10000)
-            throw new Error("没有可复制的公式");
-        const output = academyFormula(result) ? mathAcademyOutput(text) : text;
+        if (result.status === "recognizing") throw Error("识别结果尚未就绪");
+        const academy = usesMathAcademyFormat(result);
+        const previous = formulaTextParts(result);
+        const values = Array.isArray(text)
+            ? text
+            : text === result.latex && academy
+              ? previous
+              : [text];
+        if (
+            !result.latex ||
+            !values.length ||
+            values.length > 12 ||
+            values.some(
+                (value) =>
+                    typeof value !== "string" ||
+                    !value.trim() ||
+                    value.length > 10000,
+            ) ||
+            (!academy && values.length !== 1)
+        )
+            throw Error("没有可复制的公式");
+        const { parts, text: output } = academy
+            ? mathAcademyResults(values)
+            : { parts: values, text: values[0] };
         await this.copyResultText(output);
-        if (result.latex !== output)
-            result.displayParts = [displayPart(result, output)];
+        if (
+            result.latex !== output ||
+            (academy &&
+                (previous.length !== parts.length ||
+                    previous.some((part, index) => part !== parts[index])))
+        ) {
+            result.displayParts = parts.map((part) =>
+                academy &&
+                calculatorOutput(result.outputFormat ?? "latex") &&
+                numericDisplay(part)
+                    ? { text: part }
+                    : academy
+                      ? { text: part, latex: part }
+                      : displayPart(result, part),
+            );
+        }
         result.latex = output;
         result.outputIssue = undefined;
         result.status = "copied";
-        result.message = academyFormula(result)
+        result.message = academy
             ? "Math Academy 公式已复制"
             : "公式已复制到剪贴板";
         await this.archives.saveResult(result);

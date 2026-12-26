@@ -8,9 +8,11 @@ import type {
 } from "../../../lib/annotation";
 import {
     diagnosticCategories,
+    formulaTextParts,
     type OutputFormat,
     outputFormatLabels,
     outputFormats,
+    usesMathAcademyFormat,
 } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import store from "../../../lib/store/renderStore";
@@ -443,28 +445,40 @@ async function refreshClipboardStatus() {
 }
 
 function resultCard(result: FormulaResult, font: PublicConfig["formulaFont"]) {
-    const output = textarea()
-        .class("ac-field")
-        .attr({
-            id: `result-${result.id}`,
-            ariaLabel: t("识别结果"),
-            rows: 3,
-            ariaInvalid: result.outputIssue ? "true" : "false",
-        });
-    output.el.setAttribute("aria-describedby", `result-status-${result.id}`);
-    output.el.value = result.latex;
+    const academy = usesMathAcademyFormat(result);
+    const parts = academy ? formulaTextParts(result) : [result.latex];
+    const multiple = parts.length > 1;
+    const outputs = parts.map((text, index) => {
+        const output = textarea()
+            .class("ac-field")
+            .attr({
+                id: `result-${result.id}${index ? `-${index + 1}` : ""}`,
+                ariaLabel: multiple
+                    ? `${t("识别结果")} ${index + 1}`
+                    : t("识别结果"),
+                rows: 3,
+                ariaInvalid: result.outputIssue ? "true" : "false",
+            });
+        output.el.setAttribute(
+            "aria-describedby",
+            `result-status-${result.id}`,
+        );
+        output.el.value = text;
+        return output;
+    });
     const rendered = result.displayParts?.some(({ latex }) => latex)
         ? recognitionPreview(result.displayParts, font)
         : null;
+    const fields = multiple ? view().add(outputs) : outputs[0];
     const editor = rendered
         ? ele("details").add([
               ele("summary").attr({
                   id: `edit-result-${result.id}`,
                   textContent: t("编辑"),
               }),
-              output,
+              fields,
           ])
-        : output;
+        : fields;
     const preview = ele("img")
         .attr({
             src: `file:///${result.path.replaceAll("\\", "/")}`,
@@ -493,26 +507,61 @@ function resultCard(result: FormulaResult, font: PublicConfig["formulaFont"]) {
             ...(result.latex
                 ? [rendered ?? "", editor]
                 : [p(t("识别结果将在这里显示"))]),
-            result.outputFormat === "mathAcademy"
+            academy
                 ? p(
-                      t(
-                          "点击 Math Academy 网页中的公式输入框，再按 Ctrl+V。粘贴后核对公式；软件不会提交答案。",
-                      ),
+                      multiple
+                          ? t(
+                                "多个答题框可分别复制对应公式，也可在批注结果区使用填入。",
+                            )
+                          : t(
+                                "点击 Math Academy 网页中的公式输入框，再按 Ctrl+V。粘贴后核对公式；软件不会提交答案。",
+                            ),
                   ).class("ac-status")
                 : "",
             view("x")
                 .style({ gap: "12px", flexWrap: "wrap" })
                 .add([
                     action(
-                        result.outputFormat === "mathAcademy"
-                            ? "复制到 Math Academy"
-                            : "复制公式",
+                        multiple
+                            ? "复制全部"
+                            : academy
+                              ? "复制到 Math Academy"
+                              : "复制公式",
                         `copy-${result.id}`,
-                        () => invoke("copy", result.id, output.el.value),
+                        () =>
+                            invoke(
+                                "copy",
+                                result.id,
+                                multiple
+                                    ? outputs.map((output) => output.el.value)
+                                    : outputs[0].el.value,
+                            ),
                     ).attr({
                         disabled:
                             !result.latex || result.status === "recognizing",
                     }),
+                    ...(multiple
+                        ? outputs.map((output, index) =>
+                              action(
+                                  "复制公式",
+                                  `copy-part-${result.id}-${index + 1}`,
+                                  async () => {
+                                      await invoke(
+                                          "copyCaptureFormulaResult",
+                                          result.id,
+                                          index,
+                                          output.el.value,
+                                      );
+                                      notice.el.textContent =
+                                          t("已复制到剪贴板");
+                                  },
+                              )
+                                  .add(` ${index + 1}`)
+                                  .attr({
+                                      disabled: result.status === "recognizing",
+                                  }),
+                          )
+                        : []),
                     action("重新识别", `retry-${result.id}`, () =>
                         invoke("retry", result.id),
                     ).attr({ disabled: result.status === "recognizing" }),

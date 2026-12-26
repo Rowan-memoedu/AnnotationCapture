@@ -164,12 +164,23 @@ export function annotationStyles() {
             overflowWrap: "anywhere",
             lineHeight: "1.45",
         },
-        ".ac-capture-result[data-copy='success']": {
-            borderColor: "var(--ac-success-color)",
+        ".ac-result-part-actions": {
+            gridColumn: "1 / -1",
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "4px",
         },
-        ".ac-capture-result[data-copy='error']": {
-            borderColor: "var(--ac-error-color)",
+        ".ac-copy-result-part": {
+            padding: "6px 10px",
         },
+        ".ac-capture-result[data-copy='success'], .ac-copy-result-part[data-copy='success']":
+            {
+                borderColor: "var(--ac-success-color)",
+            },
+        ".ac-capture-result[data-copy='error'], .ac-copy-result-part[data-copy='error']":
+            {
+                borderColor: "var(--ac-error-color)",
+            },
         ".ac-recognition-preview": {
             display: "grid",
             gap: "0.4em",

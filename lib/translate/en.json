@@ -945,5 +945,7 @@
     "achistory1": "Previous annotation",
     "achistory2": "Next annotation",
     "achistory3": "Annotation history",
-    "achistory4": "Loading annotation history…"
+    "achistory4": "Loading annotation history…",
+    "5805a7": "Copy all",
+    "7de573": "Copy each formula into its corresponding answer field, or use Fill in the annotation results."
 }

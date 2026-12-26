@@ -1,6 +1,7 @@
 import { button, type ElType, ele, input, p, view } from "dkh-ui";
 import {
     type ArchiveRecord,
+    formulaTextParts,
     guideCoversEntry,
     inkBounds,
     inkCropPadding,
@@ -184,6 +185,8 @@ export function installCompletion(
         }
         const { latex: text, displayParts } = result;
         const copyLabel = t("复制");
+        const parts = formulaTextParts(result);
+        const separate = result.academyFormat && parts.length > 1;
         const copyButton = ele("button")
             .class("ac-button", "ac-capture-result")
             .attr({ type: "button" })
@@ -194,22 +197,27 @@ export function installCompletion(
                 ),
             )
             .addInto(slot);
-        copyButton.el.title = copyLabel;
-        copyButton.on("click", async () => {
-            copyButton.el.disabled = true;
-            copyButton.el.dataset.copy = "";
-            copyButton.el.title = copyLabel;
-            try {
-                await invoke("copyCaptureFormulaResult", id);
-                copyButton.el.title = t("已复制到剪贴板");
-                copyButton.el.dataset.copy = "success";
-            } catch {
-                copyButton.el.title = t("复制失败");
-                copyButton.el.dataset.copy = "error";
-            } finally {
-                copyButton.el.disabled = false;
-            }
-        });
+        function copyAction(target: HTMLButtonElement, index?: number) {
+            const label =
+                separate && index === undefined ? t("复制全部") : copyLabel;
+            target.title = label;
+            return async () => {
+                target.disabled = true;
+                target.dataset.copy = "";
+                target.title = label;
+                try {
+                    await invoke("copyCaptureFormulaResult", id, index);
+                    target.title = t("已复制到剪贴板");
+                    target.dataset.copy = "success";
+                } catch {
+                    target.title = t("复制失败");
+                    target.dataset.copy = "error";
+                } finally {
+                    target.disabled = false;
+                }
+            };
+        }
+        copyButton.on("click", copyAction(copyButton.el));
         if (result.canFill) {
             button(t("填入"))
                 .class("ac-button", "ac-primary", "ac-fill-result")
@@ -219,6 +227,19 @@ export function installCompletion(
                     else void finish(false, undefined, id);
                 })
                 .addInto(slot);
+        }
+        if (separate) {
+            const actions = view()
+                .class("ac-result-part-actions")
+                .addInto(slot);
+            parts.forEach((_, index) => {
+                const part = ele("button")
+                    .class("ac-button", "ac-copy-result-part")
+                    .attr({ type: "button" })
+                    .add(`${copyLabel} ${index + 1}`)
+                    .addInto(actions);
+                part.on("click", copyAction(part.el, index));
+            });
         }
         slot.el.hidden = false;
         results.el.hidden = false;

@@ -30,6 +30,7 @@ import {
     clipboardDigest,
     ResultClipboard,
 } from "../../src/main/resultClipboard";
+import { captureResultAnswers } from "../../src/main/webAnswerFormats";
 
 describe("OCR output formats", () => {
     it("formats automatic detection without changing the transcription", () => {
@@ -461,6 +462,133 @@ describe("formula task boundaries", () => {
             "$5",
             raw,
         ]);
+    });
+    it("copies a long group of independently valid Math Academy results without treating it as one formula", async () => {
+        const first = `${"x+".repeat(2600)}1`;
+        const second = `${"y+".repeat(2600)}2`;
+        const { jobs, create, writes } = await setup({
+            recognize: async () => ({
+                latex: `${first}\n${second}`,
+                formulas: [first, second],
+                model: "fixture",
+            }),
+        });
+        const job = await create("mathAcademy");
+        await jobs.run(job.id);
+        const group = `${first}, ${second}`;
+        expect(group.length).toBeGreaterThan(10000);
+        expect(job.status).toBe("copied");
+        await jobs.copyCaptureResult(job.id);
+        await jobs.copy(job.id, job.latex);
+        expect(writes).toEqual([group, group, group]);
+        expect(job.displayParts?.map(({ text }) => text)).toEqual([
+            first,
+            second,
+        ]);
+    });
+    it("retains formula boundaries in clipboard actions and editing", async () => {
+        const raw = ["$$\\dfrac{x,y}{2}$$", "\\ln|t-8|+K"];
+        const { jobs, create, writes } = await setup({
+            recognize: async () => ({
+                latex: raw.join("\n"),
+                formulas: raw,
+                model: "fixture",
+            }),
+        });
+        const job = await create("mathAcademy");
+        await jobs.run(job.id);
+        const parts = ["\\frac{x,y}{2}", "\\ln\\left|t-8\\right|+K"];
+        expect(writes).toEqual([parts.join(", ")]);
+        const original = job.displayParts;
+        await jobs.copyCaptureResult(job.id, 0);
+        await jobs.copyCaptureResult(job.id, 1);
+        await jobs.copyCaptureResult(job.id, 0, "$$\\tfrac{2}{3}$$");
+        expect(writes.slice(1)).toEqual([...parts, "\\frac{2}{3}"]);
+        expect(job.displayParts).toBe(original);
+        expect(job.latex).toBe(parts.join(", "));
+        await expect(jobs.copyCaptureResult(job.id, 2)).rejects.toThrow();
+        await expect(
+            jobs.copyCaptureResult(job.id, 0, "\\unknown{x}"),
+        ).rejects.toThrow();
+        expect(writes).toHaveLength(4);
+        await jobs.copy(job.id, ["$$\\tfrac{2}{3}$$", "\\left(4,5\\right)"]);
+        const edited = ["\\frac{2}{3}", "\\left(4,5\\right)"];
+        expect(job.displayParts?.map(({ text }) => text)).toEqual(edited);
+        expect(job.recognizedLatex).toBe(raw.join("\n"));
+        expect(
+            captureResultAnswers(
+                {
+                    siteId: "math-academy",
+                    partial: true,
+                    context: {
+                        question: "[[s1]] [[s2]]",
+                        fields: [
+                            { id: "s1", format: "latex", current: "" },
+                            { id: "s2", format: "latex", current: "" },
+                        ],
+                    },
+                },
+                job,
+            ),
+        ).toEqual(
+            edited.map((value, index) => ({ id: `s${index + 1}`, value })),
+        );
+        await jobs.copyCaptureResult(job.id);
+        await jobs.copyCaptureResult(job.id, 1);
+        expect(writes.slice(4)).toEqual([
+            edited.join(", "),
+            edited.join(", "),
+            edited[1],
+        ]);
+        await expect(
+            jobs.copy(job.id, ["x", "\\unknown{x}"]),
+        ).rejects.toThrow();
+        expect(job.displayParts?.map(({ text }) => text)).toEqual(edited);
+        expect(writes).toHaveLength(7);
+    });
+    it("uses the same independent clipboard parts for decimal calculator and CAS results", async () => {
+        vi.stubEnv(
+            "ANNOTATION_CALCULATOR_ROOT",
+            resolve("scripts/build-inputs/calculator"),
+        );
+        try {
+            const formulas = ["1/8", "sqrt(3)*x"];
+            const { jobs, create, writes } = await setup({
+                recognize: async () => ({
+                    latex: formulas.join("\n"),
+                    formulas,
+                    model: "fixture",
+                }),
+            });
+            const decimal = await create("calculatorDecimal", true);
+            await jobs.run(decimal.id);
+            expect(decimal.status).toBe("copied");
+            expect(decimal.displayParts?.[0]).toEqual({
+                text: "0.125",
+                latex: undefined,
+            });
+            const expected = decimal.displayParts!.map((part) => part.text);
+            expect(expected).toHaveLength(2);
+            await jobs.copyCaptureResult(decimal.id, 0);
+            await jobs.copyCaptureResult(decimal.id, 1);
+            await jobs.copy(decimal.id, decimal.latex);
+            expect(writes).toEqual([
+                expected.join(", "),
+                ...expected,
+                expected.join(", "),
+            ]);
+            const cas = await create("calculatorCas");
+            await jobs.run(cas.id);
+            await jobs.copy(cas.id, ["$$\\dfrac{1}{8}$$", "\\sqrt{3}x"]);
+            expect(cas.displayParts?.map((part) => part.text)).toEqual([
+                "\\frac{1}{8}",
+                "\\sqrt{3}x",
+            ]);
+            await jobs.copyCaptureResult(cas.id, 0);
+            expect(writes.at(-1)).toBe("\\frac{1}{8}");
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
     it.each(["calculatorDecimal", "calculatorCas"] as const)(
         "keeps natural logarithms and absolute values in %s study copies",

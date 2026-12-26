@@ -17,7 +17,9 @@ const tall = '\\begin{aligned}' + Array.from({length: 9}, (_, i) => `a_${i}&=\\f
 const unrenderable = '\\require{unsupported} ' + '1234567890'.repeat(45);
 const mixed = [short, medium, tall];
 const longText = 'Synthetic OCR text with a long token: ' + 'abcdefghij'.repeat(75);
-const results = [short, medium, long, tall, unrenderable, mixed, longText];
+const academySource = [String.raw`\dfrac{x,y}{2}`, String.raw`\ln|t-8|+K`, String.raw`37\%`];
+const academyExpected = [String.raw`\frac{x,y}{2}`, String.raw`\ln\left|t-8\right|+K`, String.raw`37\%`];
+const results = [short, medium, long, tall, unrenderable, mixed, longText, academySource];
 let app;
 async function drag(page, from, to) {
     await page.mouse.move(...from);
@@ -92,7 +94,7 @@ async function checkPreview(preview, scrollable) {
     let initialWidth;
     for (const [index, formula] of results.entries()) {
         await capture.keyboard.press('Control+Shift+Enter');
-        await capture.locator('#ac-output-format').selectOption(formula === longText ? 'text' : 'latex');
+        await capture.locator('#ac-output-format').selectOption(formula === longText ? 'text' : formula === academySource ? 'mathAcademy' : 'latex');
         const selection = await capture.locator('#ac-selection').boundingBox();
         await drag(capture, [selection.x+selection.width*.15, selection.y+selection.height*.15],
             [selection.x+selection.width*.45, selection.y+selection.height*.45]);
@@ -129,6 +131,33 @@ async function checkPreview(preview, scrollable) {
     await cards.nth(5).click();
     await capture.waitForFunction(() => document.querySelectorAll('.ac-capture-result')[5].dataset.copy === 'success');
     assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), mixed.join(', '));
+    const academySlot = rail.locator(':scope > div').nth(7);
+    const partButtons = academySlot.locator('.ac-copy-result-part');
+    assert.equal(await partButtons.count(), academyExpected.length);
+    for (const [index, value] of academyExpected.entries()) {
+        await partButtons.nth(index).click();
+        await capture.waitForFunction(i => document.querySelectorAll('.ac-copy-result-part')[i]?.dataset.copy === 'success', index);
+        assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), value);
+    }
+    await cards.nth(7).click();
+    await capture.waitForFunction(() => document.querySelectorAll('.ac-capture-result')[7].dataset.copy === 'success');
+    assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), academyExpected.join(', '));
+    const academyCard = panel.locator('.ac-card[data-job-id]').filter({has: panel.getByRole('img', {name: academyExpected[0], exact: true})});
+    const academyId = await academyCard.getAttribute('data-job-id');
+    await academyCard.locator(`#edit-result-${academyId}`).click();
+    assert.equal(await academyCard.locator('textarea').count(), 3);
+    await academyCard.locator('textarea').nth(1).fill('\\dfrac{5}{6}');
+    await academyCard.locator(`#copy-part-${academyId}-2`).click();
+    await panel.waitForFunction(() => document.querySelector('#ac-panel-status')?.textContent.includes('已复制到剪贴板'));
+    assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), '\\frac{5}{6}');
+    await academyCard.locator(`#copy-${academyId}`).click();
+    const edited = [academyExpected[0], '\\frac{5}{6}', academyExpected[2]];
+    await panel.waitForFunction(async ({id, expected}) => {
+        const state = await require('electron').ipcRenderer.invoke('annotation:state');
+        return JSON.stringify(state.jobs.find(job => job.id === id)?.displayParts.map(p => p.text)) === JSON.stringify(expected);
+    }, {id: academyId, expected: edited});
+    assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), edited.join(', '));
+    console.log('Math Academy multi-formula copy and separate edit verified');
     const panelPreview = panel.locator('.ac-card[data-job-id] .ac-recognition-preview').filter({has: panel.getByRole('img', {name: long, exact: true})});
     await panelPreview.waitFor({timeout: 45000});
     await checkPreview(panelPreview, true);
