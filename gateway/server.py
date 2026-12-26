@@ -2286,16 +2286,22 @@ def same_dropdown_label(left, right):
     return bool(re.fullmatch(decimal, left) and re.fullmatch(decimal, right) and Fraction(left) == Fraction(right))
 
 
-def numeric_dropdown_options(labels, requested_decimal_places=None):
-    try:
-        options = {key: calculator_notation(text) for key, text in labels.items()}
-    except ValueError:
+def numeric_dropdown_options(labels, calculation, requested_decimal_places=None):
+    options = {}
+    for key, text in labels.items():
+        try:
+            value = calculator_notation(text)
+            if not condition_symbols(value):
+                options[key] = value
+        except ValueError:
+            continue
+    if not options:
         return None
-    if not all(re.fullmatch(r"[\d.()+*/^\s+-]+", value) for value in options.values()):
-        return None
-    precision = uniform_decimal_places(options.values())
-    if precision is None:
-        precision = decimal_choice_fallback(options.values(), requested_decimal_places)
+    precision = None
+    if calculation and len(options) == len(labels):
+        precision = uniform_decimal_places(options.values())
+        if precision is None:
+            precision = decimal_choice_fallback(options.values(), requested_decimal_places)
     return {"options": options, "decimal_places": precision}
 
 
@@ -2343,34 +2349,36 @@ def match_dropdowns(fields, candidates, guides, calculation, decimal_places=None
     edges = {key: {} for key in fields}
     jobs, indices = [], []
     numeric = {key: spec for key, labels_by_id in labels.items()
-               if (spec := numeric_dropdown_options(labels_by_id, decimal_places))} if calculation else {}
+               if (spec := numeric_dropdown_options(labels_by_id, calculation, decimal_places))}
     for i, (guide, entry) in enumerate(entries):
-        if numeric:
+        eligible = [guide] if guide else [field for field in fields if field not in guides]
+        if any(field in numeric for field in eligible):
             try:
-                jobs.append(choice_expression(entry))
+                jobs.append({**choice_expression({**entry, "text": dropdown_label(entry["text"])}), "field": guide})
                 indices.append(i)
             except ValueError:
                 pass
         written = dropdown_label(entry["text"])
-        for field in (guide,) if guide else fields:
-            matches = [key for key, label in labels[field].items() if same_dropdown_label(written, label)]
-            if len(matches) == 1:
-                edges[field][i] = matches[0]
-    if jobs and not unique_dropdown_values(edges):
+        for field in eligible:
+            matches = {key for key, label in labels[field].items() if same_dropdown_label(written, label)}
+            if matches:
+                edges[field][i] = matches
+    if jobs:
         try:
-            matches = run_calculator_worker({"operation": "dropdowns", "entries": jobs, "fields": numeric}) or []
+            matches = run_calculator_worker({"operation": "dropdowns", "entries": jobs, "fields": numeric})
         except ValueError:
-            matches = []
+            return None
+        if matches is None or len(matches) != len(jobs):
+            return None
         for i, result in zip(indices, matches):
             guide, _ = entries[i]
-            for field, option in result.items():
-                if (not guide or guide == field) and option in fields[field]["options"]:
-                    edges[field].setdefault(i, option)
-    for field, options in edges.items():
-        guided = {i: option for i, option in options.items() if entries[i][0] == field}
-        if guided:
-            edges[field] = guided
-    return unique_dropdown_values(edges)
+            for field, options in result.items():
+                if (guide == field or not guide and field not in guides):
+                    edges[field].setdefault(i, set()).update(options)
+    if any(len(options) != 1 for entries_by_field in edges.values() for options in entries_by_field.values()):
+        return None
+    return unique_dropdown_values({field: {i: next(iter(options)) for i, options in entries_by_field.items()}
+                                   for field, entries_by_field in edges.items()})
 
 
 def standalone_written_expression(written, template, field):

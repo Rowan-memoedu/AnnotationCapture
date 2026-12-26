@@ -269,9 +269,17 @@ def match_choice_values(values, options, decimal_places):
     if len(places) != len(values):
         return None
     values = tuple(round_choice_value(value, place) for value, place in zip(values, places))
+    matches = matching_choice_options(values, {key: numeric_components(option, {}) for key, option in options.items()})
+    return {
+        "option": matches[0] if len(matches) == 1 else None,
+        "value": " ± ".join(map(str, values)),
+        "display": " ± ".join(display_choice_value(value, place) for value, place in zip(values, places)),
+    }
+
+
+def matching_choice_options(values, options):
     matches = []
-    for key, option in options.items():
-        target = numeric_components(option, {})
+    for key, target in options.items():
         if len(target) != len(values):
             continue
         same = [simplify(value - expected).is_zero for value, expected in zip(values, target)]
@@ -280,14 +288,20 @@ def match_choice_values(values, options, decimal_places):
         if None in same:
             raise ValueError("Could not compare the choice exactly")
         matches.append(key)
-    return {
-        "option": matches[0] if len(matches) == 1 else None,
-        "value": " ± ".join(map(str, values)),
-        "display": " ± ".join(display_choice_value(value, place) for value, place in zip(values, places)),
-    }
+    return matches
 
 
 def match_dropdown_values(entries, fields):
+    parsed = {}
+    for field, spec in fields.items():
+        options = {}
+        for key, option in spec["options"].items():
+            try:
+                options[key] = numeric_components(option, {})
+            except (ValueError, SyntaxError, ZeroDivisionError):
+                continue
+        parsed[field] = options
+
     results = []
     for entry in entries:
         matches = {}
@@ -296,13 +310,19 @@ def match_dropdown_values(entries, fields):
         except (ValueError, SyntaxError, ZeroDivisionError):
             results.append(matches)
             continue
-        for field, spec in fields.items():
+        for field, options in parsed.items():
+            if entry.get("field") and field != entry["field"]:
+                continue
             try:
-                match = match_choice_values(values, spec["options"], spec["decimal_places"])
+                matching = matching_choice_options(values, options)
+                precision = fields[field]["decimal_places"]
+                if not matching and precision is not None:
+                    rounded = tuple(round_choice_value(value, precision) for value in values)
+                    matching = matching_choice_options(rounded, options)
             except (ValueError, SyntaxError, ZeroDivisionError):
                 continue
-            if match and match["option"] is not None:
-                matches[field] = match["option"]
+            if matching:
+                matches[field] = matching
         results.append(matches)
     return results
 
