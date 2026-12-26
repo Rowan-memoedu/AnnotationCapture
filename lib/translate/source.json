@@ -1064,5 +1064,9 @@
     "上传暂未完成，稍后自动重试": "acdiagnostics14",
     "诊断记录等待上传": "acdiagnostics15",
     "最近上传成功": "acdiagnostics16",
-    "已开启，等待新记录": "acdiagnostics17"
+    "已开启，等待新记录": "acdiagnostics17",
+    "上一条批注": "achistory1",
+    "下一条批注": "achistory2",
+    "历史批注": "achistory3",
+    "正在读取历史批注…": "achistory4"
 }
