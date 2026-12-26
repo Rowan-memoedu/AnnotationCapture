@@ -118,7 +118,10 @@ export function annotationStyles() {
             zIndex: "10001",
             top: "12px",
             right: "12px",
-            width: "clamp(108px, 25vw, 320px)",
+            width: "max-content",
+            minWidth: "min(48vw, clamp(108px, 25vw, 320px))",
+            maxWidth: "48vw",
+            gridTemplateColumns: "minmax(0, 1fr)",
             maxHeight: "calc(100vh - 100px)",
             display: "grid",
             gap: "6px",
@@ -132,7 +135,7 @@ export function annotationStyles() {
             display: "none",
         },
         "#ac-formula-dialog:has(#ac-capture-results:not([hidden]))": {
-            paddingRight: "calc(clamp(108px, 25vw, 320px) + 24px)",
+            paddingRight: "calc(var(--ac-capture-results-width, 25vw) + 24px)",
         },
         "#ac-capture-results > div": {
             display: "grid",
@@ -170,13 +173,15 @@ export function annotationStyles() {
         ".ac-recognition-preview": {
             display: "grid",
             gap: "0.4em",
+            gridTemplateColumns: "minmax(0, 1fr)",
             minWidth: "0",
-            width: "100%",
+            maxWidth: "100%",
+            overflowX: "auto",
+            scrollbarWidth: "thin",
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
         },
         ".ac-recognition-math": {
-            maxWidth: "100%",
             backgroundColor: "currentColor",
             maskSize: "contain",
             maskRepeat: "no-repeat",
@@ -454,6 +459,7 @@ export function annotationStyles() {
             maxWidth: "70ch",
         },
         ".ac-card": {
+            minWidth: "0",
             padding: "20px",
             border: "1px solid #8994a844",
             borderRadius: "12px",
