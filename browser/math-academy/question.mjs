@@ -94,8 +94,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
     }
 
     function widgetOwned(root, widget, part) {
-        return widget?.submitButton && root.contains(widget.submitButton) && (!widget.element || root.contains(widget.element)) &&
-            (!part || !widget.question || widget.question === part);
+        return widget?.submitButton && (!part || root.contains(widget.submitButton) &&
+            (!widget.element || root.contains(widget.element)) && (!widget.question || widget.question === part));
     }
 
     if (options.keyboard) {

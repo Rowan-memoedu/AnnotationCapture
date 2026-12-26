@@ -573,6 +573,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
                     }};
                 });
                 window[globalName] = window.fixtureActivity = {step: steps[0], steps};
+                if (globalName === "studentReview") {
+                    // The widget can place its own Submit action in a page footer.
+                    document.body.append(steps[1].questionWidget.submitButton);
+                    steps[1].questionWidget.submitButton.id = "footer-submit";
+                }
             }, globalName);
             const target = await bind();
             assert.ok(target.snapshot, `${path}: ${target.error}`);
@@ -591,7 +596,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             await page.locator("#step-2 input").focus();
             await page.keyboard.press("Enter");
             assert.equal(await page.evaluate(() => gradingCalls), 0);
-            assert.equal(await page.locator("#step-2 button").evaluate(el => el === document.activeElement), true);
+            assert.equal(await page.evaluate(() => fixtureActivity.steps[1].questionWidget.submitButton === document.activeElement), true);
             await page.keyboard.press("Enter");
             assert.equal(await page.evaluate(() => gradingCalls), 1);
             await page.evaluate(() => {
