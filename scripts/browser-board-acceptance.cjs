@@ -95,7 +95,10 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
             const tools=frame.locator("#tools");
             assert.equal((await shadow(".inkEdgeTray")).shown,false);
             assert.equal(await tools.getAttribute("data-revealed"),null);
-            await page.mouse.move(b.x+100,b.y+5);
+            // Enter the new iframe before moving to its edge. The compositor
+            // can route the very first event to the previous surface.
+            await page.mouse.move(b.x+100,b.y+112);
+            await page.mouse.move(b.x+100,b.y+5,{steps:7});
             await page.waitForTimeout(200);
             assert.equal((await shadow(".inkEdgeTray")).shown,true);
             await touch("提交");
