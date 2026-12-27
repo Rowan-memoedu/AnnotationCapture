@@ -682,11 +682,43 @@ const { chromium } = require("./acceptance-chromium.cjs");
         const commit = () => review.evaluate(snapshot => academyQuestion(snapshot,
             ["o1","o2","o1"].map((value,i)=>({id:"s"+(i+1),value})),true,
             {dropdown:true,partial:true}),draft.snapshot);
+        // A bundle can leave its cursor on the graded step. Bind only the
+        // unique unlocked widget, independently of scroll position.
+        await review.evaluate(()=>{
+            const a=window.bundleActivity;
+            const stale={id:"graded",unlocked:true,question:{id:90,answer:"done"}};
+            a.steps.unshift(stale);
+            a.step=stale;
+            a.steps.push({id:"next",unlocked:false,question:{id:92}});
+        });
+        assert.deepEqual((await bind()).snapshot,draft.snapshot);
+        await review.evaluate(()=>{
+            const a=window.bundleActivity;
+            const el=document.createElement("div");
+            el.id="step-next";el.className="questionWidget";
+            el.innerHTML='<input><button class="questionWidget-submitButton" disabled>Submit</button>';
+            document.body.append(el);
+            const next=a.steps.at(-1);
+            next.unlocked=true;
+            next.ui={element:el,question:next.question,active:true,submitButton:el.querySelector("button")};
+        });
+        assert.equal((await bind()).snapshot,undefined,"two live widgets must not be guessed");
+        assert.equal((await commit()).filled,undefined,"a previously bound answer must be revalidated");
+        await review.evaluate(()=>{
+            const a=window.bundleActivity;
+            a.steps.at(-1).ui.active=false;
+        });
+        assert.deepEqual((await bind()).snapshot,draft.snapshot);
         await review.evaluate(() => { window.duplicate = {...window.bundleActivity}; });
         assert.equal((await commit()).filled, undefined);
         await review.evaluate(() => {delete window.duplicate;});
         const saved = await commit();
         assert.equal(saved.filled,3,saved.error);
+        await review.evaluate(()=>{
+            const a=window.bundleActivity;
+            a.step=a.steps[1];a.steps=[a.step];
+            document.getElementById("step-next").remove();
+        });
         assert.deepEqual((await bind()).snapshot.context.fields.map(f=>f.current),["o1","o2","o1"]);
         assert.equal(await review.evaluate(()=>window.grades),0);
         await review.evaluate(() => {window.bundleActivity.topicId=57;});

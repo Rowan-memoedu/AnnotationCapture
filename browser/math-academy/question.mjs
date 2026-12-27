@@ -62,10 +62,20 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         }
         if (candidates.size !== 1) return;
         const [activity] = candidates;
-        const step = activity.step;
+        if (activity.done) return;
+        // A scroll cursor may still point to an explanation or a graded
+        // question. Look for the unique live widget owned by this activity.
+        // An empty answer can legitimately leave its Submit button disabled.
+        const owned = activity.steps.map(step => bindStep(activity, step)).filter(Boolean);
+        const pending = owned.filter(({widget}) => !widget.answerSubmitted);
+        if (pending.length) return pending.length === 1 ? pending[0] : undefined;
+        return owned.find(({step}) => step === activity.step);
+    }
+
+    function bindStep(activity, step) {
+        if (!step?.question || step.unlocked !== true) return;
         const root = stepRoot(step, false);
-        if (!visible(root) || !root.matches(".questionWidget") || root.closest("[inert]") ||
-            !step.question || step.unlocked !== true || activity.done) return;
+        if (!visible(root) || !root.matches(".questionWidget") || root.closest("[inert]")) return;
         const buttons = [...root.querySelectorAll(".questionWidget-submitButton")].filter(visible);
         if (buttons.length !== 1) return;
         const widgets = Object.values(step).filter(value => value && value.element === root &&
