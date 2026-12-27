@@ -91,6 +91,12 @@ let preview: { content: Item[]; bounds: Bounds; at: Position } | undefined;
 type Offset = Position & { scale: number; hidden?: boolean };
 const originals = new WeakMap<Item, { key: string; source: Item }>();
 let offsets = new Map<string, Offset>();
+let pendingViewport: Map<string, Offset> | undefined;
+function applyViewport(next: Map<string, Offset>) {
+    offsets = next;
+    items = items.map(projected);
+    if ([...selected].some((i) => hidden(items[i]))) select();
+}
 let known = new Set<string>();
 function original(item: Item) {
     let entry = originals.get(item);
@@ -1107,6 +1113,10 @@ function end(commit: boolean, duration?: number) {
     snapped = undefined;
     resizing = undefined;
     polygon = [];
+    if (pendingViewport) {
+        applyViewport(pendingViewport);
+        pendingViewport = undefined;
+    }
     render();
 }
 board.addEventListener("pointerup", (event) => {
@@ -1484,6 +1494,7 @@ async function restore(
             ))
     )
         throw Error("Invalid object keys");
+    pendingViewport = undefined;
     offsets.clear();
     known = new Set(scene.keys);
     preview = undefined;
@@ -2030,11 +2041,14 @@ function connect(event: MessageEvent) {
             } else if (command === "place") await restore(value, true);
             else if (command === "cancelPlace") result = cancelPreview();
             else if (command === "viewport" && overlay && watch) {
-                if (pointer !== undefined) end(true);
-                offsets = new Map<string, Offset>(value);
-                items = items.map(projected);
-                if ([...selected].some((i) => hidden(items[i]))) select();
-                render();
+                // A scroll or the previous stroke's anchor can arrive while
+                // drawing. Reproject once after the gesture, never end it here.
+                const next = new Map<string, Offset>(value);
+                if (pointer !== undefined) pendingViewport = next;
+                else {
+                    applyViewport(next);
+                    render();
+                }
             } else if (command === "selectionActions" && overlay) {
                 selectionActions = value || undefined;
                 refreshSelectionActions();

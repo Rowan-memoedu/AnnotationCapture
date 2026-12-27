@@ -4,6 +4,16 @@ import {fingerprint,mergeDraft,record} from "./board-store.mjs";
 import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
 
 const hostFile = "host.js";
+// After an update, existing Academy tabs have lost their isolated world.
+// Reinstall the dock and its pen together without navigating the page.
+export function restoreAcademyDock(tab) {
+    if (!siteAdapter(tab?.url) || tab.id === undefined) return;
+    const xp = chrome.runtime.getManifest().content_scripts.find(script =>
+        script.js.includes("math-academy/daily-xp.js"));
+    return chrome.scripting.executeScript({
+        target: {tabId:tab.id}, files:[...xp.js,hostFile],
+    });
+}
 function checkedTab(sender) {
     if (!sender.tab || !sender.documentId || sender.frameId!==0 || !/^https?:\/\//.test(sender.url))
         throw Error("请在普通网页中开启白板");

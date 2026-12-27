@@ -167,7 +167,9 @@ button.inkEdgeTab::after {
     box-shadow: 0 0 0 1px #ffffffbf;
 }
 button.inkEdgeTab:focus-visible { outline: 2px solid #1173bb; }
-button.inkEdgeTab[aria-expanded=true] { opacity: 0; pointer-events: none; }
+/* Keep the hit target under a stationary pointer. Removing it on entry
+   immediately fires pointerleave and can close the tray before the next move. */
+button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
 .inkEdgeTray :is(button,select,input,textarea):focus-visible { outline: 2px solid #0d78c1; outline-offset: 1px; }
 @media (pointer:coarse) {
     button.inkEdgeTab { height: 28px; width: 84px; }

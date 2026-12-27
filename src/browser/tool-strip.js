@@ -9,8 +9,9 @@ import {captureResultSlot} from "../renderer/annotation/captureResult";
 // own source and answer mapping even after another recognition has completed.
 export function resultRack(container,english=false) {
     const rack=document.createElement("aside");
+    const refresh=new WeakMap();
     const translate=text=>english?({"复制":"Copy","复制全部":"Copy all","填入":"Fill","填入答题框，不提交答案":"Fill without submitting",
-        "已复制到剪贴板":"Copied","复制失败":"Copy failed"}[text]||text):text;
+        "已复制到剪贴板":"Copied","复制失败":"Copy failed","编辑":"Edit","写回":"Insert","移除":"Dismiss"}[text]||text):text;
     rack.className="inkResults";
     rack.setAttribute("aria-label",english?"Recognition results":"识别结果");
     rack.setAttribute("aria-live","polite");
@@ -20,20 +21,25 @@ export function resultRack(container,english=false) {
         const slot=document.createElement("div");
         const label=document.createElement("span");
         label.textContent=text;
-        captureResultSlot(slot,preview||label,parts,index=>navigator.clipboard.writeText(
+        const relabel=captureResultSlot(slot,preview||label,parts,index=>navigator.clipboard.writeText(
             index===undefined?text:parts[index]),fill,translate);
         const actions=document.createElement("div");
         actions.className="inkPinActions";
         const add=(title,run)=>{
             const b=document.createElement("button");
             b.type="button";
-            b.textContent=title;
+            b.dataset.label=title;
+            b.textContent=translate(title);
             b.addEventListener("click",e=>{if(e.isTrusted) run();});
             actions.append(b);
         };
-        if(edit) add(english?"Edit":"编辑",edit);
-        if(insert) add(english?"Insert":"写回",insert);
-        add(english?"Dismiss":"移除",()=>slot.remove());
+        if(edit) add("编辑",edit);
+        if(insert) add("写回",insert);
+        add("移除",()=>slot.remove());
+        refresh.set(slot,()=>{
+            relabel();
+            for(const button of actions.children) button.textContent=translate(button.dataset.label);
+        });
         slot.append(actions);
         rack.prepend(slot);
         rack.scrollTop=0;
@@ -41,6 +47,7 @@ export function resultRack(container,english=false) {
     return {pin,clear:()=>rack.replaceChildren(),rack,setEnglish(value){
         english=value;
         rack.setAttribute("aria-label",english?"Recognition results":"识别结果");
+        for(const slot of rack.children) refresh.get(slot)?.();
     }};
 }
 
