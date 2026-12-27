@@ -126,6 +126,10 @@ export function mathAcademyResults(sources: readonly string[]) {
 
 /** The transcription service can return several separately delimited expressions. */
 export function mathAcademyRecognition(source: string) {
+    return mathAcademyRecognitionParts(source).text;
+}
+
+export function mathAcademyRecognitionParts(source: string) {
     const value = normalizeLatex(source);
     const display =
         /^\\begin\{(gathered|gather\*?|aligned|align\*?)\}([\s\S]*?)\\end\{\1\}$/.exec(
@@ -137,5 +141,5 @@ export function mathAcademyRecognition(source: string) {
                   .split(/\\\\(?:\s*\[[\d.]+(?:pt|em|ex)\])?/)
                   .map((row) => row.replace(/&/g, "").trim())
             : value.split(/\\\]\s*\\\[|\\\)\s*\\\(/);
-    return mathAcademyResults(parts).text;
+    return mathAcademyResults(parts);
 }

@@ -6,7 +6,6 @@ import {
     inkBounds,
     inkCropPadding,
     type OutputFormat,
-    outputFormatLabels,
     outputFormats,
     type PixelRect,
     type PublicConfig,
@@ -21,6 +20,8 @@ import { invoke } from "../../../lib/annotationIpc";
 import { t } from "../../../lib/translate/translate";
 import { installArchiveHistory } from "./archiveHistory";
 import { encodeCanvasPng } from "./canvasPng";
+import { captureResultSlot } from "./captureResult";
+import { bindDefaultFormat, formatLabel } from "./recognitionControls";
 import { recognitionPreview } from "./recognitionPreview";
 import { annotationStyles } from "./styles";
 
@@ -184,63 +185,22 @@ export function installCompletion(
             return;
         }
         const { latex: text, displayParts } = result;
-        const copyLabel = t("复制");
-        const parts = formulaTextParts(result);
-        const separate = result.academyFormat && parts.length > 1;
-        const copyButton = ele("button")
-            .class("ac-button", "ac-capture-result")
-            .attr({ type: "button" })
-            .add(
-                recognitionPreview(
-                    displayParts ?? [{ text }],
-                    toolConfig()?.formulaFont,
-                ),
-            )
-            .addInto(slot);
-        function copyAction(target: HTMLButtonElement, index?: number) {
-            const label =
-                separate && index === undefined ? t("复制全部") : copyLabel;
-            target.title = label;
-            return async () => {
-                target.disabled = true;
-                target.dataset.copy = "";
-                target.title = label;
-                try {
-                    await invoke("copyCaptureFormulaResult", id, index);
-                    target.title = t("已复制到剪贴板");
-                    target.dataset.copy = "success";
-                } catch {
-                    target.title = t("复制失败");
-                    target.dataset.copy = "error";
-                } finally {
-                    target.disabled = false;
-                }
-            };
-        }
-        copyButton.on("click", copyAction(copyButton.el));
-        if (result.canFill) {
-            button(t("填入"))
-                .class("ac-button", "ac-primary", "ac-fill-result")
-                .attr({ type: "button", title: t("填入答题框，不提交答案") })
-                .on("click", () => {
-                    if (fillFromSelection) fillFromSelection(id);
-                    else void finish(false, undefined, id);
-                })
-                .addInto(slot);
-        }
-        if (separate) {
-            const actions = view()
-                .class("ac-result-part-actions")
-                .addInto(slot);
-            parts.forEach((_, index) => {
-                const part = ele("button")
-                    .class("ac-button", "ac-copy-result-part")
-                    .attr({ type: "button" })
-                    .add(`${copyLabel} ${index + 1}`)
-                    .addInto(actions);
-                part.on("click", copyAction(part.el, index));
-            });
-        }
+        captureResultSlot(
+            slot.el,
+            recognitionPreview(
+                displayParts ?? [{ text }],
+                toolConfig()?.formulaFont,
+            ).el,
+            result.academyFormat ? formulaTextParts(result) : [text],
+            (index) => invoke("copyCaptureFormulaResult", id, index),
+            result.canFill
+                ? () => {
+                      if (fillFromSelection) fillFromSelection(id);
+                      else void finish(false, undefined, id);
+                  }
+                : undefined,
+            t,
+        );
         slot.el.hidden = false;
         results.el.hidden = false;
     }
@@ -639,16 +599,7 @@ export function installCompletion(
                     (forSubmit ? webAnswerModes : outputFormats).map((format) =>
                         ele("option")
                             .attr({ value: format })
-                            .add(
-                                t(
-                                    forSubmit && format === "latex"
-                                        ? "普通数学公式"
-                                        : forSubmit &&
-                                            format === "calculatorCas"
-                                          ? "CAS 化简"
-                                          : outputFormatLabels[format],
-                                ),
-                            ),
+                            .add(t(formatLabel(format, forSubmit))),
                     ),
                 );
             outputFormat.el.value = config?.outputFormat ?? "latex";
@@ -900,35 +851,16 @@ function recognitionFormatControls(
     const saveDefault = button(t("保存为默认"))
         .class("ac-button")
         .attr({ id: "ac-save-output-format", disabled: true })
-        .style({ flexShrink: "0", minHeight: "44px", whiteSpace: "nowrap" })
-        .on("click", async () => {
-            if (saveDefault.el.disabled) return;
-            const format = outputFormat.el.value as OutputFormat;
-            saveDefault.el.disabled = true;
-            saveDefault.el.setAttribute("aria-busy", "true");
-            status.el.textContent = "";
-            status.el.classList.remove("ac-error");
-            try {
-                const saved = await invoke("configureTools", {
-                    outputFormat: format,
-                });
-                savedFormat = saved.outputFormat;
-                status.el.textContent = t("默认设置已保存");
-            } catch (error) {
-                status.el.textContent = String(error);
-                status.el.classList.add("ac-error");
-            } finally {
-                saveDefault.el.removeAttribute("aria-busy");
-                saveDefault.el.disabled = outputFormat.el.value === savedFormat;
-            }
-        });
-    outputFormat.on("change", () => {
-        saveDefault.el.disabled =
-            saveDefault.el.hasAttribute("aria-busy") ||
-            outputFormat.el.value === savedFormat;
-        status.el.textContent = "";
-        status.el.classList.remove("ac-error");
-    });
+        .style({ flexShrink: "0", minHeight: "44px", whiteSpace: "nowrap" });
+    bindDefaultFormat(
+        outputFormat.el,
+        saveDefault.el,
+        status.el,
+        savedFormat,
+        async (outputFormat) =>
+            (await invoke("configureTools", { outputFormat })).outputFormat,
+        t,
+    );
     outputFormat.style({ minWidth: "0" });
     return view()
         .style({ maxWidth: "100%", alignItems: "center" })

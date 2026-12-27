@@ -22,7 +22,7 @@
                 right: 0;
                 top: 50%;
                 transform: translateY(-50%);
-                z-index: 100;
+                z-index: 2147483647;
                 display: flex;
                 align-items: center;
                 gap: 6px;
@@ -65,6 +65,35 @@
             output[data-change] { color: #606060; font-weight: bold; }
             output[data-change=gain] { color: green; }
             output[data-error], output[data-change=loss] { color: #b3261e; }
+            :host([data-tools]) { gap: 0; }
+            :host([data-tools]) output { margin-right: 6px; }
+            :host([data-tools]) button { height: 42px; }
+            :host([data-tools]) #board {
+                display: grid;
+                place-items: center;
+                width: 42px;
+                border-radius: 15px 0 0 15px;
+                box-shadow: 0 3px 12px #10355026;
+            }
+            #board span { width: 22px; height: 22px; mask: center / contain no-repeat; background: currentColor; }
+            :host([data-tools]:is(:hover,:focus-within)) button:not([hidden]) + #board,
+            :host([data-tools]) output:not([hidden]) ~ button:not([hidden]) + #board {
+                border-radius: 0;
+                border-left: 1px solid #ffffff42;
+            }
+            :host([data-tools]:not(:hover,:focus-within)) output[hidden] + button:not(:focus-visible) {
+                position: absolute;
+                right: 0;
+                opacity: 0;
+                pointer-events: none;
+            }
+            :host([data-tools][data-drawing]:not(:hover,:focus-within)) output[hidden] ~ #board {
+                opacity: .55;
+                width: 10px;
+                height: 40px;
+                padding: 0;
+            }
+            :host([data-drawing]:not(:hover,:focus-within)) output[hidden] ~ #board span { visibility: hidden; }
         </style>
         <output id="today" hidden aria-live="polite"></output>
         <button type="button" aria-label="Today's XP" title="Today's XP"
@@ -72,6 +101,12 @@
     `;
     const button = root.querySelector("button");
     const output = root.querySelector("output");
+    const dock = Symbol.for("annotation.whiteboard.academyDock");
+    const attach = Symbol.for("annotation.whiteboard.academyAttach");
+    // The study page owns the route-specific actions. The common host owns the
+    // drawing button and uses its own fallback on pages without an XP/Topic tool.
+    const syncDock = () => globalThis[attach]?.(host.isConnected ? {host,root,close} : null);
+    globalThis[dock] = syncDock;
 
     const cacheKey = "academyDailyXP";
     const shareCache = !chrome.extension.inIncognitoContext;
@@ -143,7 +178,7 @@
         output.removeAttribute("data-loading");
         output.removeAttribute("aria-label");
         if (returning) {
-            if (!destination) host.remove();
+            if (!destination) {host.remove();syncDock();}
             return;
         }
         button.setAttribute("aria-label", "Today's XP");
@@ -227,6 +262,7 @@
         button.hidden = !destination;
         if (!destination && !current) {
             host.remove();
+            syncDock();
             return;
         }
         button.removeAttribute("aria-expanded");
@@ -235,6 +271,7 @@
         button.title = "Return to last Topic";
         button.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" style="display:block;margin:auto" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h12a6 6 0 0 1 6 6v3" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg>';
         if (!host.isConnected) document.body.append(host);
+        syncDock();
     }
 
     function remember() {
@@ -276,6 +313,7 @@
             open(change);
             showReturn(null);
         }
+        syncDock();
     }
 
     chrome.storage.onChanged.addListener((changes, area) => {

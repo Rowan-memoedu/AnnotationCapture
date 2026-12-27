@@ -38,10 +38,12 @@ export function createEditor(mode,container,host,events) {
         if(data.change && page) journal.change(data.change);
         if(data.inkScale) journal.scale(data.inkScale);
         if(data.preferences) events.preferences(data.preferences);
+        if(typeof data.topEdge==="boolean" && !iframe.hidden) events.topEdge(data.topEdge);
         if(data.selection) {selected=!!data.selection.count;events.selection(mode,selected);}
         if(data.wheel) wheel(data.wheel,host);
         if(data.pass!==undefined) events.pass(data.pass);
         if(data.escape) events.close();
+        if(data.recognize && !iframe.hidden) events.recognize();
         if(data.placed!==undefined) events.message(data.placed?"已复制，撤销只影响当前画布":"已取消放置");
     };
     iframe.title=mode==="page"?"全界面批注":"演算白板";
@@ -49,12 +51,13 @@ export function createEditor(mode,container,host,events) {
     iframe.hidden=true;
     iframe.addEventListener("load",()=>{
         iframe.contentWindow.postMessage({type:"annotation-whiteboard:v1",ticket,watch:true,
-            overlay:mode==="page",referenceViewportWidth:656},chrome.runtime.getURL("/"),[channel.port2]);
+            overlay:mode==="page",edgeTools:"host",language:events.language(),referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
     },{once:true});
-    iframe.src=chrome.runtime.getURL("whiteboard.html")+"#"+ticket;
+    iframe.src=chrome.runtime.getURL("whiteboard.html")+"?lang="+events.language()+"#"+ticket;
     container.append(iframe);
     return {
         iframe,call,mode,reposition,
+        get page(){return page;},
         get selected(){return selected;},
         async load(key,prefs) {
             await connected;

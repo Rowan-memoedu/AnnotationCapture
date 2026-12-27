@@ -94,6 +94,12 @@ export function webAnswerImageBoxes(
     });
 }
 export const inkCropPadding = 20;
+export const submitTools = {
+    submit: ["ai_check", "提交"],
+    region: ["rect_select", "区域选择"],
+    decimal: ["number", "保留小数"],
+    settings: ["setting", "设置"],
+} as const;
 export const webAnswerModes = [
     "latex",
     "calculatorCas",

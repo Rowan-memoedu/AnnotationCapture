@@ -25,12 +25,12 @@ for (const file of execFileSync("git", ["ls-files", "--cached", "-z", "--", "bro
 const bundle = (entry, target, extra = {}) => esbuild.build({
     entryPoints: [source(entry)], outfile: path.join(out, target),
     bundle: true, format: "iife", target: "chrome106", minify: true,
-    charset: "utf8", legalComments: "eof", ...extra,
+    charset: "utf8", legalComments: "eof", loader: {".svg":"text"}, ...extra,
 });
 async function stage() {
 await bundle("src/renderer/annotation/whiteboardEditor.ts", "editor.js");
 await bundle("src/browser/host.js", "host.js", {
-    loader: {".css":"text"},
+    loader: {".css":"text", ".svg":"text"},
     plugins: [{name:"browser-calculator",setup(build) {
         build.onResolve({filter:/^\.\/calculatorEngine$/}, () => ({path:source("src/browser/engine.js")}));
     }}],

@@ -1,3 +1,5 @@
+import { edgeTray, watchInkEdges } from "../../browser/edge-tools.js";
+import "../../browser/edge-tools.css";
 import { holdToShape, recognizeHeldShape } from "./holdShape";
 import {
     type Bounds,
@@ -21,6 +23,8 @@ import {
     diamondPoints,
     shapeTitles,
 } from "./shapeTools";
+import { toolIcon } from "./toolIcons";
+import { toolStrip } from "./toolStrip";
 import "./whiteboardEditor.css";
 
 type Stroke = {
@@ -175,9 +179,10 @@ const shapeHold = holdToShape(() => {
     };
     render();
 });
-const english =
+let english =
     document.documentElement.lang === "en" ||
     new URL(location.href).searchParams.get("lang") === "en";
+const labels = new Map<HTMLButtonElement, [string, string]>();
 
 function button(
     zh: string,
@@ -187,6 +192,7 @@ function button(
 ) {
     const element = document.createElement("button");
     element.type = "button";
+    labels.set(element, [zh, en]);
     element.textContent = english ? en : zh;
     element.addEventListener("click", () => {
         if (!locked) action();
@@ -275,7 +281,7 @@ holdButton.setAttribute("aria-pressed", String(holdShapeEnabled));
 const deleteButton = button("删除所选", "Delete selection", () =>
     remove(selected),
 );
-button("清屏", "Clear", () => {
+const clearButton = button("清屏", "Clear", () => {
     if (items.length) update([]);
 });
 const color = document.createElement("input");
@@ -1720,6 +1726,133 @@ function cancelPreview() {
     selectionPort?.postMessage({ placed: false });
     return true;
 }
+function installEdges(port: MessagePort, self: boolean) {
+    document.documentElement.dataset.edges = "";
+    const pen = controls.get("pen")!;
+    const erase = controls.get("erase")!;
+    toolIcon(pen, "draw");
+    toolIcon(shapeTrigger, "shapes");
+    toolIcon(controls.get("lasso")!, "free_select");
+    toolIcon(erase, "eraser");
+    toolIcon(undoButton, "last");
+    toolIcon(redoButton, "next");
+    toolIcon(deleteButton, "delete");
+    toolIcon(clearButton, "clear");
+    toolIcon(holdButton, "shapes");
+    toolIcon(scribbleButton, "free_select");
+    toolIcon(actionSubmit, "ai_check");
+    toolIcon(actionCalculate, "formula");
+    toolIcon(actionCopy, "copy");
+    for (const shape of [
+        "line",
+        "arrow",
+        "rect",
+        "circle",
+        "polyline",
+        "polygon",
+    ] as const)
+        toolIcon(controls.get(shape)!, shape);
+    const ellipse = controls.get("ellipse")!;
+    const diamond = controls.get("diamond")!;
+    toolIcon(ellipse, "circle");
+    toolIcon(diamond, "rect");
+    ellipse.classList.add("inkEllipse");
+    diamond.classList.add("inkDiamond");
+    const strip = toolStrip(tools);
+    const penOptions = document.createElement("div");
+    const eraserOptions = document.createElement("div");
+    penOptions.append(color, width, holdButton);
+    eraserOptions.append(scribbleButton, clearButton);
+    tools.append(penOptions, eraserOptions);
+    strip.extend(pen, penOptions);
+    strip.extend(erase, eraserOptions);
+    shapeGroup.addEventListener("pointerenter", strip.hide);
+    shapeTrigger.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        strip.hide();
+        showShapes(true);
+        shapeOptions.querySelector("button")?.focus();
+    });
+    document.addEventListener(
+        "keydown",
+        (event) => {
+            if (event.key === "Escape" && strip.hide()) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                board.focus({ preventScroll: true });
+            }
+        },
+        true,
+    );
+    const bottom = edgeTray(
+        tools,
+        "bottom",
+        english ? "Drawing tools" : "展开绘图工具",
+    );
+    let top = (near: boolean) => port.postMessage({ topEdge: near });
+    if (self) {
+        const bar = document.createElement("div");
+        document.body.append(bar);
+        bar.append(actionGroup);
+        const exit = button(
+            "退出批注",
+            "Exit",
+            () => port.postMessage({ escape: true }),
+            bar,
+        );
+        toolIcon(exit, "close");
+        top = edgeTray(
+            bar,
+            "top",
+            english ? "Annotation tools" : "展开批注操作",
+        ).near;
+    }
+    watchInkEdges(bottom, top);
+}
+
+function language(value: unknown) {
+    if (value !== "zh-CN" && value !== "en") return;
+    english = value === "en";
+    document.documentElement.lang = value;
+    for (const [button, [zh, en]] of labels) {
+        const label = english ? en : zh;
+        if (button.classList.contains("inkTool")) {
+            button.title = label;
+            button.setAttribute("aria-label", label);
+        } else button.textContent = label;
+    }
+    tools.setAttribute(
+        "aria-label",
+        overlay
+            ? english
+                ? "Annotation tools"
+                : "批注工具"
+            : english
+              ? "Whiteboard tools"
+              : "白板工具",
+    );
+    board.setAttribute(
+        "aria-label",
+        overlay
+            ? english
+                ? "Page annotations"
+                : "全界面批注"
+            : english
+              ? "Whiteboard canvas"
+              : "白板画布",
+    );
+    color.setAttribute("aria-label", english ? "Ink color" : "笔色");
+    width.setAttribute("aria-label", english ? "Stroke width" : "笔宽");
+    const tab = document.querySelector<HTMLButtonElement>(
+        ".inkEdgeTab[data-edge=bottom]",
+    );
+    if (tab) {
+        tab.title = english ? "Drawing tools" : "展开绘图工具";
+        tab.setAttribute("aria-label", tab.title);
+    }
+}
+
 function connect(event: MessageEvent) {
     if (
         window.parent === window ||
@@ -1734,6 +1867,8 @@ function connect(event: MessageEvent) {
     const port = event.ports[0];
     selectionPort = port;
     watch = event.data.watch === true;
+    const floating = watch && Boolean(event.data.edgeTools);
+    if (floating) installEdges(port, event.data.edgeTools === "self");
     if (watch) {
         document.addEventListener("keydown", (event) => {
             if (
@@ -1742,6 +1877,17 @@ function connect(event: MessageEvent) {
                 event.repeat
             )
                 return;
+            if (
+                floating &&
+                (event.ctrlKey || event.metaKey) &&
+                event.shiftKey &&
+                event.code === "Enter"
+            ) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                port.postMessage({ recognize: true });
+                return;
+            }
             if (
                 event.key === "Escape" &&
                 !overlay &&
@@ -1811,6 +1957,7 @@ function connect(event: MessageEvent) {
     }
     if (event.data.overlay === true)
         enableOverlay(port, event.data.referenceViewportWidth);
+    if (floating) language(event.data.language || (english ? "en" : "zh-CN"));
     let reportGeometry = false;
     let lastReferenceWidth = 0;
     const geometry = () => {
@@ -1829,14 +1976,17 @@ function connect(event: MessageEvent) {
         const top = rect.top + board.clientTop;
         const width = board.clientWidth;
         const height = board.clientHeight;
-        // The editor toolbar stays above the canvas when the iframe scrolls.
+        // A floating tray does not change the drawable rectangle.
         port.postMessage({
             geometry: {
                 left,
                 top,
                 width,
                 height,
-                visibleTop: Math.max(top, tools.getBoundingClientRect().bottom),
+                visibleTop: Math.max(
+                    top,
+                    floating ? 0 : tools.getBoundingClientRect().bottom,
+                ),
                 visibleRight: Math.min(
                     left + width,
                     document.documentElement.clientWidth,
@@ -1856,11 +2006,25 @@ function connect(event: MessageEvent) {
             let result: unknown;
             if (command === "lock") setLocked(value === true);
             else if (command === "preferences") configure(value);
+            else if (command === "language") language(value);
             else if (command === "revision") result = revision;
             else if (command === "present") {
-                await new Promise((resolve) =>
-                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
-                );
+                // requestAnimationFrame is suspended in a background tab. A
+                // visibility change must not invalidate the restored scene.
+                if (!document.hidden)
+                    await new Promise<void>((resolve) => {
+                        function done() {
+                            document.removeEventListener(
+                                "visibilitychange",
+                                done,
+                            );
+                            resolve();
+                        }
+                        document.addEventListener("visibilitychange", done);
+                        requestAnimationFrame(() =>
+                            requestAnimationFrame(done),
+                        );
+                    });
                 sizePaper();
                 paint();
             } else if (command === "place") await restore(value, true);
@@ -1902,7 +2066,13 @@ function connect(event: MessageEvent) {
     };
     port.postMessage({
         ready: 1,
-        capabilities: ["place", "preferences", "viewport", "revision"],
+        capabilities: [
+            "place",
+            "preferences",
+            "viewport",
+            "revision",
+            "language",
+        ],
         selection: { id: selectionId, count: selected.size },
     });
 }

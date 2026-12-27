@@ -14,14 +14,15 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await options.goto("chrome-extension://gdejildelbenfhefjohighebigmnmame/options.html");
         await options.getByText("笔色",{exact:true}).waitFor({state:"attached",timeout:5000});
         assert.equal(await options.locator("#version").innerText(),"v"+require("../browser/manifest.json").version);
-        await options.close();
         const page=browser.pages()[0];
+        await page.bringToFront();
         const errors=[];
         page.on("pageerror",error=>errors.push(error.message));
         page.on("console",item=>{if(item.type()==="error") console.warn(item.text().slice(0,160));});
         await page.route("https://www.mathacademy.com/learn",route=>route.fulfill({contentType:"text/html",
-            body:'<!doctype html><style>#wrap{width:1120px;margin:auto}p{height:180px}</style><div id="wrap"><main id="content">'+
+            body:'<!doctype html><style>body{margin:0}#wrap{width:1120px;margin:auto}#header{position:fixed;top:0;height:70px;z-index:10;background:#f5f9fc}#content{margin-top:100px}p{height:180px}</style><div id="wrap"><div id="header"><div id="progressBar">Progress</div></div><main id="content">'+
                 '<div id="random"><div class="sidebarFrame"><span id="topicName">Topic</span></div></div><div><div class="exampleQuestion">'+
+                '<div id="step-q123" style="height:120px">Question <span id="answer">choose</span></div>'+
                 Array.from({length:20},(_,i)=>'<p id="para'+i+'">Question '+i+'</p>').join("")+'</div></div></main></div>'}));
         await page.goto("https://www.mathacademy.com/learn");
         await page.locator("[data-annotation-board]").waitFor({state:"attached",timeout:8000});
@@ -41,9 +42,9 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const draw=async canvas=>{
             const b=await canvas.boundingBox();
             assert.ok(b.width>280);
-            await page.mouse.move(b.x+70,b.y+76);
+            await page.mouse.move(b.x+210,b.y+141);
             await page.mouse.down();
-            await page.mouse.move(b.x+150,b.y+85,{steps:17});
+            await page.mouse.move(b.x+276,b.y+166,{steps:17});
             await page.mouse.up();
             await page.waitForTimeout(220);
         };
@@ -53,7 +54,92 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
             for(let i=0;i<data.length;i+=4) if(data[i]>data[i+1]+50 && data[i+3]>60) red++;
             return red;
         });
-        let paper=await open("paper");
+        const first=open("paper");
+        const cdp=await browser.newCDPSession(page);
+        // Select the first-run language with a real key. A closed shadow tree
+        // is deliberately inaccessible to the site.
+        for(let attempt=0;attempt<60;attempt++) {
+            const {nodes}=await cdp.send("Accessibility.getFullAXTree");
+            if(nodes.some(n=>n.role.value==="dialog" && n.name?.value.includes("Whiteboard language"))) break;
+            await page.waitForTimeout(100);
+        }
+        await page.keyboard.press("Enter");
+        let paper=await first;
+        assert.equal(await worker.evaluate(async()=> (await chrome.storage.local.get("whiteboardLanguage")).whiteboardLanguage),"zh-CN");
+        const shadow=async selector=>worker.evaluate(async selector=>{
+            const [tab]=await chrome.tabs.query({url:"https://www.mathacademy.com/*"});
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:selector=>{
+                const node=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]")).querySelector(selector);
+                if(!node) return null;
+                const rect=node.getBoundingClientRect();
+                return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,shown:node.hasAttribute("data-revealed"),
+                    hidden:node.hidden,count:node.options?.length,disabled:node.disabled,value:node.value};
+            },args:[selector]});
+            return result;
+        },selector);
+        const touch=async (name,click=false)=>{
+            const item=await shadow('[aria-label="'+name+'"]');
+            assert.ok(item && !item.hidden,name);
+            await page.mouse.move(item.x,item.y);
+            if(click) await page.mouse.click(item.x,item.y);
+            await page.waitForTimeout(195);
+        };
+        const edges=async canvas=>{
+            const b=await canvas.boundingBox();
+            const frame=await (await canvas.elementHandle()).ownerFrame();
+            const tools=frame.locator("#tools");
+            assert.equal((await shadow(".inkEdgeTray")).shown,false);
+            assert.equal(await tools.getAttribute("data-revealed"),null);
+            await page.mouse.move(b.x+100,b.y+5);
+            await page.waitForTimeout(200);
+            assert.equal((await shadow(".inkEdgeTray")).shown,true);
+            await touch("提交");
+            assert.equal(await worker.evaluate(async()=>{
+                const [tab]=await chrome.tabs.query({url:"https://www.mathacademy.com/*"});
+                const [res]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+                    const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
+                    return [...root.querySelectorAll(".inkTool")].every(b=>!b.textContent.trim() && b.getAttribute("aria-label"));
+                }});
+                return res.result;
+            }),true);
+            await page.waitForTimeout(230);
+            assert.ok((await shadow(".inkHoverLabel:not([hidden])"))?.x>0);
+            assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
+            if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
+                await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
+            await touch("识别",true);
+            assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
+            await page.keyboard.press("Home");
+            await page.keyboard.press("Escape");
+            await page.mouse.move(b.x+115,b.y+b.height-4);
+            await page.waitForTimeout(410);
+            assert.equal((await shadow(".inkEdgeTray")).shown,false);
+            assert.equal(await tools.getAttribute("data-revealed"),"");
+            await frame.getByRole("button",{name:"画笔",exact:true}).hover();
+            await frame.getByLabel("笔宽").waitFor({timeout:1800});
+            if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
+                await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"brush.png")});
+            await page.mouse.move(b.x+105,b.y+150);
+            await page.waitForTimeout(410);
+            assert.equal(await tools.getAttribute("data-revealed"),null);
+            assert.deepEqual(await canvas.boundingBox(),b);
+        };
+        assert.equal(await page.locator("#wrap > [data-ma-column]").count(),1);
+        assert.equal((await page.locator("#header").boundingBox()).width,1440);
+        assert.equal((await paper.boundingBox()).y,70);
+        await page.evaluate(()=>window.scrollTo(0,220));
+        await page.waitForTimeout(150);
+        assert.equal((await paper.boundingBox()).y,70,"sticky below the live progress header");
+        await page.evaluate(()=>window.scrollTo(0,0));
+        await edges(paper);
+        await options.locator("#language").selectOption("en");
+        await options.getByText("Ink color",{exact:true}).waitFor();
+        await page.frames().find(f=>f.url().includes("whiteboard.html")).getByRole("button",{name:"Pen",exact:true}).waitFor();
+        assert.ok(await shadow('button[aria-label="Submit"]'));
+        await options.locator("#language").selectOption("zh-CN");
+        await options.getByText("笔色",{exact:true}).waitFor();
+        await options.close();
+        await page.frames().find(f=>f.url().includes("whiteboard.html")).getByRole("button",{name:"画笔",exact:true}).waitFor();
         assert.equal(await page.locator("#random").isVisible(),false,"collapse the MA directory only");
         assert.ok(await page.locator(".exampleQuestion").evaluate(el=>el.getBoundingClientRect().right)
             <= (await paper.boundingBox()).x,"lesson is clear of the paper");
@@ -65,10 +151,14 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.waitForTimeout(140);
         assert.ok(await ink(paper)>10,"paper restored");
         const layer=await open("page");
+        await edges(layer);
         assert.equal(await page.locator("#random").isVisible(),true,"restore directory on page annotation");
         assert.equal(await layer.evaluate(n=>n.width),2880);
         await draw(layer);
         assert.ok(await ink(layer)>10,"overlay writes");
+        await page.evaluate(()=>document.querySelector("#answer").textContent="filled");
+        await page.waitForTimeout(160);
+        assert.ok(await ink(layer)>10,"the same MA question keeps ink when a dropdown label changes");
         await page.mouse.wheel(0,350);
         await page.waitForTimeout(280);
         assert.ok(await page.evaluate(()=>scrollY)>120,"wheel forwarded");
@@ -87,9 +177,20 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.locator("[data-annotation-board]").waitFor({state:"attached"});
         const edge=()=>page.locator(".questionWidget").evaluate(el=>el.getBoundingClientRect().right);
         const before=await edge();
+        const dock=page.locator("#annotationcapture-daily-xp");
+        await dock.locator("#board").waitFor({timeout:5000});
+        assert.equal(await dock.locator("button").count(),2);
+        await dock.locator("#board").click();
+        await page.locator("#wrap > [data-ma-column]").waitFor({timeout:5000});
         paper=await open("paper");
         const start=(await paper.boundingBox()).x;
         assert.ok(before>start && await edge()<=start,"review without #content moves clear of the paper");
+        await page.setViewportSize({width:718,height:722});
+        await page.locator("[data-ma-narrow]").waitFor({state:"attached",timeout:3000});
+        assert.ok((await page.locator("#wrap").boundingBox()).height <= (await paper.boundingBox()).y+1);
+        assert.ok(await edge()<=718);
+        await page.setViewportSize({width:1440,height:890});
+        await page.locator("[data-ma-column]").waitFor({state:"attached",timeout:3000});
         await open("page");
         assert.equal(await edge(),before,"review centers again in full-page mode");
         assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"0px");
