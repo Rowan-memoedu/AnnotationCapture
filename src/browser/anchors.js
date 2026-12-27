@@ -32,9 +32,19 @@ export function locate(bounds,scale,host) {
     if(nested) return {...anchor,parent:anchorOf(parent),sx:parent.scrollLeft,sy:parent.scrollTop};
     return anchor;
 }
+// MA mutates the visible dropdown label inside the step after every answer.
+// Drafts are already scoped to the task, question and attempt. An exact,
+// unique question element remains valid even for older, pre-fill quotes.
+function sameBlock(node,anchor) {
+    if(node.tagName!==anchor.tag) return false;
+    if(normalized(node)===anchor.quote) return true;
+    return node.id===anchor.id && /^step-q\d+$/.test(node.id) &&
+        /^(?:www\.)?mathacademy\.com$/.test(location.hostname) &&
+        document.querySelectorAll("#"+node.id).length===1;
+}
 function resolve(anchor) {
     const direct=anchor.id && document.getElementById(anchor.id);
-    if(direct && direct.tagName===anchor.tag && normalized(direct)===anchor.quote) return direct;
+    if(direct && sameBlock(direct,anchor)) return direct;
     if (!anchor.quote || !/^[A-Z][A-Z0-9-]*$/.test(anchor.tag)) return;
     const matches=Array.from(document.getElementsByTagName(anchor.tag)).filter(node=>
         normalized(node)===anchor.quote && node.getClientRects().length);
@@ -48,7 +58,7 @@ export function project(objects,scale,cache) {
         const wanted=anchor.block || anchor.parent;
         if(wanted) {
             let node=cache.get(key);
-            if(!node?.isConnected || normalized(node)!==wanted.quote) {
+            if(!node?.isConnected || !sameBlock(node,wanted)) {
                 const name=JSON.stringify(wanted);
                 if(!duplicate.has(name)) duplicate.set(name,resolve(wanted));
                 node=duplicate.get(name);

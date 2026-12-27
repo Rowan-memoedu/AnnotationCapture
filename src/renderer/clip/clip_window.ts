@@ -31,6 +31,7 @@ import type {
     PublicConfig,
     ToolConfigInput,
 } from "../../../lib/annotation";
+import { submitTools } from "../../../lib/annotation";
 import { invoke } from "../../../lib/annotationIpc";
 import {
     annotationFilterControls,
@@ -3655,7 +3656,7 @@ const drawMainElsx = {
     whiteboard: toolbarIcon("rect", "快速白板").attr({
         id: "ac-whiteboard",
     }),
-    submit: toolbarIcon("ai_check", "提交").attr({
+    submit: toolbarIcon(...submitTools.submit).attr({
         id: "tool_web_answer_submit",
     }),
 } as const;
@@ -3685,9 +3686,9 @@ const whiteboardModes = {
 } as const;
 
 const submitModes = {
-    region: toolbarIcon("rect_select", "区域选择"),
-    decimal: toolbarIcon("number", "保留小数"),
-    settings: toolbarIcon("setting", "设置"),
+    region: toolbarIcon(...submitTools.region),
+    decimal: toolbarIcon(...submitTools.decimal),
+    settings: toolbarIcon(...submitTools.settings),
 } as const;
 
 const drawSideFree = {

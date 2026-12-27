@@ -137,3 +137,76 @@ html[data-overlay] {
     max-width: min(40vw, 420px);
     overflow-wrap: anywhere;
 }
+
+[data-edges]:not([data-overlay]) #paper {
+    padding: 0;
+}
+[data-edges]:not([data-overlay]) #board {
+    border: none;
+    background:
+        radial-gradient(circle, #dce7ef 0.7px, transparent 1px) 10px 10px / 24px
+        24px,
+        white;
+    outline: none;
+}
+[data-edges] :is(body > .inkEdgeTab, body > .inkEdgeTray) {
+    position: fixed;
+}
+[data-edges] #tools.inkEdgeTray {
+    position: fixed;
+    inset: auto auto 10px 50%;
+    padding: 5px;
+    gap: 3px;
+    width: max-content;
+    max-width: calc(100% - 12px);
+    justify-content: center;
+    font-size: 13px;
+    z-index: 3;
+    border: 1px solid #1e476428;
+    border-radius: 15px;
+    background: rgb(255 255 255 / 97%);
+}
+[data-edges] #tools .inkShelf,
+[data-edges] #tools .whiteboardShapeOptions {
+    position: absolute;
+    inset: auto auto 100% 50%;
+    transform: translateX(-50%);
+    background: #fff;
+    border-radius: 13px;
+    border: 1px solid #1e476428;
+    box-shadow: 0 4px 18px #18334d1c;
+    padding: 6px;
+    width: max-content;
+    max-width: calc(100vw - 28px);
+}
+[data-edges] #tools .whiteboardShapeGroup {
+    position: static;
+    display: flex;
+}
+[data-edges] #tools .whiteboardShapeOptions {
+    grid-template-columns: repeat(4, auto);
+}
+[data-edges] #tools :is(.whiteboardShapeOptions, .inkShelf) button {
+    font-size: 13px;
+    border-radius: 8px;
+    border-color: transparent;
+}
+[data-edges] #tools :is(.whiteboardShapeOptions, .inkShelf) button:hover {
+    background: #edf6fc;
+}
+[data-edges] #tools button[aria-pressed="true"] {
+    color: #0a64a3;
+    background: #dcefff;
+}
+[data-edges] #tools input[type="range"] {
+    accent-color: #0a6eb4;
+}
+[data-edges] #tools button[aria-label="删除所选"]:disabled,
+[data-edges] #tools button[aria-label="Delete selection"]:disabled {
+    display: none;
+}
+@media (max-width: 300px) {
+    [data-edges] #tools .whiteboardShapeOptions {
+        grid-template-columns: repeat(2, auto);
+    }
+}

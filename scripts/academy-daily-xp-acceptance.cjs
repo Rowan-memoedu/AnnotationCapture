@@ -38,6 +38,7 @@ async function main() {
     const profile = fs.mkdtempSync(path.join(evidence, "daily-xp-"));
     const context = await chromium.launchPersistentContext(profile, {
         channel: process.env.ANNOTATION_BROWSER_CHANNEL || "msedge",
+        executablePath: process.env.ANNOTATION_TEST_BROWSER || undefined,
         headless: true,
         args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
     });
@@ -65,6 +66,15 @@ async function main() {
                 (url.pathname.match(/\/review\/?$/) ? reviewHelp : "") });
         });
         const panel = page.locator("#annotationcapture-daily-xp");
+        const mainButton = panel.locator("#board");
+        const reveal = async (target = page) => {
+            const board = target.locator("#annotationcapture-daily-xp #board");
+            await board.hover();
+        };
+        const clickXP = async () => {
+            await reveal();
+            await toggle.click();
+        };
         const toggle = page.getByRole("button", { name: "Today's XP" });
         const output = panel.locator("output");
         const check = async (text, busy = false) => {
@@ -96,7 +106,8 @@ async function main() {
         });
         assert.equal(await panel.count(), 1);
         const assertDocked = async () => {
-            const box = await toggle.boundingBox();
+            await mainButton.waitFor();
+            const box = await mainButton.boundingBox();
             assert.equal(box.x + box.width, page.viewportSize().width);
             assert.equal(box.y + box.height / 2, page.viewportSize().height / 2);
         };
@@ -107,9 +118,10 @@ async function main() {
         await page.screenshot({ path: path.join(evidence, "closed.png") });
         home = { body: points("42/30 XP") };
         const startHover = page.waitForRequest(host + "/learn");
+        await reveal();
         await toggle.hover();
         await startHover;
-        await toggle.click();
+        await clickXP();
         await check("42XP");
         assert.equal(reads, 1, "Hover and click share the same read");
         await page.screenshot({ path: path.join(evidence, "open.png") });
@@ -126,9 +138,9 @@ async function main() {
         for (const reply of [{ status: 503, body: points("3/30 XP") }, { body: points("—") },
             { body: "<div>123 XP</div>" }, { status: 302, headers: { location: "/login" } }]) {
             home = reply;
-            await toggle.click();
+            await clickXP();
             await check("0XP");
-            await toggle.click();
+            await clickXP();
             await closed();
         }
         let release;
@@ -136,26 +148,26 @@ async function main() {
         home = { body: points("1/20 XP") };
         const started = page.waitForRequest(host + "/learn");
         try {
-            await toggle.click();
+            await clickXP();
             await started;
             await check("0XP", true);
             await page.locator("#answer").click();
             await closed();
             pending = undefined;
             home = { body: points("1,203/100 XP") };
-            await toggle.click();
+            await clickXP();
             await check("1203XP");
         } finally {
             release();
         }
         await check("1203XP");
         assert.equal(reads, 8);
-        await toggle.click();
+        await clickXP();
         await page.reload();
         await toggle.waitFor();
         pending = new Promise(resolve => { release = resolve; });
         try {
-            await toggle.click();
+            await clickXP();
             await check("1203XP", true);
             await output.evaluate(el => {
                 window.firstText = el.firstChild;
@@ -166,11 +178,11 @@ async function main() {
         }
         await check("1203XP");
         assert.ok(await output.evaluate(el => el.firstChild === window.firstText), "Unchanged XP keeps its text node");
-        await toggle.click();
+        await clickXP();
         home = { body: points("1199/100 XP") };
-        await toggle.click();
+        await clickXP();
         await check("1199XP");
-        await toggle.click();
+        await clickXP();
         assert.equal(reads, 10);
         assert.deepEqual(errors, []);
         const back = page.getByRole("button", { name: "Return to last Topic" });
@@ -191,7 +203,7 @@ async function main() {
             await page.locator("#answer").fill("reading position");
             const created = context.waitForEvent("page", { timeout: 6000 });
             if (keyboard) await back.press("Enter");
-            else await back.click();
+            else { await reveal(); await back.click(); }
             const studyTab = await created;
             await studyTab.waitForURL(host + target, { timeout: 6000 });
             await studyTab.getByRole("button", { name: "Today's XP" }).waitFor();
@@ -207,7 +219,8 @@ async function main() {
                 await back.waitFor();
                 assert.equal(await toggle.count(), 0);
                 assert.equal(await back.textContent(), "");
-                const box = await back.boundingBox();
+                await mainButton.waitFor();
+                const box = await mainButton.boundingBox();
                 assert.equal(box.x + box.width, page.viewportSize().width);
                 assert.equal(await panel.count(), 1);
             }
@@ -253,7 +266,7 @@ async function main() {
         await back.waitFor();
         await page.locator("#answer").fill("notes");
         await page.evaluate(() => scrollTo(0, 170));
-        await back.click();
+        { await reveal(); await back.click(); }
         await checkActive(actual);
         assert.equal(context.pages().length, 2);
         assert.equal(studyTab.url(), actual);
@@ -271,7 +284,7 @@ async function main() {
         assert.equal(context.pages().length, 2);
         assert.equal(await page.locator("#answer").inputValue(), "notes");
         assert.equal(await page.evaluate(() => scrollY), 170);
-        await back.click();
+        { await reveal(); await back.click(); }
         await checkActive(actual);
         await page.goto(host + "/topics/80");
         await studyTab.bringToFront();
@@ -288,7 +301,8 @@ async function main() {
         assert.deepEqual(await studyTab.evaluate(() => events), [
             ["question", "onReferenceTopic", 67], ["question", "onReferenceTopic", 67],
         ]);
-        await reading.getByRole("button", { name: "Return to last Topic" }).click();
+        await reveal(reading);
+            await reading.getByRole("button", { name: "Return to last Topic" }).click();
         await checkActive(actual);
         // Keep the source association even when another study tab becomes visible.
         for (const path of ["/tasks/10/multisteps/30", "/tasks/11/tests/44/start",
@@ -298,6 +312,7 @@ async function main() {
             await page.bringToFront();
             await page.goto(host + lesson);
             await reading.bringToFront();
+            await reveal(reading);
             await reading.getByRole("button", { name: "Return to last Topic" }).click();
             await checkActive(host + path);
             assert.equal(await studyTab.locator("#answer").inputValue(), "step in progress");
@@ -312,7 +327,7 @@ async function main() {
             await page.goto(host + "/topics/21");
             await back.waitFor();
             const created = context.waitForEvent("page", { timeout: 6000 });
-            await back.click();
+            { await reveal(); await back.click(); }
             const restored = await created;
             await restored.waitForURL(host + path);
             await restored.close();
@@ -331,7 +346,7 @@ async function main() {
         }));
         await page.goto(host + lesson);
         home = { status: 503, body: "" };
-        await toggle.click();
+        await clickXP();
         await check("XP unavailable");
         assert.deepEqual(errors, []);
         console.log("Daily XP, Brush Up and return passed: tab reuse, new tabs, preserved input and scroll, history, sign-out and XP requests.");

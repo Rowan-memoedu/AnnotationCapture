@@ -142,7 +142,11 @@ export function installWhiteboard(writeQuestion,nativePort) {
             if(msg.fill) {
                 const {snapshot,fieldBoxes}=await question(sender);
                 slot.snapshot=snapshot;
-                return {ticket,context:snapshot.context,fieldBoxes};
+                return {ticket,context:snapshot.context,fieldBoxes,identity:await fingerprint(snapshot)};
+            }
+            if(site && msg.offerFill) {
+                const original=await question(sender).catch(()=>null);
+                if(original?.snapshot) return {ticket,context:original.snapshot.context,identity:await fingerprint(original.snapshot)};
             }
             return {ticket};
         }

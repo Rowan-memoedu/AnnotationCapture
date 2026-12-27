@@ -1,0 +1,104 @@
+export {toolStrip} from "../renderer/annotation/toolStrip";
+import {bindDefaultFormat,formatLabel} from "../renderer/annotation/recognitionControls";
+import {outputFormats,submitTools,webAnswerModes} from "../../lib/annotation";
+export {toolIcon} from "../renderer/annotation/toolIcons";
+export {submitTools};
+import {captureResultSlot} from "../renderer/annotation/captureResult";
+
+// Keep this separate from the transient controls. Each card closes over its
+// own source and answer mapping even after another recognition has completed.
+export function resultRack(container,english=false) {
+    const rack=document.createElement("aside");
+    const translate=text=>english?({"复制":"Copy","复制全部":"Copy all","填入":"Fill","填入答题框，不提交答案":"Fill without submitting",
+        "已复制到剪贴板":"Copied","复制失败":"Copy failed"}[text]||text):text;
+    rack.className="inkResults";
+    rack.setAttribute("aria-label",english?"Recognition results":"识别结果");
+    rack.setAttribute("aria-live","polite");
+    container.append(rack);
+    function pin({text,parts=[text],fill,edit,preview}) {
+        if(!text.trim()) return;
+        const slot=document.createElement("div");
+        const label=document.createElement("span");
+        label.textContent=text;
+        captureResultSlot(slot,preview||label,parts,index=>navigator.clipboard.writeText(
+            index===undefined?text:parts[index]),fill,translate);
+        const actions=document.createElement("div");
+        actions.className="inkPinActions";
+        const add=(title,run)=>{
+            const b=document.createElement("button");
+            b.type="button";
+            b.textContent=title;
+            b.addEventListener("click",e=>{if(e.isTrusted) run();});
+            actions.append(b);
+        };
+        if(edit) add(english?"Edit":"编辑",edit);
+        add(english?"Dismiss":"移除",()=>slot.remove());
+        slot.append(actions);
+        rack.prepend(slot);
+        rack.scrollTop=0;
+    }
+    return {pin,clear:()=>rack.replaceChildren(),rack};
+}
+
+const englishLabels=["Automatic ($ math)","Plain text","Markdown text","Inline math ($…$)","Calculator","Calculator (CAS)","Calculate (decimals)","Raw LaTeX","Math Academy","Markdown math","Mermaid"];
+export function formatChooser(pane,{preferences,save,submit=false,english=false,formats,confirm,run,cancel,report}) {
+    pane.replaceChildren();
+    const select=recognitionFormats(pane,{preferences,save,submit,english,formats});
+    const action=(title,perform)=>{
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=title;
+        button.addEventListener("click",async event=>{
+            if(!event.isTrusted || button.disabled) return;
+            button.disabled=true;
+            try {await perform();}
+            catch(error) {report(error.message);}
+            finally {button.disabled=false;}
+        });
+        pane.append(button);
+        return button;
+    };
+    action(confirm,()=>run(select.value)).className="primary";
+    if(!submit) {
+        const label=document.createElement("label");
+        const exit=document.createElement("input");
+        exit.type="checkbox";
+        exit.checked=!!preferences.exitAfterRecognition;
+        exit.addEventListener("change",async()=>{
+            exit.disabled=true;
+            try {await save({exitAfterRecognition:exit.checked});}
+            catch(error) {exit.checked=!exit.checked;report(error.message);}
+            finally {exit.disabled=false;}
+        });
+        label.append(exit,english?"Exit after recognition":"识别后自动退出");
+        pane.append(label);
+    }
+    action(english?"Back to annotation":"返回批注",cancel);
+    return select;
+}
+
+export function recognitionFormats(pane,{preferences,save,submit=false,english=false,formats=submit?webAnswerModes:outputFormats}) {
+    const select=document.createElement("select");
+    select.setAttribute("aria-label",english?"Output format":"识别类型");
+    for(const format of formats) {
+        let label=formatLabel(format,submit);
+        if(english) label=submit && format==="latex"?"Standard formula":englishLabels[outputFormats.indexOf(format)];
+        select.add(new Option(label,format));
+    }
+    const preferred=formats.includes(preferences.outputFormat)?preferences.outputFormat:"latex";
+    select.value=submit?"latex":preferred;
+    pane.append(select);
+    if(!submit) {
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=english?"Save as default":"保存为默认";
+        const status=document.createElement("output");
+        status.setAttribute("role","status");
+        pane.append(button,status);
+        bindDefaultFormat(select,button,status,preferred,async format=>{
+            await save({outputFormat:format});
+            return format;
+        },text=>english?"Default saved":text);
+    }
+    return select;
+}

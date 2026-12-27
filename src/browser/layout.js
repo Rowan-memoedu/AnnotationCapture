@@ -1,18 +1,29 @@
 export function layout(isAcademy,root,host) {
     const original=[];
-    let left=false,expand=false,manual,view;
+    let left=false,expand=false,manual,view,headerSize;
     const set=(node,key,value)=>{
         if(!node) return;
         const {style}=node;
         const previous=style.getPropertyValue(key),priority=style.getPropertyPriority(key);
         style.setProperty(key,value,"important");
+        const applied=style.getPropertyValue(key);
         original.push(()=>{
-            if(style.getPropertyValue(key)===value && style.getPropertyPriority(key)==="important")
+            if(style.getPropertyValue(key)===applied && style.getPropertyPriority(key)==="important")
                 style.setProperty(key,previous,priority);
         });
     };
     function reset() {
+        headerSize?.disconnect();
+        host.removeAttribute("data-ma-column");
+        host.removeAttribute("data-ma-narrow");
+        host.style.removeProperty("--ink-header");
         for(const restore of original.splice(0).reverse()) restore();
+    }
+    function mountAt(parent) {
+        if(host.parentNode===parent) return;
+        // Reparent without navigating the editor iframe or breaking its MessagePort.
+        if(host.isConnected && parent.moveBefore) parent.moveBefore(host,null);
+        else if(!host.isConnected) parent.append(host);
     }
     function show(mode) {
         reset();
@@ -20,19 +31,42 @@ export function layout(isAcademy,root,host) {
         root.classList.toggle("left",left);
         root.classList.toggle("pageMode",mode==="page");
         const mount=document.fullscreenElement || document.documentElement;
-        if(host.parentNode!==mount) mount.append(host);
+        const wrap=isAcademy && document.querySelector("#wrap");
+        const content=wrap && (wrap.querySelector("#content") || wrap.querySelector(":scope > #stepsFrame"));
+        const embedded=mode==="paper" && content && content.parentElement===wrap && mount.contains(wrap) &&
+            typeof wrap.moveBefore==="function" && document.documentElement.clientWidth>=760;
+        mountAt(embedded?wrap:mount);
         if(mode!=="paper") return;
         const w=document.documentElement.clientWidth;
-        const max=Math.max(280,w-(isAcademy?580:220));
-        const width=Math.min(w,max,Math.max(300,Math.round(manual || w*.30)));
+        const max=Math.max(280,w-(isAcademy?Math.min(776,w*.67):220));
+        const width=Math.min(w,Math.floor(max),Math.max(300,Math.round(manual || w*(isAcademy ? .39 : .34))));
         root.style.setProperty("--width",width+"px");
-        if(!isAcademy) return;
-        const wrap=document.querySelector("#wrap");
-        // Reviews center their question directly inside #wrap > #stepsFrame.
-        // Lessons have a separate #content with a navigation column.
-        const content=wrap?.querySelector("#content") || wrap?.querySelector(":scope > #stepsFrame");
-        if(!content || w<900) return;
-        const available=w-width-12;
+        if(!content) return;
+        if(w<760) {
+            host.setAttribute("data-ma-narrow","");
+            set(wrap,"box-sizing","border-box");
+            set(wrap,"width","100%");
+            set(wrap,"min-width","0px");
+            set(wrap,"height","54dvh");
+            set(wrap,"overflow","auto");
+            set(content,"max-width","100%");
+            set(content,"min-width","0px");
+            set(content,"box-sizing","border-box");
+            for(const block of content.querySelectorAll(":scope > :has(.questionWidget),.questionWidget,.stepContent")) {
+                set(block,"max-width","100%");
+                set(block,"box-sizing","border-box");
+            }
+            return;
+        }
+        const available=w-width;
+        const header=wrap.querySelector(":scope > #header") || document.getElementById("progressBar")?.closest("header");
+        const fixed=header && getComputedStyle(header).position==="fixed";
+        const measure=()=>host.style.setProperty("--ink-header",Math.max(0,Math.round(header?.getBoundingClientRect().height||0))+"px");
+        if(header) {
+            measure();
+            headerSize=new ResizeObserver(measure);
+            headerSize.observe(header);
+        }
         // MA's generated column IDs vary between topics. Match the column by
         // ownership of the topic navigation, never by width or generated ID.
         const directory=Array.from(content.children).find(column=>
@@ -52,6 +86,35 @@ export function layout(isAcademy,root,host) {
             for(const menu of content.querySelectorAll("#lessonMenu,#topicMenu,#stepsMenu,#tableOfContents,#lessonNavigation,#lessonOutline,#stepList,#topicNavigation,.lessonMenu,.tableOfContents,.topicMenu")) {
                 if(!menu.querySelector(".questionWidget")) set(menu,"display","none");
             }
+        }
+        if(embedded) {
+            // Keep the site's real progress controls above both columns. Only the
+            // reading column narrows. No cloned task state or nested page scroller.
+            host.setAttribute("data-ma-column",header && !fixed?"flow":"fixed");
+            set(wrap,"display","grid");
+            set(wrap,"box-sizing","border-box");
+            set(wrap,"width","100%");
+            set(wrap,"max-width","100%");
+            set(wrap,"min-width","0px");
+            set(wrap,"padding-right","0px");
+            set(wrap,"grid-template-columns","minmax(0, 1fr) "+width+"px");
+            set(wrap,"column-gap","18px");
+            if(header) {
+                set(header,"grid-column","1 / -1");
+                set(header,"width","100%");
+                set(header,"box-sizing","border-box");
+                if(fixed) set(header,"left","0px");
+            }
+            set(content,"grid-column","1");
+            set(content,"grid-row",header && !fixed?"2":"1");
+            set(content,"max-width","100%");
+            set(content,"min-width","0px");
+            set(content,"box-sizing","border-box");
+            for(const block of content.querySelectorAll(":scope > :has(.questionWidget),.lessonContent,#lessonContent,#lessonFrame,#topicFrame,.questionWidget,.stepContent")) {
+                set(block,"max-width","100%");
+                set(block,"box-sizing","border-box");
+            }
+            return;
         }
         const margin = Math.max(0,Math.floor((available-wrap.getBoundingClientRect().width)/2));
         set(wrap,"margin-left",margin+"px");

@@ -4,7 +4,8 @@ const elem=id=>document.getElementById(id);
 async function request(action,props={}) {
     const reply=await chrome.runtime.sendMessage({scope:"whiteboard",action,...props});
     if(reply?.error) throw Error(reply.error);
-    return reply?.result;
+    if(!reply || (action==="status" && !reply.result)) throw Error("扩展已更新，请重新加载扩展后打开设置");
+    return reply.result;
 }
 const info=message=>{elem("notice").textContent=message;};
 const showError=error=>info(error.message);
@@ -92,11 +93,12 @@ async function desktopStatus() {
 void desktopStatus();
 chrome.storage.onChanged.addListener(()=>void desktopStatus());
 elem("desktop").onclick=()=>request("desktop").then(()=>info("下次桌面连接时将打开设置，最长约 30 秒"),showError);
-chrome.commands.getAll().then(list=>{
+if(!chrome.commands?.getAll) elem("shortcut").textContent="请重新加载扩展以启用快捷键";
+else chrome.commands.getAll().then(list=>{
     const key=list.find(c=>c.name==="annotate-page")?.shortcut;
     const alternate=list.find(c=>c.name==="annotate-alternate")?.shortcut;
     elem("shortcut").textContent=key?"全界面批注 · "+key:alternate?"Alt+W 未分配，使用备用键 "+alternate:"Math Academy 页面可按 Alt+Shift+W，其他站点请使用扩展按钮或设置快捷键";
-});
+}).catch(showError);
 
 try {
     const { academyFocusMode } = await chrome.storage.local.get({ academyFocusMode: true });
