@@ -90,7 +90,7 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const touch=async (name,click=false)=>{
             const item=await shadow('[aria-label="'+name+'"]');
             assert.ok(item && !item.hidden,name);
-            await page.mouse.move(item.x,item.y);
+            await page.mouse.move(item.x,item.y,{steps:6});
             if(click) await page.mouse.click(item.x,item.y);
             await page.waitForTimeout(195);
         };
@@ -115,8 +115,16 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
                 }});
                 return res.result;
             }),true);
-            await page.waitForTimeout(230);
-            assert.ok((await shadow(".inkHoverLabel:not([hidden])"))?.x>0);
+            let hint;
+            for(let i=0;i<16&&!hint;i++) {
+                await page.waitForTimeout(100);
+                hint=await shadow(".inkHoverLabel:not([hidden])");
+            }
+            if(!hint && process.env.ANNOTATION_EVIDENCE) {
+                await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"hover-failure.png")});
+                console.log("missed hint",await shadow(".inkEdgeTray"),await shadow('[aria-label="提交"]'),await shadow(".inkTool:hover"));
+            }
+            assert.ok(hint?.x>0,"hovering the icon should display its label");
             assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
             if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
                 await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
@@ -259,6 +267,22 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await open("page");
         assert.equal(await edge(),before,"review centers again in full-page mode");
         assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"0px");
+        await page.keyboard.press("Escape");
+        await page.evaluate(()=>{
+            window.scrollTo(0,0);
+            for(const [height,parent] of [[51,document.body],[46,document.getElementById("wrap")]]) {
+                const layer=document.createElement("div");
+                layer.style.cssText="position:fixed;left:0;top:0;z-index:10;width:100%;height:"+height+"px";
+                parent.prepend(layer);
+            }
+        });
+        const dashboard=await open("paper");
+        const bounds=await dashboard.boundingBox();
+        assert.equal(bounds.y,51,"navigation background must not cover the top tools");
+        await page.mouse.move(bounds.x+125,bounds.y+100);
+        await page.mouse.move(bounds.x+125,bounds.y+6,{steps:8});
+        await page.waitForTimeout(250);
+        assert.equal((await shadow(".inkEdgeTray")).shown,true);
         await page.keyboard.press("Escape");
         await page.evaluate(()=>{document.body.dataset.preserved="learner";});
         // An unpacked command-line-only install disappears on runtime.reload.

@@ -62,11 +62,21 @@ export function layout(isAcademy,root,host) {
         const available=w<760?w:w-width;
         const header=wrap.querySelector(":scope > #header") || document.getElementById("progressBar")?.closest("header");
         const fixed=header && getComputedStyle(header).position==="fixed";
-        const measure=()=>host.style.setProperty("--ink-header",Math.max(0,Math.round(header?.getBoundingClientRect().height||0))+"px");
-        if(header) {
+        // The learning dashboard draws two overlapping, fixed navigation
+        // layers with generated IDs. Measure their bottom edge, not their sum.
+        const banners=[...new Set([.25,.5,.9].flatMap(x=>document.elementsFromPoint(w*x,16)))]
+            .filter(el=>{
+                if(el===host || getComputedStyle(el).position!=="fixed") return false;
+                const rect=el.getBoundingClientRect();
+                return rect.width>=w/2 && rect.top<=16 && rect.bottom<innerHeight/3;
+            });
+        const measure=()=>host.style.setProperty("--ink-header",Math.ceil(Math.max(
+            header?.getBoundingClientRect().height||0,...banners.map(el=>el.getBoundingClientRect().bottom)
+        ))+"px");
+        if(header || banners.length) {
             measure();
             headerSize=new ResizeObserver(measure);
-            headerSize.observe(header);
+            for(const el of new Set([header,...banners])) if(el) headerSize.observe(el);
         }
         // MA's generated column IDs vary between topics. Match the column by
         // ownership of the topic navigation, never by width or generated ID.
