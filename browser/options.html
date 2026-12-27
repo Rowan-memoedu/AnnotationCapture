@@ -3,13 +3,40 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Math Academy 扩展设置</title>
+    <title>白板与网页填答设置</title>
     <link rel="stylesheet" href="options.css">
     <script type="module" src="options.mjs"></script>
 </head>
 <body>
     <main>
-        <h1>Math Academy 扩展设置</h1>
+        <h1>白板与网页填答 <small id="version"></small></h1>
+        <section id="site" hidden>
+            <h2>当前网站</h2>
+            <p id="origin"></p>
+            <button id="remember">记住此网站</button>
+            <button id="forget">取消常驻</button>
+        </section>
+        <section>
+            <h2>白板账号</h2>
+            <p id="identity" role="status"></p>
+            <p><a href="https://memoedu.github.io/GraspMemoEdu-Pages/?whiteboard=connect" target="_blank" rel="noopener">用 GraspMemoEdu 登录</a></p>
+            <form id="account">
+                <input id="code" type="password" placeholder="批注邀请码" aria-label="批注邀请码" autocomplete="off">
+                <button type="submit">登录</button>
+                <button id="logout" type="button">退出</button>
+            </form>
+            <details><summary>从本机邀请码文件登录</summary>
+                <input id="invitation" type="file" accept="application/json">
+            </details>
+            <p id="notice" role="status"></p>
+        </section>
+        <section>
+            <h2>书写和识别</h2>
+            <div id="prefs"></div>
+            <p>笔迹仅保存在当前浏览器。识别只发送所选内容和填答所需的题面。扩展不会触发网站判题。</p>
+            <p id="shortcut"></p>
+        </section>
+        <h2>Math Academy</h2>
         <label class="option">
             <span>
                 <strong>专注模式</strong>

@@ -6,13 +6,24 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { academyQuestion } from "../browser/math-academy/question.mjs";
 import { siteAdapter, siteMatches } from "../browser/sites.mjs";
+import { mergeDraft } from "../browser/board-store.mjs";
 
 const manifest = JSON.parse(
     readFileSync(new URL("../browser/manifest.json", import.meta.url)),
 );
 
+test("revision guarded local autosave never overwrites a newer tab or an unknown scene", () => {
+    const first = mergeDraft(undefined,{expected:0, keys:["a"],added:[{key:"a",item:{kind:"pen"}}]});
+    assert.throws(()=>mergeDraft(first,{expected:0,keys:[],added:[]}),/标签页/);
+    assert.throws(()=>mergeDraft({...first,version:2},{expected:1,keys:[],added:[]}),/新版/);
+    assert.throws(()=>mergeDraft(first,{expected:1,keys:["b"],added:[]}),/不一致/);
+    const second=mergeDraft(first,{expected:1,keys:["b","a"],added:[{key:"b",item:{kind:"text"}}]});
+    assert.deepEqual(second.objects.map(row=>row.item.kind),["text","pen"]);
+    assert.equal(mergeDraft(second,{expected:2,keys:[],added:[]}).objects.length,0);
+});
+
 test("the site registry uses exactly the hosts granted by the shared manifest", () => {
-    assert.deepEqual([...siteMatches, graspRoot + "*"].toSorted(), manifest.host_permissions.toSorted());
+    assert.deepEqual([...siteMatches, graspRoot + "*", "https://124.221.144.155/*"].toSorted(), manifest.host_permissions.toSorted());
     assert.deepEqual(manifest.content_scripts[0].matches.toSorted(),
         siteMatches.map(match => match.replace(/\*$/, "tasks/*")).toSorted());
     for (const url of [

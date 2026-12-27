@@ -29,6 +29,7 @@ type Stroke = {
     width: number;
     points: PressurePoint[];
     pressure?: true;
+    sensitivity?: number;
 };
 type Label = {
     kind: "text";
@@ -69,6 +70,62 @@ let measuredItems: Item[] | undefined;
 let selected = new Set<number>();
 let selectionId = 0;
 let selectionPort: MessagePort | undefined;
+let watch = false;
+let revision = 0;
+let pressureEnabled = true;
+let pressureSensitivity = 50;
+let lassoRule: "intersect" | "contain" = "intersect";
+let preview: { content: Item[]; bounds: Bounds; at: Position } | undefined;
+// Keep original points immutable while the host scrolls or reflows. Undo entries
+// share the same original objects and are projected onto the current viewport.
+type Offset = Position & { scale: number; hidden?: boolean };
+const originals = new WeakMap<Item, { key: string; source: Item }>();
+let offsets = new Map<string, Offset>();
+let known = new Set<string>();
+function original(item: Item) {
+    let entry = originals.get(item);
+    if (!entry) {
+        entry = { key: crypto.randomUUID(), source: item };
+        originals.set(item, entry);
+    }
+    return entry;
+}
+function hidden(item: Item) {
+    const entry = originals.get(item);
+    return !!entry && !!offsets.get(entry.key)?.hidden;
+}
+function projected(item: Item) {
+    const entry = original(item);
+    const offset = offsets.get(entry.key);
+    if (!offset || offset.hidden) return entry.source;
+    const base =
+        offset.scale === 1
+            ? entry.source
+            : scaled(entry.source, {
+                  anchor: { x: 0, y: 0 },
+                  factor: offset.scale,
+              });
+    const result = moved(base, offset);
+    originals.set(result, entry);
+    return result;
+}
+function changed() {
+    revision++;
+    if (!watch) return;
+    const entries = items.map(original);
+    const keys = entries.map((entry) => entry.key);
+    const scale =
+        sceneSize.width / Math.max(1, board.getBoundingClientRect().width);
+    const added = entries
+        .filter((entry) => !known.has(entry.key))
+        .map(({ key, source }) => ({
+            key,
+            item: source,
+            bounds: itemGeometry(source).bounds,
+        }));
+    known = new Set(keys);
+    selectionPort?.postMessage({ change: { revision, keys, added, scale } });
+}
 let selectionActions:
     | {
           submit: boolean;
@@ -198,11 +255,13 @@ const undoButton = button("撤销", "Undo", () => history(undo, redo));
 const redoButton = button("重做", "Redo", () => history(redo, undo));
 const scribbleButton = button("涂抹删除", "Scribble to erase", () => {
     scribbleEnabled = !scribbleEnabled;
+    preferencesChanged({ scribbleEnabled });
     scribbleButton.setAttribute("aria-pressed", String(scribbleEnabled));
 });
 scribbleButton.setAttribute("aria-pressed", String(scribbleEnabled));
 const holdButton = button("长按规整形状", "Hold to snap shapes", () => {
     holdShapeEnabled = !holdShapeEnabled;
+    preferencesChanged({ holdShapeEnabled });
     holdButton.setAttribute("aria-pressed", String(holdShapeEnabled));
 });
 holdButton.setAttribute("aria-pressed", String(holdShapeEnabled));
@@ -223,6 +282,39 @@ width.max = "16";
 width.value = "3";
 width.setAttribute("aria-label", english ? "Stroke width" : "笔宽");
 tools.append(color, width);
+function preferencesChanged(preferences: Record<string, unknown>) {
+    if (watch) selectionPort?.postMessage({ preferences });
+}
+color.addEventListener("change", () =>
+    preferencesChanged({ penColor: color.value }),
+);
+width.addEventListener("change", () =>
+    preferencesChanged({ penWidth: Number(width.value) }),
+);
+function configure(prefs: Record<string, unknown>) {
+    if (
+        typeof prefs.penColor === "string" &&
+        /^#[0-9a-f]{6}$/i.test(prefs.penColor)
+    )
+        color.value = prefs.penColor;
+    if (typeof prefs.penWidth === "number")
+        width.value = String(prefs.penWidth);
+    if (typeof prefs.scribbleEnabled === "boolean")
+        scribbleEnabled = prefs.scribbleEnabled;
+    if (typeof prefs.holdShapeEnabled === "boolean")
+        holdShapeEnabled = prefs.holdShapeEnabled;
+    if (typeof prefs.pressureEnabled === "boolean")
+        pressureEnabled = prefs.pressureEnabled;
+    if (typeof prefs.pressureSensitivity === "number")
+        pressureSensitivity = Math.max(
+            0,
+            Math.min(100, prefs.pressureSensitivity),
+        );
+    if (prefs.lassoRule === "intersect" || prefs.lassoRule === "contain")
+        lassoRule = prefs.lassoRule;
+    scribbleButton.setAttribute("aria-pressed", String(scribbleEnabled));
+    holdButton.setAttribute("aria-pressed", String(holdShapeEnabled));
+}
 if (window.parent === window) {
     const text = document.createElement("input");
     text.type = "text";
@@ -307,6 +399,7 @@ function update(next: Item[], nextSelection?: Set<number>) {
     redo.length = 0;
     items = next;
     select(nextSelection);
+    changed();
     render();
 }
 
@@ -314,8 +407,9 @@ function history(from: Item[][], to: Item[][]) {
     const next = from.pop();
     if (next) {
         to.push(items);
-        items = next;
+        items = watch && overlay ? next.map(projected) : next;
         select();
+        changed();
         render();
     }
 }
@@ -330,7 +424,7 @@ function itemPath(item: Stroke) {
             version: 1,
             points: item.points,
             width: item.width,
-            sensitivity: 50,
+            sensitivity: item.sensitivity ?? 50,
         });
     const path = new Path2D();
     const [first] = item.points;
@@ -460,6 +554,17 @@ function paint(guides = true) {
         context.fillRect(0, 0, sceneSize.width, sceneSize.height);
     }
     items.forEach((item, index) => {
+        if (hidden(item)) return;
+        if (watch && overlay) {
+            const { left, right, top, bottom } = itemGeometry(item).bounds;
+            if (
+                left > sceneSize.width + 16 ||
+                top > sceneSize.height + 16 ||
+                right < -16 ||
+                bottom < -16
+            )
+                return;
+        }
         const active = guides && selected.has(index);
         context.save();
         if (active && movement) context.translate(movement.x, movement.y);
@@ -467,6 +572,18 @@ function paint(guides = true) {
         context.restore();
     });
     if (!guides) return;
+    if (preview) {
+        const delta = pasteTranslation(preview.bounds, preview.at, {
+            left: 0,
+            top: 0,
+            right: sceneSize.width,
+            bottom: sceneSize.height,
+        });
+        context.save();
+        context.globalAlpha = 0.55;
+        for (const item of preview.content) draw(moved(item, delta), true);
+        context.restore();
+    }
     if (selected.size && !polygon.length) paintSelection();
     if (vertices.length && (tool === "polyline" || tool === "polygon"))
         draw({
@@ -651,11 +768,17 @@ function matching(
     const area = boundsOf(boundary);
     const result = new Set<number>();
     for (const index of candidates) {
+        if (hidden(items[index])) continue;
         const geometry = itemGeometry(items[index]);
         if (
             overlaps(area, geometry.bounds) &&
-            (polylineMatchesLasso(geometry.points, boundary, "intersect") ||
+            (polylineMatchesLasso(
+                geometry.points,
+                boundary,
+                tool === "lasso" ? lassoRule : "intersect",
+            ) ||
                 (items[index].kind === "image" &&
+                    (tool !== "lasso" || lassoRule === "intersect") &&
                     polylineMatchesLasso(
                         boundary,
                         geometry.points,
@@ -680,7 +803,10 @@ function moved(item: Item, { x, y }: Position): Item {
     };
 }
 
-function scaled(item: Item, { anchor, factor }: Resize): Item {
+function scaled(
+    item: Item,
+    { anchor, factor }: Pick<Resize, "anchor" | "factor">,
+): Item {
     const x = (value: number) => anchor.x + (value - anchor.x) * factor;
     const y = (value: number) => anchor.y + (value - anchor.y) * factor;
     if (item.kind === "image")
@@ -764,6 +890,14 @@ function paintSelection() {
 board.addEventListener("pointerdown", (event) => {
     if (locked || pointer !== undefined || event.button !== 0) return;
     board.focus({ preventScroll: true });
+    if (preview) {
+        const [x, y] = point(event);
+        const { content, bounds } = preview;
+        preview = undefined;
+        pasteItems(content, bounds, { x, y });
+        selectionPort?.postMessage({ placed: true });
+        return;
+    }
     if (tool === "polyline" || tool === "polygon") {
         if (vertices.length < 128 && event.detail <= 1)
             vertices.push(point(event));
@@ -813,7 +947,11 @@ board.addEventListener("pointerdown", (event) => {
             color: color.value,
             points: [p],
             ...(tool === "pen" &&
-                event.pointerType === "pen" && { pressure: true as const }),
+                pressureEnabled &&
+                event.pointerType === "pen" && {
+                    pressure: true as const,
+                    sensitivity: pressureSensitivity,
+                }),
         };
     if (
         tool === "pen" &&
@@ -953,6 +1091,15 @@ board.addEventListener("lostpointercapture", () => {
 });
 board.addEventListener("pointercancel", (event) => {
     if (event.pointerId === pointer) end(false);
+});
+window.addEventListener("blur", () => {
+    if (pointer !== undefined) end(true);
+});
+board.addEventListener("pointermove", (event) => {
+    if (!preview) return;
+    const [x, y] = point(event);
+    preview.at = { x, y };
+    render();
 });
 function finishVertices() {
     if (locked || (tool !== "polyline" && tool !== "polygon")) return;
@@ -1176,7 +1323,10 @@ function insert(value: string) {
         update([...items, ...added]);
 }
 
-async function restore(scene: { version: number; items: Item[] }) {
+async function restore(
+    scene: { version: number; items: Item[]; keys?: string[] },
+    place = false,
+) {
     if (
         scene?.version !== 1 ||
         !Array.isArray(scene.items) ||
@@ -1252,7 +1402,45 @@ async function restore(scene: { version: number; items: Item[] }) {
         )
             throw Error("Invalid stroke");
     }
+    if (place) {
+        if (
+            !scene.items.length ||
+            locked ||
+            items.length + scene.items.length > 1000 ||
+            !imageBudget([...items, ...scene.items])
+        )
+            throw Error("Invalid selection");
+        const bounds = boundsOf(
+            scene.items.flatMap((item) => {
+                const { left, top, right, bottom } = itemGeometry(item).bounds;
+                return [
+                    { x: left, y: top },
+                    { x: right, y: bottom },
+                ];
+            }),
+        );
+        preview = { content: scene.items, bounds, at: { x: 24, y: 32 } };
+        board.focus({ preventScroll: true });
+        render();
+        return;
+    }
+    if (
+        scene.keys &&
+        (scene.keys.length !== scene.items.length ||
+            new Set(scene.keys).size !== scene.keys.length ||
+            !scene.keys.every(
+                (key) => typeof key === "string" && key.length <= 64,
+            ))
+    )
+        throw Error("Invalid object keys");
+    offsets.clear();
+    known = new Set(scene.keys);
+    preview = undefined;
+    revision++;
     items = scene.items;
+    scene.keys?.forEach((key, index) => {
+        originals.set(items[index], { key, source: items[index] });
+    });
     select();
     undo.length = 0;
     redo.length = 0;
@@ -1302,7 +1490,13 @@ function snapshot() {
     paint(false);
     const png = encodePng(board);
     render();
-    return { scene: scene(), png, empty: items.length === 0 };
+    return {
+        scene: scene(),
+        png,
+        empty: !items.some((item) => !hidden(item)),
+        geometry: board.getBoundingClientRect().toJSON(),
+        revision,
+    };
 }
 
 function snapshotSelection() {
@@ -1364,6 +1558,16 @@ function snapshotSelection() {
             items: items.filter((_, index) => selected.has(index)),
         },
         png: encodePng(cropped, true),
+        revision,
+        crop: {
+            left: left - padding,
+            top: top - padding,
+            width: cropped.width,
+            height: cropped.height,
+            scale:
+                sceneSize.width /
+                Math.max(1, board.getBoundingClientRect().width),
+        },
         ...(expression ? { expression } : {}),
     };
 }
@@ -1445,6 +1649,16 @@ function enableOverlay(port: MessagePort, referenceViewportWidth: unknown) {
             event.preventDefault();
             event.stopImmediatePropagation();
             if (pointer !== undefined) end(true);
+            if (cancelPreview()) return;
+            if (!shapeOptions.hidden) {
+                showShapes(false);
+                return;
+            }
+            if (selected.size) {
+                select();
+                render();
+                return;
+            }
             if (vertices.length) finishVertices();
             showShapes(false);
             port.postMessage({ escape: true });
@@ -1453,17 +1667,82 @@ function enableOverlay(port: MessagePort, referenceViewportWidth: unknown) {
     );
 }
 
+function cancelPreview() {
+    if (!preview) return false;
+    preview = undefined;
+    render();
+    selectionPort?.postMessage({ placed: false });
+    return true;
+}
 function connect(event: MessageEvent) {
     if (
         window.parent === window ||
         event.source !== window.parent ||
         event.data?.type !== "annotation-whiteboard:v1" ||
+        (location.protocol === "chrome-extension:" &&
+            (!location.hash || event.data.ticket !== location.hash.slice(1))) ||
         !event.ports[0]
     )
         return;
     window.removeEventListener("message", connect);
     const port = event.ports[0];
     selectionPort = port;
+    watch = event.data.watch === true;
+    if (watch) {
+        document.addEventListener("keydown", (event) => {
+            if (
+                event.isComposing ||
+                event.target instanceof HTMLInputElement ||
+                event.repeat
+            )
+                return;
+            if (
+                event.key === "Escape" &&
+                !overlay &&
+                !cancelPreview() &&
+                !selected.size &&
+                shapeOptions.hidden
+            )
+                port.postMessage({ escape: true });
+            if (
+                overlay &&
+                event.code === "Space" &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey
+            ) {
+                event.preventDefault();
+                port.postMessage({ pass: true });
+            }
+        });
+        document.addEventListener("keyup", (event) => {
+            if (event.code === "Space") port.postMessage({ pass: false });
+        });
+        if (event.data.overlay)
+            board.addEventListener(
+                "wheel",
+                (event) => {
+                    if (event.ctrlKey || event.metaKey || pointer !== undefined)
+                        return;
+                    event.preventDefault();
+                    const unit =
+                        event.deltaMode === 1
+                            ? 16
+                            : event.deltaMode === 2
+                              ? innerHeight
+                              : 1;
+                    port.postMessage({
+                        wheel: {
+                            x: event.clientX,
+                            y: event.clientY,
+                            dx: event.deltaX * unit,
+                            dy: event.deltaY * unit,
+                        },
+                    });
+                },
+                { passive: false },
+            );
+    }
     if (event.data.pageAnnotationShortcut === true) {
         document.addEventListener(
             "keydown",
@@ -1530,7 +1809,23 @@ function connect(event: MessageEvent) {
         try {
             let result: unknown;
             if (command === "lock") setLocked(value === true);
-            else if (command === "selectionActions" && overlay) {
+            else if (command === "preferences") configure(value);
+            else if (command === "revision") result = revision;
+            else if (command === "present") {
+                await new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                );
+                sizePaper();
+                paint();
+            } else if (command === "place") await restore(value, true);
+            else if (command === "cancelPlace") result = cancelPreview();
+            else if (command === "viewport" && overlay && watch) {
+                if (pointer !== undefined) end(true);
+                offsets = new Map<string, Offset>(value);
+                items = items.map(projected);
+                if ([...selected].some((i) => hidden(items[i]))) select();
+                render();
+            } else if (command === "selectionActions" && overlay) {
                 selectionActions = value || undefined;
                 refreshSelectionActions();
             } else if (command === "focusCanvas" && overlay)
@@ -1561,6 +1856,7 @@ function connect(event: MessageEvent) {
     };
     port.postMessage({
         ready: 1,
+        capabilities: ["place", "preferences", "viewport", "revision"],
         selection: { id: selectionId, count: selected.size },
     });
 }

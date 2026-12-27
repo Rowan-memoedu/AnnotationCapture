@@ -46,6 +46,8 @@ internal static class GraspWindow
             {
                 string name = process.ProcessName;
                 if (!IsBrowser(name)) return false;
+                if (name.Equals("chrome", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("msedge", StringComparison.OrdinalIgnoreCase)) return true;
                 var caption = new StringBuilder(2048);
                 return GetWindowText(window, caption, caption.Capacity) > 0 && IsSiteTitle(caption.ToString());
             }

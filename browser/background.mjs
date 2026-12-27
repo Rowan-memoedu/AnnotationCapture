@@ -1,8 +1,10 @@
 import { graspRoot, openPageAnnotation } from "./grasp-annotation.js";
 import { siteAdapter, siteMatches } from "./sites.mjs";
 import "./math-academy/task-path.js";
+import { installWhiteboard } from "./whiteboard-worker.mjs";
 
 let port;
+if (chrome.action) installWhiteboard(writeQuestion, () => port);
 let binding;
 let bindingGeneration = 0;
 let reconnectTimer;

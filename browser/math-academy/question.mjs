@@ -286,6 +286,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const { activity, assessment, quiz, step, questionId, root, part, quizParser, editors, widget } = currentQuestion();
         if (questionId != null) identity = quiz ? `test/${assessment.testId}/${questionId}`
             : part ? String(questionId) + "/" + part.id : String(questionId);
+        if (options.identityOnly) return {step:identity, part:part?.id, task:activity?.id,
+            attempt:assessment?.attemptId ?? activity?.attemptId, question:step?.questionId ?? step?.question?.id,
+            root:root?.id, submitted:!!widget?.answerSubmitted};
         if (
             !root ||
             (quiz && assessment.questionDiv !== root) ||
