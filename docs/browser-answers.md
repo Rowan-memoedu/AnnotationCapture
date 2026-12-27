@@ -1,5 +1,19 @@
 # 网页填答适配
 
+## 浏览器白板
+
+运行 `pnpm run build:browser` 后，在 Chrome、Edge 中加载构建产物下的 `browser` 目录。普通网页使用扩展按钮或已分配的 Alt+W。若浏览器保留了其他扩展的按键，MA 页面仍可按 Alt+Shift+W。站点常驻权限只能在设置页逐站授予。MA 的分栏入口自动加载。GraspMemoEdu 只打开内置白板。
+
+遇到分式或多个空位，先用「识别填答」核对各行。指定单空时，圈选只属于这一空的笔迹。网页已选中的选项、已有文本和题目身份都参与回读。控件状态不明确时保留现场，不自动重填或触发判题。
+
+扩展页面与第三方网站隔离。独立编辑器使用 MessageChannel 和每帧随机票据。笔迹在扩展私有 IndexedDB 中按页面、题目和身份保存，切换标签页会使待填写操作失效。全界面批注通过唯一的内容块定位，重复文本无法消歧时保留原稿。按住空格临时操作网页。套索选区可在白板和页面间复制，单击放置，Esc 取消。
+
+识别服务使用限白板用途的账号，普通网页仅提供识别、复制和本机计算。MA 的「提交」只填写和逐项回读，判题仍须显式操作原站。用户明确框选网页时才按需采集可见区，裁剪后仅发送选区。扩展不读取网站学习凭据。登录网站时走一次性授权，退出后暂停自动关联。偏好经白名单传输，笔迹、设备目录和诊断授权不参加同步。
+
+本地回归使用 `node scripts/browser-board-acceptance.cjs`，需 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。
+
+Windows 隔离验收统一用 `scripts/acceptance-chromium.cjs` 启动浏览器，合并 Playwright、脚本和系统兼容性所需的禁用项。用 `node scripts/acceptance-chromium-check.cjs <浏览器可执行文件路径>` 核对临时上下文和持久上下文两种启动方式的实际参数。
+
 `browser/background.mjs` 负责原生连接和标签页绑定。`browser/sites.mjs` 按 HTTPS 域名选用站点适配器，Math Academy 的题目识别和控件操作集中在 `browser/math-academy/question.mjs`。新增站点时，在站点表和 `browser/manifest.json` 中登记确切域名，并在 `browser/` 下为该站点编写适配器。
 
 站点函数在原网页的主执行环境运行。函数须能独立执行，使用函数内定义的 DOM 查询和网页 API。

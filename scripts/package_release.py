@@ -67,12 +67,23 @@ def main():
                     "-o", str(dest / name), args.source], cwd=ROOT, check=True)
     names.append(name)
     extension_name = extension_asset_name(args.version)
-    subprocess.run(["git", "archive", "--format=zip",
-                    "-o", str(dest / extension_name), args.source, "browser", "LICENSE"], cwd=ROOT, check=True)
+    marker = "resources/math-academy-extension/"
+    with ZipFile(dest / names[0]) as windows, ZipFile(dest / extension_name, "w", compression=8) as archive:
+        archive.writestr("LICENSE", subprocess.check_output(["git", "show", args.source + ":LICENSE"], cwd=ROOT))
+        for name in windows.namelist():
+            if marker not in name or name.endswith("/"):
+                continue
+            path = name.split(marker, 1)[1]
+            check(path and not path.startswith("/") and ".." not in path.split("/") and "\\" not in path, "Unsafe extension path")
+            archive.writestr("browser/" + path, windows.read(name))
     with ZipFile(dest / extension_name) as extension, ZipFile(dest / names[0]) as windows:
         browser_files = {name.removeprefix("browser/"): extension.read(name)
                          for name in extension.namelist() if name.startswith("browser/") and not name.endswith("/")}
-        marker = "resources/math-academy-extension/"
+        check({"host.js", "whiteboard.html", "editor.js", "editor.css"}.issubset(browser_files), "Incomplete browser build")
+        for path in subprocess.check_output(["git", "ls-tree", "-r", "--name-only", args.source, "browser"], cwd=ROOT, text=True).splitlines():
+            original = subprocess.check_output(["git", "show", args.source + ":" + path], cwd=ROOT)
+            check(browser_files[path.removeprefix("browser/")].replace(b"\r\n", b"\n") == original.replace(b"\r\n", b"\n"),
+                  "Mismatched extension source: " + path)
         bundled_files = {name.split(marker, 1)[1]: windows.read(name)
                          for name in windows.namelist() if marker in name and not name.endswith("/")}
         check(browser_files == bundled_files, "Bundled and standalone extensions differ")

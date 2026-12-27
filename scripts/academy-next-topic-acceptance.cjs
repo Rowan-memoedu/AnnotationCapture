@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 
 const host = "https://www.mathacademy.com";
 const completed = "/tasks/10/topics/20/lesson";

@@ -7,6 +7,7 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Invalid product version');
 const artifacts = require('./artifacts.cjs');
 const staging = path.join(artifacts, 'package');
 fs.mkdirSync(staging, { recursive: true });
+execFileSync(process.execPath, [path.join(__dirname, 'stage-browser.cjs')], {stdio: 'inherit'});
 execFileSync(process.execPath, [path.join(__dirname, 'stage-calculator.cjs'), path.join(staging, 'calculator')], {stdio: 'inherit'});
 const compiled=path.resolve(staging,'out');
 if(fs.existsSync(compiled)){

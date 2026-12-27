@@ -713,6 +713,37 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+# A strict allow-list, independent of the desktop's machine-specific config.
+BOARD_FLAGS = {"pressureEnabled", "scribbleEnabled", "holdShapeEnabled", "overwriteWebAnswers",
+               "cas", "decimal", "showMagnifier", "exitAfterRecognition"}
+BOARD_RANGES = {"penWidth": (1, 50), "pressureSensitivity": (1, 100), "calculatorDecimalPlaces": (0, 14)}
+BOARD_ENUMS = {"formulaFont": ("stix2", "newcm"), "ocrProvider": ("deepseek", "openai"),
+               "lassoRule": ("intersect", "contain"),
+               "outputFormat": ("auto", "text", "markdownText", "inlineMath", "calculator", "calculatorCas",
+                                "calculatorDecimal", "latex", "mathAcademy", "markdown", "mermaid")}
+
+
+def board_preference(key, value):
+    if key in BOARD_FLAGS:
+        return type(value) is bool
+    if key in BOARD_RANGES:
+        low, high = BOARD_RANGES[key]
+        return type(value) is int and low <= value <= high
+    if key in BOARD_ENUMS:
+        return value in BOARD_ENUMS[key]
+    if key == "penColor":
+        return isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+    if key == "drawingStyles":
+        return (isinstance(value, dict) and len(value) <= 40 and all(
+            shape in "free eraser spray rect ellipse diamond circle line arrow polyline polygon text number mask".split() and isinstance(style, dict) and all(
+                (field in {"color", "fill"} and isinstance(item, str) and
+                 re.fullmatch(r"#[\da-fA-F]{6}(?:[\da-fA-F]{2})?", item)) or
+                (field == "width" and type(item) is int and 1 <= item <= 50) or
+                (field == "shadow" and type(item) is int and 0 <= item <= 20)
+                for field, item in style.items()) for shape, style in value.items()))
+    return False
+
+
 class AccessStore:
     def __init__(self, directory: str | Path):
         self.directory = Path(directory)
@@ -731,6 +762,14 @@ class AccessStore:
                 CREATE TABLE IF NOT EXISTS usage (
                     account_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
                     PRIMARY KEY(account_id, day));
+                CREATE TABLE IF NOT EXISTS board_owners (
+                    owner TEXT PRIMARY KEY, account_id TEXT UNIQUE NOT NULL REFERENCES accounts(id),
+                    enabled INTEGER NOT NULL DEFAULT 1, generation INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS board_grants (
+                    code TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS board_preferences (
+                    account_id TEXT PRIMARY KEY REFERENCES accounts(id), revision INTEGER NOT NULL,
+                    settings TEXT NOT NULL);
             """)
 
     @contextlib.contextmanager
@@ -773,6 +812,84 @@ class AccessStore:
             if db.execute("UPDATE accounts SET active=0 WHERE id=?", (account_id,)).rowcount != 1:
                 raise ValueError("Account does not exist")
             db.execute("DELETE FROM sessions WHERE account_id=?", (account_id,))
+            db.execute("DELETE FROM board_grants WHERE account_id=?", (account_id,))
+
+    def provision(self, owner, enabled=True, generation=0, revoke=False):
+        if not isinstance(owner, str) or not re.fullmatch("[a-f0-9]{64}", owner) or type(enabled) is not bool:
+            raise ValueError("Invalid owner")
+        if type(generation) is not int or not 0 <= generation < 2**60 or type(revoke) is not bool:
+            raise ValueError("Invalid generation")
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM board_owners WHERE owner=?", (owner,)).fetchone()
+            if not row:
+                if not enabled:
+                    return None
+                account = str(uuid.uuid4())
+                db.execute("INSERT INTO accounts(id,label,invite_hash,created_at) VALUES(?,?,?,?)",
+                           (account, "GraspMemoEdu", digest(secrets.token_urlsafe(48)), int(time.time())))
+                db.execute("INSERT INTO board_owners(owner,account_id,generation) VALUES(?,?,?)", (owner, account, generation))
+            else:
+                account = row["account_id"]
+                if generation and generation < row["generation"]:
+                    raise ValueError("Outdated status")
+                if generation and generation == row["generation"]:
+                    return account
+                if bool(row["enabled"]) != enabled or generation:
+                    db.execute("UPDATE board_owners SET enabled=?,generation=? WHERE owner=?", (enabled, generation, owner))
+                    if not enabled or revoke:
+                        db.execute("DELETE FROM sessions WHERE account_id=?", (account,))
+                        db.execute("DELETE FROM board_grants WHERE account_id=?", (account,))
+            return account
+
+    def owner_account(self, owner):
+        with self.connection() as db:
+            row = db.execute("""SELECT a.id FROM board_owners b JOIN accounts a ON b.account_id=a.id
+                              WHERE b.owner=? AND b.enabled=1 AND a.active=1""", (owner,)).fetchone()
+            return row[0] if row else None
+
+    def grant(self, account):
+        code = secrets.token_urlsafe(32)
+        now = int(time.time())
+        with self.connection() as db:
+            db.execute("DELETE FROM board_grants WHERE expires<=?", (now,))
+            if db.execute("""INSERT INTO board_grants SELECT ?, a.id, ? FROM accounts a
+                         LEFT JOIN board_owners b ON a.id=b.account_id
+                         WHERE a.id=? AND a.active=1 AND coalesce(b.enabled,1)=1""",
+                          (digest(code), now + 45, account)).rowcount != 1:
+                return None
+        return code
+
+    def claim(self, code):
+        if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
+            return None
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            row = db.execute("""SELECT a.id,a.label FROM board_grants g JOIN accounts a ON g.account_id=a.id
+                             LEFT JOIN board_owners b ON b.account_id=a.id WHERE g.code=? AND g.expires>?
+                             AND a.active=1 AND coalesce(b.enabled,1)=1""", (digest(code), now)).fetchone()
+            db.execute("DELETE FROM board_grants WHERE code=?", (digest(code),))
+            if not row:
+                return None
+            token = secrets.token_urlsafe(32)
+            db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), row["id"], now))
+            return {"accountId": row["id"], "label": row["label"], "token": token}
+
+    def preferences(self, account, changes):
+        if not isinstance(changes, dict) or not all(board_preference(k, v) for k, v in changes.items()):
+            raise ValueError("Unexpected settings")
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM board_preferences WHERE account_id=?", (account,)).fetchone()
+            revision = row["revision"] if row else 0
+            prefs = json.loads(row["settings"]) if row else {}
+            if any(prefs.get(k) != v for k, v in changes.items()):
+                prefs.update(changes)
+                revision += 1
+                db.execute("INSERT OR REPLACE INTO board_preferences VALUES(?,?,?)",
+                           (account, revision, json.dumps(prefs, allow_nan=False)))
+            return {"preferences": prefs, "revision": revision}
 
     def accounts(self):
         with self.connection() as db:
@@ -2284,8 +2401,24 @@ def dropdown_label(text):
     return re.sub(r"\s+", " ", normalize_latex(text).replace("−", "-")).strip()
 
 
+def dropdown_ink_key(label):
+    # OCR usually omits the typeface of a handwritten unit basis vector.
+    # Limit this equivalence to basis letters, preserving sign and coefficient.
+    vector = re.fullmatch(
+        r"([+-]?)\s*(\d+(?:\.\d+)?)?\s*(?:\\[,;!]\s*)?"
+        r"(?:\\(?:mathbf|boldsymbol|vec|hat|mathrm)\s*\{\s*([ijk])\s*\}|([ijk]))", label)
+    if vector:
+        sign, number, styled, plain = vector.groups()
+        return ("basis", sign, number, styled or plain)
+    word = re.fullmatch(r"\\(?:text|mathrm|operatorname)\s*\{\s*([a-zA-Z -]+?)\s*\}", label)
+    text = word[1] if word else label
+    if re.fullmatch(r"[a-zA-Z]{3,}(?:[ -][a-zA-Z]+)*", text):
+        return ("word", text.casefold())
+    return ("literal", label)
+
+
 def same_dropdown_label(left, right):
-    if left == right:
+    if left == right or dropdown_ink_key(left) == dropdown_ink_key(right):
         return True
     decimal = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
     return bool(re.fullmatch(decimal, left) and re.fullmatch(decimal, right) and Fraction(left) == Fraction(right))
@@ -2547,6 +2680,8 @@ class Gateway(http.server.ThreadingHTTPServer):
         if configured.ready and urllib.parse.urlparse(configured.base_url).hostname == "api.deepseek.com":
             self.ocr_providers["deepseek"] = configured
         self.limiter = RateLimiter()
+        self.board_lock = threading.Lock()
+        self.board_results = {}
         self.recognitions = threading.BoundedSemaphore(2)
         self.whitespace_slots = threading.BoundedSemaphore(1)
         self.update_mirror = WindowsUpdateMirror(store.directory / "windows-updates")
@@ -2774,6 +2909,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(status, body)
 
         try:
+            if self.path.startswith("/whiteboard/"):
+                return self.whiteboard()
             if self.path == "/login":
                 ip = self.headers.get("X-Real-IP", self.client_address[0]) if self.client_address[0] in {"127.0.0.1", "::1"} else self.client_address[0]
                 if not self.server.limiter.allow("login:" + ip, 10):
@@ -2831,10 +2968,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     provider = self.server.ocr_providers.get(selection)
             if provider is None or not provider.ready:
                 return self.send_json(503, {"error": "provider_unconfigured"})
+            key = value.get("operationId")
+            if key is not None:
+                if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
+                    raise ValueError("Invalid operation id")
+                key = (account["accountId"], key)
+                signature = digest(self.path + json.dumps(value, sort_keys=True))
             slots = self.server.whitespace_slots if options is not None else self.server.recognitions
             if not slots.acquire(blocking=False):
                 return self.send_json(429, {"error": "busy"})
             try:
+                if key is not None:
+                    cached = self.board_operation(key, signature)
+                    if cached is not None:
+                        return self.send_json(*cached)
                 if not self.server.store.reserve_usage(account["accountId"], self.server.daily_global, self.server.daily_account):
                     return self.send_json(429, {"error": "daily_limit"})
                 if options is not None:
@@ -2865,6 +3012,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     result = {**result, "provider": selection if actual is provider else "deepseek"}
                 if trace is not None:
                     result = {**result, "trace": {**trace, "model": actual.model}}
+                if key is not None:
+                    with self.server.board_lock:
+                        self.server.board_results[key] = (time.monotonic(), signature, result)
                 return self.send_json(200, result)
             finally:
                 slots.release()
@@ -2879,6 +3029,68 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(503, {"error": "storage_unavailable"})
         except (urllib.error.URLError, OSError):
             fail(502, "provider_unavailable")
+
+
+    def board_operation(self, key, signature=None):
+        # Only transient responses, scoped by authenticated identity. Never cache the PNG.
+        with self.server.board_lock:
+            now = time.monotonic()
+            cache = self.server.board_results
+            for old, (created, _, _) in list(cache.items()):
+                if now - created > 180:
+                    del cache[old]
+            if key in cache:
+                _, previous, result = cache[key]
+                if signature and previous != signature:
+                    return 409, {"error": "operation_changed"}
+                return (200, result) if result is not None else (202, {"pending": True})
+            if not signature:
+                return 404, {"error": "unknown_operation"}
+            if len(cache) >= 256:
+                return 429, {"error": "busy"}
+            cache[key] = (now, signature, None)
+            return None
+
+    def whiteboard(self):
+        store = self.server.store
+        action = self.path.removeprefix("/whiteboard/")
+        payload = self.read_json(32768)
+        if action == "claim":
+            session = store.claim(payload.get("grant"))
+            return self.send_json(200, {**session, **self.server.provider_status()}) if session else self.send_json(401, {"error": "invalid_grant"})
+        account = self.account()
+        if not account:
+            return self.send_json(401, {"error": "unauthorized"})
+        internal = action.startswith("internal/")
+        if internal:
+            secret = os.environ.get("GRASPMEMOEDU_WHITEBOARD_FORMULA_TOKEN")
+            if (not secret or self.client_address[0] not in ("127.0.0.1", "::1") or "X-Real-IP" in self.headers or
+                    not secrets.compare_digest(self.headers["Authorization"], "Bearer " + secret)):
+                return self.send_json(403, {"error": "forbidden"})
+            action = action.removeprefix("internal/")
+            if action not in ("provision", "settings", "grant"):
+                return self.send_json(404, {"error": "not_found"})
+            if action == "provision":
+                account_id = store.provision(payload.get("owner"), payload.get("enabled", True),
+                                             payload.get("generation", 0), payload.get("revoke", False))
+                return self.send_json(200, {"accountId": account_id})
+            account_id = store.owner_account(payload.get("owner"))
+            if not account_id:
+                return self.send_json(403, {"error": "disabled"})
+        else:
+            account_id = account["accountId"]
+        if action == "receipt":
+            return self.send_json(*self.board_operation((account_id, payload["operationId"])))
+        if action == "grant":
+            grant = store.grant(account_id)
+            return self.send_json(200, {"grant": grant, "accountId": account_id}) if grant else self.send_json(403, {"error":"disabled"})
+        if action == "settings":
+            return self.send_json(200, store.preferences(account_id, payload.get("changes", {})))
+        if action == "logout":
+            with store.connection() as db:
+                db.execute("DELETE FROM sessions WHERE token_hash=?", (digest(self.headers["Authorization"][7:]),))
+            return self.send_json(200, {"ok": True})
+        return self.send_json(404, {"error":"not_found"})
 
 
 def main():

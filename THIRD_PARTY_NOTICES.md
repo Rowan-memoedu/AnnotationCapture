@@ -1,5 +1,7 @@
 # Third-party notices
 
+Browser UI isolation uses [@webext-core/isolated-element 3.0.1](https://github.com/aklinker1/webext-core/tree/be5140fa7b9ded5987c4ee3b38f3d9d6ef70f6ac/packages/isolated-element) under MIT. The browser bundle includes its notice, the perfect-freehand license and the shared calculator notices in THIRD_PARTY_NOTICES.txt. Text anchor matching is independently implemented with strict uniqueness checks.
+
 The original Windows screen capture helper adapted `CaptureScreenBitmap` from [FocusToolWin's ScreenshotService](https://github.com/YaRus02/FocusToolWin/blob/6ae324854e575704a29d049156dc9ae9958dc96f/Services/ScreenshotService.cs#L96-L111). The current helper uses the Windows GDI device-independent bitmap APIs directly.
 
 MIT License

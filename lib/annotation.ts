@@ -548,6 +548,7 @@ export type AnnotationMessages = {
     openArchive: () => void;
     capture: (mode?: CaptureMode) => void;
     login: (inviteCode: string) => LoginState;
+    connectWebsite: () => void;
     logout: () => LoginState;
     refreshLogin: () => LoginState;
     openPanel: () => void;

@@ -192,7 +192,9 @@ Mac 版取得录屏权限后也会识别前台浏览器窗口，在符合站点�
 
 批注工具和浏览器打开后，扩展提前建立连接。批注画布接管焦点时，扩展仍可读取启动批注时在前台的原题。如果题目、公式框或选项还在加载，扩展会在原文档中短暂重试。切换到另一题或标签页后，请从目标题页重新开始批注。
 
-先启动 AnnotationCapture。在设置中点「打开网页填答扩展目录」，或解压 GitHub Release 中的 `*-chrome-edge-extension.zip`。打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`，启用开发者模式，点「加载已解压的扩展程序」，选择含 `manifest.json` 的目录。Windows 和 Mac 使用同一份扩展。更新桌面安装包后，在浏览器扩展管理页重新加载现有扩展即可。若扩展来自独立 ZIP，先用新版 ZIP 更新该目录。
+在桌面设置中点「打开网页填答扩展目录」，或解压 GitHub Release 中的 `*-chrome-edge-extension.zip`。打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`，启用开发者模式，点「加载已解压的扩展程序」，选择含 `manifest.json` 的构建目录。独立扩展可以在没有桌面程序时书写、识别和填答。Windows 和 Mac 使用同一份扩展。更新后重新加载现有扩展，在设置里核对版本。
+
+普通页面点扩展按钮打开分栏，按 Alt+W 打开全界面批注。快捷键发生冲突时可用 Alt+Shift+W。MA 学习页自带白板入口。GraspMemoEdu 继续使用网站原有工具栏。在白板设置中选择网站登录或批注邀请码。选区在本机存储，仅在主动识别时发送所需内容。详情见[白板与网页填答](docs/browser-answers.md)。
 
 1. 在 Chrome 或 Edge 打开一道待作答的 Math Academy Lesson、Review、Multistep 或 Quiz 题，将鼠标放在题目窗口，按截图批注快捷键。此时读取题干、已印出的公式和空位或选项。
 2. 写下最终答案，点绘图工具栏「快速白板」下方的「提交」，直接识别当前屏幕上的全部批注笔迹。可在原题空位上直接填写，也可在别处写出答案。识别结合题目模板、空位位置和笔迹区分答案与草稿，按项对应原题的空格。

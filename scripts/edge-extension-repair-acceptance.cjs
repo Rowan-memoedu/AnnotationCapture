@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 
 const root = process.env.ANNOTATION_EVIDENCE;
 const app = process.env.ANNOTATION_REPAIR_APP;

@@ -80,6 +80,43 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
 
 class GatewayTests(unittest.TestCase):
+    def test_browser_identity_settings_and_one_use_grants(self):
+        from unittest.mock import patch
+        from concurrent.futures import ThreadPoolExecutor
+        owner = "a" * 64
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ids = set(pool.map(self.store.provision, [owner] * 8))
+        self.assertEqual(len(ids), 1)
+        token = self.store.login(self.alice["inviteCode"])["token"]
+        with patch.dict("os.environ", {"GRASPMEMOEDU_WHITEBOARD_FORMULA_TOKEN": token}):
+            path = "/whiteboard/internal/grant"
+            status, issued = self.request(path, {"owner": owner}, token)
+            self.assertEqual(status, 200)
+            self.assertIn(issued["accountId"], ids)
+            status, first = self.request("/whiteboard/claim", issued)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.request("/whiteboard/claim", issued)[0], 401)
+            self.assertEqual(self.request(path, {"owner": owner}, first["token"])[0], 403)
+            _, fork = self.request("/whiteboard/grant", {}, first["token"])
+            _, other = self.request("/whiteboard/claim", fork)
+            self.assertNotEqual(first["token"], other["token"])
+            config = "/whiteboard/settings"
+            self.assertEqual(self.request(config, {"changes": {"archiveRoot":"private"}}, other["token"])[0], 400)
+            self.assertEqual(self.request(config, {"changes": {"penWidth":True}}, other["token"])[0], 400)
+            self.request(config, {"changes":{"penWidth":5}}, first["token"])
+            self.request(config, {"changes":{"lassoRule":"contain"}}, other["token"])
+            self.assertEqual(self.request(config, {}, first["token"])[1],
+                             {"preferences":{"penWidth":5, "lassoRule":"contain"}, "revision":2})
+            self.assertEqual(self.request(config, {}, token)[1]["preferences"], {})
+            self.request("/whiteboard/logout", {}, first["token"])
+            self.assertEqual(self.request(config, {}, first["token"])[0], 401)
+            self.assertEqual(self.request(config, {}, other["token"])[0], 200)
+            self.store.provision(owner, False)
+            self.assertEqual(self.request(config, {}, other["token"])[0], 401)
+            self.assertEqual(self.store.provision(owner), other["accountId"])
+            self.store.revoke(other["accountId"])
+            self.assertEqual(self.request(path, {"owner":owner}, token)[0],403)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.store = AccessStore(Path(self.temporary.name) / "gateway")
@@ -428,6 +465,26 @@ class GatewayTests(unittest.TestCase):
         status, result = self.request("/answer-fields", payload, token, timeout=15)
         self.assertEqual((status, result["status"]), (200, "clarify"))
         self.assertNotIn("answers", result)
+
+    def test_dropdown_ink_matches_styled_basis_and_words_only_when_unambiguous(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "dropdown", "current": "", "options": ["o1", "o2"],
+                   "optionLabels": labels} for i, labels in enumerate([
+                       [r"$\mathbf{i}$", r"$\mathbf{k}$"], ["toward", "away"],
+                       [r"$3\mathbf{j}$", r"$-3\,\mathbf{j}$"]], 1)]
+        payload = {"png": png(), "context": {"question": "[[s1]] [[s2]] [[s3]]", "fields": fields}}
+        reading = handwritten(candidates=[{"text": value, "rows": []}
+                                          for value in (r"\text{Away}", "−3 j", "i")])
+        self.upstream.replies = iter([json.dumps(reading)] * 3)
+        self.assertEqual(self.request("/answer-fields", payload, token, timeout=15),
+                         (200, {"status": "ready", "answers": [
+                             {"id": "s1", "value": "o1"}, {"id": "s2", "value": "o2"},
+                             {"id": "s3", "value": "o2"}]}))
+        for other in (["i", r"$\mathbf{i}$"], ["I", r"$\mathbf{k}$"]):
+            fields[0]["optionLabels"] = other
+            status, result = self.request("/answer-fields", payload, token, timeout=15)
+            self.assertEqual((status, result["status"]), (200, "clarify"))
+            self.assertNotIn("answers", result)
 
     def test_dropdowns_match_unlocated_equivalent_entries_only_if_assignment_is_unique(self):
         token = self.login()

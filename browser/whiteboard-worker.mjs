@@ -1,0 +1,198 @@
+import {graspRoot, openPageAnnotation} from "./grasp-annotation.js";
+import {siteAdapter, siteMatches} from "./sites.mjs";
+import {fingerprint,mergeDraft,record} from "./board-store.mjs";
+import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
+
+const hostFile = "host.js";
+function checkedTab(sender) {
+    if (!sender.tab || !sender.documentId || sender.frameId!==0 || !/^https?:\/\//.test(sender.url))
+        throw Error("请在普通网页中开启白板");
+    return {tabId:sender.tab.id,documentIds:[sender.documentId]};
+}
+async function foreground(sender) {
+    const tab=await chrome.tabs.get(sender.tab.id);
+    const win=await chrome.windows.getLastFocused();
+    if(!tab.active || !win.focused || tab.windowId!==win.id || tab.url!==sender.url)
+        throw Error("请返回原标签页重新操作");
+    return tab;
+}
+async function question(sender,identityOnly=false) {
+    const site=siteAdapter(sender.url);
+    if(!site) throw Error("当前网站仅支持白板");
+    const [frame]=await chrome.scripting.executeScript({target:checkedTab(sender),world:"MAIN",
+        injectImmediately:true,func:site.question,
+        args:[null,[],false,{identityOnly,partial:true,dropdown:true,path:new URL(sender.url).pathname}]});
+    if(frame?.documentId!==sender.documentId || !frame.result) throw Error("原题已关闭");
+    if(!identityOnly && !frame.result.snapshot) throw Error(frame.result.error || "当前没有可填答的题目");
+    return frame.result;
+}
+async function context(sender) {
+    const identity = siteAdapter(sender.url)?await question(sender,true):{};
+    const {submitted,root,...stable}=identity;
+    const page=await fingerprint([sender.url,stable,(await current())?.accountId, sender.tab.incognito]);
+    return {page,submitted,root};
+}
+export async function configureHost(pattern,enabled) {
+    if(!/^https?:\/\/[^/*?#@]+\/\*$/.test(pattern) || pattern.startsWith(new URL(graspRoot).origin+"/") || siteAdapter(pattern)) throw Error("不支持此站点");
+    const id="ink-"+(await fingerprint(pattern)).slice(0,24);
+    const existing=await chrome.scripting.getRegisteredContentScripts({ids:[id]});
+    if(!enabled) {
+        if(existing.length) await chrome.scripting.unregisterContentScripts({ids:[id]});
+        if(pattern!=="https://124.221.144.155/*") await chrome.permissions.remove({origins:[pattern]});
+        for(const tab of await chrome.tabs.query({url:pattern})) {
+            await chrome.tabs.sendMessage(tab.id,{board:"dispose"},{frameId:0}).catch(()=>{});
+        }
+    } else if(!existing.length) {
+        if(!await chrome.permissions.contains({origins:[pattern]})) throw Error("尚未获得此站点的权限");
+        await chrome.scripting.registerContentScripts([{id,matches:[pattern],js:[hostFile],runAt:"document_idle",persistAcrossSessions:true}]);
+    }
+}
+export async function openBoard(tab,mode) {
+    if (!tab?.id) return;
+    try {
+        if(tab.url?.startsWith(graspRoot)) {
+            const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:openPageAnnotation,args:[graspRoot,Date.now()+3000]});
+            if(!frame.result) throw Error("请在网站的学习页面使用内置白板");
+        } else {
+            if (!/^https?:\/\//.test(tab.url)) throw Error("此页面受浏览器保护，请打开普通网页");
+            await chrome.scripting.executeScript({target:{tabId:tab.id},files:[hostFile]});
+            await chrome.tabs.sendMessage(tab.id,{board:"open",mode},{frameId:0});
+        }
+        await chrome.action.setBadgeText({tabId:tab.id,text:""});
+    } catch (error) {
+        await chrome.action.setBadgeText({tabId:tab.id,text:"!"});
+        await chrome.action.setTitle({tabId:tab.id,title:"白板未打开 · "+error.message});
+    }
+}
+const active=new Map();
+export function installWhiteboard(writeQuestion,nativePort) {
+    chrome.runtime.onMessageExternal.addListener((message,sender,respond)=>{
+        if(sender.frameId!==0 || !sender.url?.startsWith(graspRoot) || sender.tab?.incognito ||
+           message?.board!==1) return;
+        (async()=>{
+            const session=await current();
+            const {linkUntil}=await chrome.storage.session.get("linkUntil");
+            const explicit=linkUntil>Date.now() && new URL(sender.url).searchParams.get("whiteboard")==="connect";
+            if(message.probe) return {connect:explicit || !session?.blocked && !session?.token};
+            if(!/^[a-zA-Z0-9_-]{43}$/.test(message.grant)) return {linked:false};
+            if(explicit) await chrome.storage.session.remove("linkUntil");
+            if(!explicit && (session?.token || session?.blocked)) return {linked:false};
+            return {linked:!!(await authorize({grant:message.grant,source:"website"},explicit)).account};
+        })().then(respond,()=>respond({linked:false}));
+        return true;
+    });
+    chrome.action.onClicked.addListener(tab=>openBoard(tab,"paper"));
+    chrome.commands.onCommand.addListener(async(name,tab)=>{
+        if(name==="annotate-page" || name==="annotate-alternate") await openBoard(tab || (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0],"page");
+    });
+    chrome.runtime.onInstalled.addListener(async()=>{
+        const registered=await chrome.scripting.getRegisteredContentScripts();
+        const matches=[...siteMatches,...registered.filter(row=>row.id.startsWith("ink-")).flatMap(row=>row.matches)];
+        for(const tab of await chrome.tabs.query({url:matches}))
+            chrome.scripting.executeScript({target:{tabId:tab.id},files:[hostFile]}).catch(()=>{});
+    });
+    chrome.tabs.onActivated.addListener(({windowId})=>{for(const [doc,item] of active) if(item.window===windowId) active.delete(doc);});
+    chrome.tabs.onRemoved.addListener(id=>{for(const [doc,item] of active) if(item.tab===id) active.delete(doc);});
+    chrome.tabs.onUpdated.addListener((id,change)=>{if(change.url || change.status==="loading")
+        for(const [doc,item] of active) if(item.tab===id) active.delete(doc);});
+    async function handle(msg,sender) {
+        const options=sender.url?.split("?")[0]===chrome.runtime.getURL("options.html");
+        if(options) {
+            if(msg.action==="desktop" && nativePort()) return requestPanel();
+            if(msg.action==="login") return authorize({inviteCode:msg.code,source:"invite"},true);
+            if(msg.action==="logout") return signOut();
+            if(msg.action==="host") return configureHost(msg.pattern,msg.enabled);
+            if(msg.action==="status") return {...await updatePreferences(),desktop:!!nativePort()};
+            if(msg.action==="preferences") return updatePreferences(msg.patch);
+            throw Error("不支持的设置操作");
+        }
+        checkedTab(sender);
+        if(msg.action==="options"){
+            const pattern=new URL(sender.url).origin+"/*";
+            const params=siteAdapter(sender.url)?"":"?site="+encodeURIComponent(pattern);
+            await chrome.tabs.create({url:chrome.runtime.getURL("options.html")+params});
+            return;
+        }
+        if(msg.action==="status") return settings();
+        if(msg.action==="preferences") return updatePreferences(msg.patch);
+        if(msg.action==="context") return context(sender);
+        if(msg.action==="targets") return (await question(sender)).snapshot.context.fields.length;
+        if(msg.action==="load" || msg.action==="save") {
+            if(!/^[a-f0-9]{64}$/.test(msg.page) || !["page","paper"].includes(msg.mode)) throw Error("白板身份无效");
+            const key=msg.page+"."+msg.mode;
+            if(sender.tab.incognito) throw Error("无痕窗口不保存白板，请使用普通窗口");
+            if(msg.action==="load") return record("pages",key);
+            const draft=await record("pages",key,old=>mergeDraft(old,msg.patch));
+            return draft.revision;
+        }
+        const tab=await foreground(sender);
+        const doc=sender.documentId;
+        const site=siteAdapter(sender.url);
+        const account=await current();
+        if(msg.action==="capture"){
+            const png=await chrome.tabs.captureVisibleTab(tab.windowId,{format:"png"});
+            await foreground(sender);
+            return png;
+        }
+        if(msg.action==="begin") {
+            if((await context(sender)).page!==msg.page) throw Error("页面已变化，请重新识别");
+            const ticket=crypto.randomUUID();
+            const slot={ticket,page:msg.page,tab:tab.id,window:tab.windowId,account:account?.accountId};
+            active.set(doc,slot);
+            if(msg.fill) {
+                const {snapshot,fieldBoxes}=await question(sender);
+                slot.snapshot=snapshot;
+                return {ticket,context:snapshot.context,fieldBoxes};
+            }
+            return {ticket};
+        }
+        if(msg.action==="receipt") return record("receipts",msg.ticket);
+        const op=active.get(doc);
+        if(!op || op.ticket!==msg.ticket || op.account!==account?.accountId || op.page!==(await context(sender)).page || active.get(doc)!==op)
+            throw Error("题目、标签页或白板账号已经变化，请重新识别");
+        if(msg.action==="read") {
+            const {png,options}=msg;
+            const body={png,...options,operationId:msg.ticket};
+            const fields=!!op.snapshot;
+            if(fields) {
+                const {targetIds,layout}=options;
+                body.context={...op.snapshot.context,...(targetIds?{targetIds}:{})};
+                // Keep the original snapshot unchanged for write-time validation.
+                // The layout suffix is also needed for ink written on blank paper.
+                if(layout) {
+                    if(typeof layout!=="string" || !layout.startsWith("\nVisible empty control centers ") ||
+                       body.context.question.length+layout.length>16000) throw Error("答题框位置无效");
+                    body.context.question+=layout;
+                }
+                delete body.layout;
+                delete body.targetIds;
+            }
+            const data=await recognize(fields?"answer-fields":"recognize",body,op.account);
+            if(active.get(doc)!==op) throw Error("已切换标签页，识别结果已过期");
+            return data;
+        }
+        if(msg.action==="write" && site && op.snapshot) {
+            if(op.writing) throw Error("正在回读，请勿重复提交");
+            op.writing=true;
+            try {
+                const fresh=await question(sender);
+                if(JSON.stringify(op.snapshot)!==JSON.stringify(fresh.snapshot)) throw Error("题目或原有答案已更改，请重新识别");
+                const bound={tabId:tab.id,documentId:doc,snapshot:op.snapshot,partial:true,dropdown:true,path:new URL(tab.url).pathname};
+                await foreground(sender);
+                if(active.get(doc)!==op) throw Error("原题已切换");
+                const result=await writeQuestion(bound,site,{answers:msg.answers,detailed:true,overwriteIds:msg.overwriteIds,until:Date.now()+5000});
+                if(result.filled) {
+                    active.delete(doc);
+                    await record("receipts",op.ticket,()=>({filled:result.filled,at:Date.now()}));
+                }
+                return result;
+            } finally {op.writing=false;}
+        }
+        throw Error("当前操作不可用");
+    }
+    chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+        if(msg?.scope!=="whiteboard" || sender.id!==chrome.runtime.id) return;
+        handle(msg,sender).then(result=>reply({result}),error=>reply({error:String(error.message).slice(0,400)}));
+        return true;
+    });
+}

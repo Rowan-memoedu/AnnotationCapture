@@ -129,6 +129,7 @@ html[data-overlay] {
     min-width: 0;
 }
 .whiteboardSelectionActions[hidden],
+.whiteboardSelectionActions button[hidden],
 .whiteboardSelectionActions output[hidden] {
     display: none;
 }

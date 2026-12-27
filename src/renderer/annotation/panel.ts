@@ -211,7 +211,17 @@ inviteCode.on("keydown", (event) => {
 });
 const loginForm = view("y")
     .style({ gap: "12px" })
-    .add([p(t("邀请码")), inviteCode, loginButton]);
+    .add([
+        action("使用 GraspMemoEdu 登录", "ac-website-login", async () => {
+            await invoke("connectWebsite");
+            loginStatus.el.textContent = t(
+                "请在安装了白板扩展的浏览器中登录网站",
+            );
+        }),
+        p(t("邀请码")),
+        inviteCode,
+        loginButton,
+    ]);
 const accountActions = view("x")
     .style({ gap: "12px" })
     .add([

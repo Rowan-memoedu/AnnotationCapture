@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { mathAcademyOutput } from "../../src/main/mathAcademy";
+import {
+    mathAcademyOutput,
+    mathAcademyRecognition,
+} from "../../src/main/mathAcademy";
 
 describe("Math Academy paste output", () => {
+    it("keeps separate OCR blocks and rejects missing terms", () => {
+        expect(
+            mathAcademyRecognition("\\[5\\]\n\\[x^2\\]\n\\[\\dfrac{1}{7}\\]"),
+        ).toBe("5, x^2, \\frac{1}{7}");
+        expect(mathAcademyRecognition("a\\] \\[b")).toBe("a, b");
+        expect(
+            mathAcademyRecognition("\\begin{gathered}2x\\\\3y\\end{gathered}"),
+        ).toBe("2x, 3y");
+        expect(
+            mathAcademyRecognition(
+                "\\begin{aligned}p&=x\\\\[4pt]q&=z\\end{aligned}",
+            ),
+        ).toBe("p=x, q=z");
+        expect(() =>
+            mathAcademyRecognition("\\begin{gathered}x\\\\\\end{gathered}"),
+        ).toThrow();
+        expect(() => mathAcademyRecognition("a\\]\\[\\]\\[b")).toThrow();
+    });
     it.each([
         ["$$\\displaystyle \\dfrac{X+x}{2}$$", "\\frac{X+x}{2}"],
         ["\\int_0^1 x^2\\,dx", "\\int_0^1 x^2 dx"],

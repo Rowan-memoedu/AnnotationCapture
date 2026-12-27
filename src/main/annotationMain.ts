@@ -49,6 +49,7 @@ import {
 import { ArchiveRetention } from "./annotationRetention";
 import { AnnotationStartup } from "./annotationStartup";
 import { AnnotationUpdater, acknowledgeUpdate } from "./annotationUpdate";
+import { BoardLink } from "./boardLink";
 import { captureDefaults } from "./captureDefaults";
 import {
     captureMemoryConstrained,
@@ -153,6 +154,7 @@ let retention: ArchiveRetention;
 let startup: AnnotationStartup;
 let captureWindow: BrowserWindow | null = null;
 const webAnswers = new WebAnswerBridge();
+let boardLink: BoardLink | undefined;
 let webCapture: WebAnswerCapture | undefined;
 const captureResults = new Map<
     string,
@@ -1218,6 +1220,7 @@ handle("copyCaptureFormulaResult", (id, partIndex, editedPart) =>
 handle("captureConfig", () => config.public());
 handle("configureTools", (input) => {
     const result = config.saveTools(input);
+    boardLink?.changed();
     if (input.exitAfterRecognition !== undefined)
         captureWindow?.webContents.send(
             "annotation:exitAfterRecognitionChanged",
@@ -1492,6 +1495,7 @@ handle("configure", (input) => {
     try {
         const previousArchive = config.public().archiveRoot;
         const result = config.save(input);
+        boardLink?.changed();
         if (result.archiveRoot !== previousArchive) void startup.ensure();
         if (input.exitAfterRecognition !== undefined)
             captureWindow?.webContents.send(
@@ -1518,8 +1522,19 @@ handle("capture", (mode = "region") => {
         throw new Error("截图模式无效");
     void capture(undefined, mode);
 });
-handle("login", (code) => auth.login(code));
+handle("login", async (code) => {
+    const result = await auth.login(code);
+    void boardLink?.sync();
+    return result;
+});
+handle("connectWebsite", async () => {
+    config.requestBoardLink();
+    await shell.openExternal(
+        "https://memoedu.github.io/GraspMemoEdu-Pages/?whiteboard=connect",
+    );
+});
 handle("logout", () => {
+    boardLink?.logout();
     cancelPreparedFormula();
     const state = auth.logout();
     diagnostics.preferencesChanged();
@@ -1734,6 +1749,24 @@ else {
             ),
         );
         diagnostics.start();
+        if (
+            !args.testMode &&
+            (process.platform === "win32" || process.platform === "darwin")
+        ) {
+            boardLink = new BoardLink(
+                config,
+                webAnswers,
+                serviceUrl,
+                async () => {
+                    await auth.refresh();
+                    changed();
+                },
+                () => showPanel(),
+            );
+            webAnswers.boardConnected = () => void boardLink?.sync();
+            setInterval(() => void boardLink?.sync(), 30_000).unref();
+            void boardLink.sync();
+        }
         const resultClipboard = new ResultClipboard({
             readDigest: clipboardReadDigest,
             writeText: (text) => clipboard.writeText(text),

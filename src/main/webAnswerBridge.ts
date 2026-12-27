@@ -85,6 +85,7 @@ export type WebAnswerCapture = {
 class BrowserTimeout extends Error {}
 
 export class WebAnswerBridge {
+    boardConnected?: () => void;
     private server = createServer((socket) => this.attach(socket));
     private peers = new Set<Socket>();
     private peerWaiters = new Set<() => void>();
@@ -177,6 +178,7 @@ export class WebAnswerBridge {
     }
     private attach(socket: Socket) {
         this.peers.add(socket);
+        this.boardConnected?.();
         for (const finish of this.peerWaiters) finish();
         let buffer: Buffer = Buffer.alloc(0);
         socket.on("error", () => socket.destroy());
@@ -253,6 +255,21 @@ export class WebAnswerBridge {
                     if (error) finish(null, "无法连接原题所在的浏览器");
                 });
         });
+    }
+    async boardPeers(payload: Record<string, unknown>) {
+        const outputs = await Promise.allSettled(
+            Array.from(this.peers, (peer) =>
+                this.send<{
+                    account?: string;
+                    blocked?: boolean;
+                    grant?: string;
+                    requestPanel?: boolean;
+                }>(peer, { ...payload, action: "whiteboardState" }, 6000),
+            ),
+        );
+        return outputs.flatMap((r) =>
+            r.status === "fulfilled" && r.value ? [r.value] : [],
+        );
     }
     async annotatePage(): Promise<boolean> {
         // Leave time for the acknowledgement before falling back to a screenshot.

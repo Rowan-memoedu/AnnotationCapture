@@ -1,6 +1,6 @@
 // Browser regression for the public DOM and the lesson's pending-answer interface.
 const assert = require("node:assert/strict");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 
 (async () => {
     const { academyQuestion } = await import(
@@ -633,6 +633,124 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
             }
         }
         await twoBlanks.close();
+        {
+        // Bundle aliases change independently of the visible review widget.
+        const review = await browser.newPage();
+        const route = "https://mathacademy.com/tasks/82/topics/54/review";
+        await review.route(route, req => req.fulfill({contentType:"text/html",body:
+            '<div id="step-q91" class="questionWidget">Values: <div class="selectList"></div>' +
+            '<mjx-container><mjx-math aria-hidden="true"><div class="selectList"></div>' +
+            '<div class="selectList"></div></mjx-math></mjx-container>' +
+            '<button class="questionWidget-submitButton" disabled>Submit</button></div>'}));
+        await review.goto(route);
+        await review.addScriptTag({content: "window.academyQuestion = "+academyQuestion.toString()});
+        await review.evaluate(() => {
+            const element = document.querySelector(".questionWidget");
+            const submitButton = element.querySelector("button");
+            window.grades = 0;
+            submitButton.onclick = () => window.grades++;
+            const selects = [...document.querySelectorAll(".selectList")].map(element => {
+                element.innerHTML = '<span class="selectListFrame">?</span><span>A</span><span>B</span>';
+                const frame = element.firstElementChild;
+                const combo = {element,frame,questionId:91,config:{options:["A","B"]},selectedOption:null,
+                    onSelect() {submitButton.disabled = selects.some(s => !s.selectedOption);},
+                    reset() {this.selectedOption=null;frame.textContent="?";}};
+                combo.options = [...element.children].slice(1).map((option,index)=>{
+                    option.index=index;
+                    option.onmousedown=()=>{
+                        combo.selectedOption=option;
+                        frame.textContent=option.textContent;
+                        combo.onSelect();
+                    };
+                    return option;
+                });
+                return combo;
+            });
+            const question = {id:91};
+            const step = {id:"q91",unlocked:true,question,
+                bundleWidget:{element,question,submitButton,active:true,body:{selects}}};
+            window.bundleActivity = {taskId:82,topicId:54,step,steps:[step]};
+            window.MathJax = {startup:{document:{getMathItemsWithin:([typesetRoot])=>[
+                {math:"wrong nested option"}, {typesetRoot,math:"x=" + String.raw`\left\{\left(A\right)_{(S1)}\right\},y=\left\{\left(A\right)_{(S2)}\right\}`},
+            ]}}};
+        });
+        const bind = () => review.evaluate(() => academyQuestion(null,[],false,{dropdown:true,partial:true}));
+        const draft = await bind();
+        assert.ok(draft.snapshot, draft.error);
+        assert.match(draft.snapshot.context.question,/x=\[\[s2\]\],y=\[\[s3\]\]/);
+        assert.ok(!draft.snapshot.context.question.includes("wrong nested option"));
+        const commit = () => review.evaluate(snapshot => academyQuestion(snapshot,
+            ["o1","o2","o1"].map((value,i)=>({id:"s"+(i+1),value})),true,
+            {dropdown:true,partial:true}),draft.snapshot);
+        await review.evaluate(() => { window.duplicate = {...window.bundleActivity}; });
+        assert.equal((await commit()).filled, undefined);
+        await review.evaluate(() => {delete window.duplicate;});
+        const saved = await commit();
+        assert.equal(saved.filled,3,saved.error);
+        assert.deepEqual((await bind()).snapshot.context.fields.map(f=>f.current),["o1","o2","o1"]);
+        assert.equal(await review.evaluate(()=>window.grades),0);
+        await review.evaluate(() => {window.bundleActivity.topicId=57;});
+        assert.equal((await bind()).snapshot,undefined);
+        await review.evaluate(() => {
+            window.bundleActivity.topicId=54;
+            const w=window.bundleActivity.step.bundleWidget;
+            const table=document.createElement("table");
+            table.className="questionWidget-choicesTable";
+            w.selectedChoice=null;
+            w.submitButton.disabled=true;
+            for (const [i,letter] of [..."abcde"].entries()) {
+                const tr=table.insertRow();
+                const button=document.createElement("div");
+                button.className="questionWidget-choiceLetterCircle";
+                button.id="questionWidget-choiceLetterCircle-91-"+letter;
+                button.textContent=letter;
+                button.onclick=()=>{w.selectedChoice=i+1;w.submitButton.disabled=false;};
+                tr.insertCell().append(button);
+                tr.insertCell().textContent="Item "+i;
+            }
+            w.body=undefined;
+            w.element.replaceChildren("Select an item",table,w.submitButton);
+        });
+        const fillAll = async values => {
+            const data=await bind();
+            assert.ok(data.snapshot,data.error);
+            return review.evaluate(({snapshot,values}) => academyQuestion(snapshot,
+                values.map((value,i)=>({id:"s"+(i+1),value})),true,
+                {dropdown:true,partial:true}),{snapshot:data.snapshot,values});
+        };
+        assert.deepEqual((await fillAll(["d"])).readback,[{id:"s1",value:"d"}]);
+        assert.deepEqual((await fillAll(["c"])).conflicts,["s1"]);
+        await review.evaluate(() => {
+            const w=window.bundleActivity.step.bundleWidget;
+            w.selectedChoice=null;
+            w.submitButton.disabled=true;
+            for(const el of w.element.querySelectorAll(".questionWidget-choiceLetterCircle")) {
+                el.onclick=()=>{
+                    el.style.background="navy";
+                    el.style.color="white";
+                    w.submitButton.disabled=false;
+                };
+            }
+        });
+        assert.deepEqual((await fillAll(["b"])).readback,[{id:"s1",value:"b"}]);
+        assert.deepEqual((await fillAll(["e"])).conflicts,["s1"]);
+        await review.evaluate(() => {
+            const first=document.querySelector(".questionWidget-choiceLetterCircle");
+            first.style.background="teal";
+            first.style.color="white";
+        });
+        assert.equal((await bind()).snapshot,undefined);
+        await review.evaluate(() => {
+            const w=window.bundleActivity.step.bundleWidget;
+            w.submitButton.disabled=true;
+            const field=document.createElement("input");
+            field.oninput=()=>{w.submitButton.disabled=!field.value;};
+            w.element.replaceChildren("Your answer",field,w.submitButton);
+        });
+        assert.deepEqual((await fillAll(["8"])).readback,[{id:"s1",value:"8"}]);
+        assert.equal(await review.evaluate(()=>window.grades),0);
+        await review.close();
+        }
         console.log(
             "Verified Lesson, Review, Multistep, and Quiz bindings, partial two-blank readback, stale questions, and no grading",
         );

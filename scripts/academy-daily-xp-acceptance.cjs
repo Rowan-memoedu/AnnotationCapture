@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 
 const extension = path.resolve(process.env.ANNOTATION_EXTENSION_SOURCE || "browser");
 const evidence = process.env.ANNOTATION_EVIDENCE;

@@ -17,6 +17,8 @@ static BOOL IsSiteTitle(NSString *title) {
 static BOOL SiteIsForeground(void) {
     NSRunningApplication *application = NSWorkspace.sharedWorkspace.frontmostApplication;
     if (!IsBrowser(application.bundleIdentifier)) return NO;
+    if ([application.bundleIdentifier isEqualToString:@"com.google.Chrome"] ||
+        [application.bundleIdentifier isEqualToString:@"com.microsoft.edgemac"]) return YES;
     // The screenshot permission already granted to the app also makes window
     // titles available. Only the frontmost browser window is considered.
     NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(

@@ -1,7 +1,7 @@
 // Run against the Vite whiteboard output with Playwright's isolated headless Chromium.
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 
 async function run(browser) {
     const root = path.resolve(process.argv[2]);
