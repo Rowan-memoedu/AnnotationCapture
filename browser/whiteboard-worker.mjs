@@ -39,8 +39,14 @@ async function question(sender,identityOnly=false) {
 async function context(sender) {
     const identity = siteAdapter(sender.url)?await question(sender,true):{};
     const {submitted,root,...stable}=identity;
-    const page=await fingerprint([sender.url,stable,(await current())?.accountId, sender.tab.incognito]);
-    return {page,submitted,root};
+    const account=await current();
+    const key=id=>fingerprint([sender.url,stable,id,sender.tab.incognito]);
+    const page=await key(account?.accountId);
+    // Identify a late automatic link without exposing the account or weakening
+    // the separate draft keys. A task change must still close the old board.
+    const guestPage=account?.accountId && ["desktop","website"].includes(account.source)
+        ? await key(undefined) : undefined;
+    return {page,submitted,root,guestPage};
 }
 export async function configureHost(pattern,enabled) {
     if(!/^https?:\/\/[^/*?#@]+\/\*$/.test(pattern) || pattern.startsWith(new URL(graspRoot).origin+"/") || siteAdapter(pattern)) throw Error("不支持此站点");

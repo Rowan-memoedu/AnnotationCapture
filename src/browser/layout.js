@@ -26,6 +26,23 @@ export function layout(isAcademy,root,host) {
         else if(!host.isConnected) parent.append(host);
     }
     function show(mode) {
+        // Reflow can move an active question by many screens. Keep the same
+        // question on the native scroll surface, even across a mode change.
+        const narrow=isAcademy && (host.hasAttribute("data-ma-narrow") ||
+            (mode==="paper" && document.documentElement.clientWidth<760));
+        const top=node=>node.getBoundingClientRect().top;
+        const anchor=narrow && Array.from(document.querySelectorAll(
+            "#wrap .questionWidget,#wrap .exampleQuestion,#wrap .stepContent"
+        )).find(node=>top(node)<innerHeight && node.getBoundingClientRect().bottom>56);
+        const y=anchor && top(anchor);
+        arrange(mode);
+        if(anchor?.isConnected) {
+            const limit=host.hasAttribute("data-ma-narrow") ? innerHeight*.54-96 : innerHeight;
+            const delta=top(anchor)-Math.min(y,Math.max(56,limit));
+            if(Math.abs(delta)>1) window.scrollBy({top:delta,behavior:"instant"});
+        }
+    }
+    function arrange(mode) {
         reset();
         view=mode;
         root.classList.toggle("left",left);
@@ -42,50 +59,77 @@ export function layout(isAcademy,root,host) {
         const width=Math.min(w,Math.floor(max),Math.max(300,Math.round(manual || w*(isAcademy ? .39 : .34))));
         root.style.setProperty("--width",width+"px");
         if(!content) return;
+        const available=w<760?w:w-width;
+        const header=wrap.querySelector(":scope > #header") || document.getElementById("progressBar")?.closest("header");
+        const fixed=header && getComputedStyle(header).position==="fixed";
+        // The learning dashboard draws two overlapping, fixed navigation
+        // layers with generated IDs. Measure their bottom edge, not their sum.
+        const banners=[...new Set([.25,.5,.9].flatMap(x=>document.elementsFromPoint(w*x,16)))]
+            .filter(el=>{
+                if(el===host || getComputedStyle(el).position!=="fixed") return false;
+                const rect=el.getBoundingClientRect();
+                return rect.width>=w/2 && rect.top<=16 && rect.bottom<innerHeight/3;
+            });
+        const measure=()=>host.style.setProperty("--ink-header",Math.ceil(Math.max(
+            header?.getBoundingClientRect().height||0,...banners.map(el=>el.getBoundingClientRect().bottom)
+        ))+"px");
+        if(header || banners.length) {
+            measure();
+            headerSize=new ResizeObserver(measure);
+            for(const el of new Set([header,...banners])) if(el) headerSize.observe(el);
+        }
+        // Each page owns its columns. In a lesson they sit directly under
+        // #content. On the dashboard both the task list and sidebar live
+        // inside ONE child of #content. Only fold a verified sibling of work.
+        const work=".questionWidget,.exampleQuestion,[id^='step-'],[id^='task-'],#taskAnswersFrame";
+        const ownsWork=el=>el.matches(work) || el.querySelector(work);
+        const sidebar=content.querySelector(".sidebarFrame #topicName, .sidebarFrame #courseName");
+        let directory=sidebar?.closest(".sidebarFrame")?.parentElement;
+        while(directory && directory!==content && !ownsWork(directory)) {
+            const row=directory.parentElement;
+            const main=Array.from(row.children).filter(el=>el!==directory && ownsWork(el));
+            if(main.length) {
+                if(row!==content) {
+                    set(row,"max-width","100%");
+                    set(row,"box-sizing","border-box");
+                }
+                if(!expand && available<wrap.scrollWidth) {
+                    set(directory,"display","none");
+                    for(const block of main) {
+                        set(block,"margin-left","0px");
+                        set(block,"max-width","100%");
+                        set(block,"box-sizing","border-box");
+                    }
+                }
+                break;
+            }
+            directory=row;
+        }
+        if(!expand && available<wrap.scrollWidth) {
+            for(const menu of content.querySelectorAll("#lessonMenu,#topicMenu,#stepsMenu,#tableOfContents,#lessonNavigation,#lessonOutline,#stepList,#topicNavigation,.lessonMenu,.tableOfContents,.topicMenu")) {
+                if(!ownsWork(menu)) set(menu,"display","none");
+            }
+        }
         if(w<760) {
             host.setAttribute("data-ma-narrow","");
-            set(wrap,"box-sizing","border-box");
+            // Reserve space after the last exercise for the fixed bottom
+            // canvas. A nested scroll container would jump to its own top.
+            set(document.documentElement,"scroll-padding-bottom","46dvh");
+            set(document.body,"padding-bottom","calc(46dvh + "+getComputedStyle(document.body).paddingBottom+")");
+            set(document.body,"min-width","0px");
             set(wrap,"width","100%");
-            set(wrap,"min-width","0px");
-            set(wrap,"height","54dvh");
-            set(wrap,"overflow","auto");
-            set(content,"max-width","100%");
-            set(content,"min-width","0px");
-            set(content,"box-sizing","border-box");
-            for(const block of content.querySelectorAll(":scope > :has(.questionWidget),.questionWidget,.stepContent")) {
+            set(wrap,"margin-inline","0");
+            for(const block of [wrap,content,...content.querySelectorAll(
+                ":scope > :has(.questionWidget),.questionWidget,.exampleQuestion,.stepContent,.lessonContent,#lessonFrame,#topicFrame"
+            )]) {
+                set(block,"min-width","0px");
                 set(block,"max-width","100%");
                 set(block,"box-sizing","border-box");
             }
+            for(const block of content.querySelectorAll(".questionWidget,.exampleQuestion")) {
+                if(block.scrollWidth>block.clientWidth+1) set(block,"overflow-x","auto");
+            }
             return;
-        }
-        const available=w-width;
-        const header=wrap.querySelector(":scope > #header") || document.getElementById("progressBar")?.closest("header");
-        const fixed=header && getComputedStyle(header).position==="fixed";
-        const measure=()=>host.style.setProperty("--ink-header",Math.max(0,Math.round(header?.getBoundingClientRect().height||0))+"px");
-        if(header) {
-            measure();
-            headerSize=new ResizeObserver(measure);
-            headerSize.observe(header);
-        }
-        // MA's generated column IDs vary between topics. Match the column by
-        // ownership of the topic navigation, never by width or generated ID.
-        const directory=Array.from(content.children).find(column=>
-            column.querySelector(".sidebarFrame #topicName, .sidebarFrame #courseName") &&
-            !column.querySelector(".questionWidget,.exampleQuestion,[id^='step-']"));
-        const reading=Array.from(content.children).find(column=>column!==directory &&
-            column.matches(":has(.exampleQuestion),:has(.questionWidget),:has([id^='step-'])"));
-        if(!expand && available < wrap.scrollWidth) {
-            if(directory) {
-                set(directory,"display","none");
-                if(reading) {
-                    set(reading,"margin-left","0px");
-                    set(reading,"width","100%");
-                    set(reading,"max-width","100%");
-                }
-            }
-            for(const menu of content.querySelectorAll("#lessonMenu,#topicMenu,#stepsMenu,#tableOfContents,#lessonNavigation,#lessonOutline,#stepList,#topicNavigation,.lessonMenu,.tableOfContents,.topicMenu")) {
-                if(!menu.querySelector(".questionWidget")) set(menu,"display","none");
-            }
         }
         if(embedded) {
             // Keep the site's real progress controls above both columns. Only the

@@ -12,13 +12,17 @@ MA 右侧贴边的笔形按钮打开白板。悬停或用 Tab 展开，学习页
 
 点击「识别」或按 Ctrl+Shift+Enter 选择输出类型，只有「保存为默认」才更改下次识别的类型。关闭「识别后自动退出」时，结果逐条贴在画面上，点击结果复制，多项可分别复制。在兼容的 MA 公式和文本框中可点「填入」。若开启自动退出，复制成功后收起白板，复制失败时保留原文。
 
+每组公式按原顺序分行排版。点一行复制这一项，点组首的复制图标复制全部。行尾的填入图标只处理本行，组首的填入图标按顺序填写整组。矩阵、区间和附带条件的公式保留在同一项。排版和复制分别使用显示公式和所选格式的原文。无法排版时仅该项显示原文，部分计算失败时保留原式与可用结果供复核。
+
+桌面和两种浏览器宿主共用 `formulaProvider` 的响应校验、`formulaOutput` 的格式转换和 `renderResultPart` 的 SVG 预览。网关每次最多返回 12 项。扩展按需在隔离画布加载桌面版随附的 MathJax，网站沿用自身的 MathJax。宿主负责授权、计算权限、可填写控件和判题边界。
+
 点击「提交」直接填答，悬停展开「区域选择」「保留小数」「设置」。遇到分式或多个空位，先用「识别填答」核对各行。指定单空时，圈选只属于这一空的笔迹。网页已选中的选项、已有文本和题目身份都参与回读。控件状态不明确时保留现场，不自动重填或触发判题。
 
 扩展页面与第三方网站隔离。独立编辑器使用 MessageChannel 和每帧随机票据。笔迹在扩展私有 IndexedDB 中按页面、题目和身份保存，切换标签页会使待填写操作失效。全界面批注通过唯一的内容块定位，重复文本无法消歧时保留原稿。按住空格临时操作网页。套索选区可在白板和页面间复制，单击放置，Esc 取消。
 
 识别服务使用限白板用途的账号，普通网页仅提供识别、复制和本机计算。MA 的「提交」只填写和逐项回读，判题仍须显式操作原站。用户明确框选网页时才按需采集可见区，裁剪后仅发送选区。扩展不读取网站学习凭据。登录网站时走一次性授权，退出后暂停自动关联。偏好经白名单传输，笔迹、设备目录和诊断授权不参加同步。
 
-本地回归使用 `node scripts/browser-board-acceptance.cjs`，需 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。
+本地回归先执行 `node scripts/stage-browser.cjs`，再执行 `node scripts/browser-board-acceptance.cjs` 和 `node scripts/browser-result-acceptance.cjs`。前者覆盖入口、手写和恢复，后者验证独立打包的 MathJax、逐项复制、填写、部分计算和排版失败。两者需 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。
 
 Windows 隔离验收统一用 `scripts/acceptance-chromium.cjs` 启动浏览器，合并 Playwright、脚本和系统兼容性所需的禁用项。用 `node scripts/acceptance-chromium-check.cjs <浏览器可执行文件路径>` 核对临时上下文和持久上下文两种启动方式的实际参数。
 

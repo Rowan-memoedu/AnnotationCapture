@@ -1,4 +1,5 @@
 import { edgeTray, watchInkEdges } from "../../browser/edge-tools.js";
+import { typesetPreview } from "../../browser/preview-frame";
 import "../../browser/edge-tools.css";
 import { holdToShape, recognizeHeldShape } from "./holdShape";
 import {
@@ -1801,7 +1802,8 @@ function installEdges(port: MessagePort, self: boolean) {
         "bottom",
         english ? "Drawing tools" : "展开绘图工具",
     );
-    let top = (near: boolean) => port.postMessage({ topEdge: near });
+    let top = (near: boolean, inCanvas?: boolean) =>
+        port.postMessage({ topEdge: near, inCanvas });
     if (self) {
         const bar = document.createElement("div");
         document.body.append(bar);
@@ -1813,11 +1815,12 @@ function installEdges(port: MessagePort, self: boolean) {
             bar,
         );
         toolIcon(exit, "close");
-        top = edgeTray(
+        const actions = edgeTray(
             bar,
             "top",
             english ? "Annotation tools" : "展开批注操作",
-        ).near;
+        );
+        top = (near) => actions.near(near);
     }
     watchInkEdges(bottom, top);
 }
@@ -2019,6 +2022,8 @@ function connect(event: MessageEvent) {
             else if (command === "preferences") configure(value);
             else if (command === "language") language(value);
             else if (command === "revision") result = revision;
+            else if (command === "typeset")
+                result = await typesetPreview(value);
             else if (command === "present") {
                 // requestAnimationFrame is suspended in a background tab. A
                 // visibility change must not invalidate the restored scene.

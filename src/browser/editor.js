@@ -14,7 +14,10 @@ export function createEditor(mode,container,host,events) {
     let id=0,page,active=false,selected=false;
     let ready,fail;
     const connected=new Promise((resolve,reject)=>{ready=resolve;fail=reject;});
-    const timeout=setTimeout(()=>fail(Error("白板未能启动，请检查页面权限或更新扩展")),20000);
+    // Loading the extension document can be deferred on a busy browser,
+    // especially immediately after reload. Time the load separately from RPC.
+    const expired=()=>fail(Error("白板未能启动，请检查页面权限或更新扩展"));
+    let timeout=setTimeout(expired,60000);
     const call=(command,value)=>new Promise((resolve,reject)=>{
         const op=++id;
         const timer=setTimeout(()=>{pending.delete(op);reject(Error("编辑器超时，请先保留当前页面"));},10000);
@@ -38,7 +41,7 @@ export function createEditor(mode,container,host,events) {
         if(data.change && page) journal.change(data.change);
         if(data.inkScale) journal.scale(data.inkScale);
         if(data.preferences) events.preferences(data.preferences);
-        if(typeof data.topEdge==="boolean" && !iframe.hidden) events.topEdge(data.topEdge);
+        if(typeof data.topEdge==="boolean" && !iframe.hidden) events.topEdge(data.topEdge,data.inCanvas===true);
         if(data.selection) {selected=!!data.selection.count;events.selection(mode,selected);}
         if(data.wheel) wheel(data.wheel,host);
         if(data.pass!==undefined) events.pass(data.pass);
@@ -50,6 +53,8 @@ export function createEditor(mode,container,host,events) {
     iframe.className=mode;
     iframe.hidden=true;
     iframe.addEventListener("load",()=>{
+        clearTimeout(timeout);
+        timeout=setTimeout(expired,20000);
         iframe.contentWindow.postMessage({type:"annotation-whiteboard:v1",ticket,watch:true,
             overlay:mode==="page",edgeTools:"host",language:events.language(),referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
     },{once:true});

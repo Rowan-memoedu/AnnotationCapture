@@ -23,6 +23,70 @@ export type FormulaProvider = {
     ) => Promise<Recognition>;
 };
 
+// Keep matrices, intervals and conditions within the service's own boundaries.
+export function normalizeRecognition(
+    value: {
+        latex: string;
+        formulas?: unknown;
+        calculatorParts?: unknown;
+        calculatorSupported?: boolean;
+        sourceFormulas?: unknown;
+        sourceLatex?: unknown;
+        detectedType?: Recognition["detectedType"];
+    },
+    outputFormat: OutputFormat = "latex",
+    multipleFormulas = false,
+    allowEmpty = false,
+) {
+    const formulas =
+        multipleFormulas &&
+        Array.isArray(value.formulas) &&
+        value.formulas.length >= 1 &&
+        value.formulas.length <= 12 &&
+        value.formulas.every((entry) => typeof entry === "string")
+            ? value.formulas.map((entry) =>
+                  normalizeOutput(entry, outputFormat),
+              )
+            : undefined;
+    if (multipleFormulas && value.formulas !== undefined && !formulas)
+        throw new Error("识别服务返回的公式列表无效");
+    const parts = value.calculatorParts;
+    const calculatorParts =
+        outputFormat === "calculator" &&
+        value.calculatorSupported === false &&
+        Array.isArray(parts) &&
+        parts.length === formulas?.length &&
+        parts.every((entry) => entry === null || typeof entry === "string")
+            ? parts.map((entry) =>
+                  entry === null ? null : normalizeOutput(entry, "calculator"),
+              )
+            : undefined;
+    const source = value.sourceFormulas;
+    const sourceFormulas =
+        Array.isArray(source) &&
+        source.length === formulas?.length &&
+        source.every((entry) => typeof entry === "string")
+            ? source.map((entry) => normalizeOutput(entry, "latex"))
+            : (formulas?.length ?? 1) === 1 &&
+                typeof value.sourceLatex === "string"
+              ? [normalizeOutput(value.sourceLatex, "latex")]
+              : undefined;
+    return {
+        latex:
+            formulas?.join("\n") ??
+            (allowEmpty && !value.latex
+                ? ""
+                : normalizeOutput(
+                      value.latex,
+                      outputFormat,
+                      value.detectedType,
+                  )),
+        ...(formulas ? { formulas } : {}),
+        ...(sourceFormulas ? { sourceFormulas } : {}),
+        ...(calculatorParts ? { calculatorParts } : {}),
+    };
+}
+
 export function normalizeOutput(
     text: string,
     format: OutputFormat = "latex",

@@ -1,12 +1,8 @@
-const { chromium } = require("./acceptance-chromium.cjs");
+const {openTestBoard}=require("./acceptance-whiteboard.cjs");
 const assert=require("node:assert/strict");
 const path=require("node:path");
-const extension=path.join(require("./artifacts.cjs"),"browser");
 (async()=>{
-    const browser=await chromium.launchPersistentContext("",{headless:true,channel:"chromium",
-        executablePath:process.env.ANNOTATION_TEST_BROWSER || undefined,
-        viewport:{width:1440,height:890},
-        args:["--disable-extensions-except="+extension,"--load-extension="+extension]});
+    const {browser,dispose}=await openTestBoard({width:1440,height:890});
     try {
         const worker=browser.serviceWorkers()[0] || await browser.waitForEvent("serviceworker",{timeout:10000});
         assert.match(worker.url(),/gdejildelbenfhefjohighebigmnmame/);
@@ -33,8 +29,13 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
                 return chrome.tabs.sendMessage(tab.id,{board:"open",mode},{frameId:0});
             },mode);
             assert.equal(ok,true,"Open "+mode);
-            const frame=page.frames().find(child=>child.url().includes("whiteboard.html") && child.name()===mode) ||
-                page.frames().filter(child=>child.url().includes("whiteboard.html")).at(-1);
+            // The editor reuses both frames. The last-created frame can be
+            // hidden after switching back to the first drawing surface.
+            const candidates=page.frames().filter(child=>child.url().includes("whiteboard.html"));
+            const shown=await Promise.all(candidates.map(async child=>
+                (await child.frameElement()).evaluate((node,name)=>!node.hidden && node.classList.contains(name),mode)));
+            const frame=candidates[shown.indexOf(true)];
+            assert.ok(frame,"visible editor for "+mode);
             const canvas=frame.locator("#board");
             await canvas.waitFor({timeout:5000});
             return canvas;
@@ -85,7 +86,7 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const touch=async (name,click=false)=>{
             const item=await shadow('[aria-label="'+name+'"]');
             assert.ok(item && !item.hidden,name);
-            await page.mouse.move(item.x,item.y);
+            await page.mouse.move(item.x,item.y,{steps:6});
             if(click) await page.mouse.click(item.x,item.y);
             await page.waitForTimeout(195);
         };
@@ -110,11 +111,39 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
                 }});
                 return res.result;
             }),true);
-            await page.waitForTimeout(230);
-            assert.ok((await shadow(".inkHoverLabel:not([hidden])"))?.x>0);
+            let hint;
+            for(let i=0;i<16&&!hint;i++) {
+                await page.waitForTimeout(100);
+                hint=await shadow(".inkHoverLabel:not([hidden])");
+            }
+            if(!hint && process.env.ANNOTATION_EVIDENCE) {
+                await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"hover-failure.png")});
+                console.log("missed hint",await shadow(".inkEdgeTray"),await shadow('[aria-label="提交"]'),await shadow(".inkTool:hover"));
+            }
+            assert.ok(hint?.x>0,"hovering the icon should display its label");
+            if(canvas===paper) {
+                // Exercise a guest becoming linked while the pointer rests on
+                // Submit. Wait for the real journal switch, not a fixed delay.
+                await options.evaluate(async()=>{
+                    const {record}=await import("./board-store.mjs");
+                    chrome.runtime.onMessage.addListener(msg=>{
+                        if(msg?.scope==="whiteboard" && msg.action==="load") window.linkedLoad=true;
+                    });
+                    await record("accounts","current",()=>({accountId:"offline-fixture",source:"desktop"}));
+                });
+                await options.waitForFunction(()=>window.linkedLoad,null,{timeout:5000});
+                assert.equal((await shadow(".inkEdgeTray")).shown,true,"linking must not close the toolbar");
+                assert.ok(await shadow(".inkHoverLabel:not([hidden])"),"linking must preserve the hover label");
+            }
             assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
             if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
                 await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
+            await page.mouse.move(b.x+b.width/2,b.y+300,{steps:12});
+            await page.waitForTimeout(410);
+            assert.equal((await shadow(".inkEdgeTray")).shown,false,"return from the shelf into the canvas");
+            assert.equal((await shadow('[aria-label="区域选择"]')).x,0,"close the shelf too");
+            await page.mouse.move(b.x+100,b.y+5,{steps:7});
+            await page.waitForTimeout(200);
             await touch("识别",true);
             assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
             await page.keyboard.press("Home");
@@ -224,12 +253,69 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.locator("[data-ma-narrow]").waitFor({state:"attached",timeout:3000});
         assert.ok((await page.locator("#wrap").boundingBox()).height <= (await paper.boundingBox()).y+1);
         assert.ok(await edge()<=718);
+        await page.evaluate(()=>{
+            const question=document.querySelector(".questionWidget");
+            const previous=document.createElement("div"),after=document.createElement("div");
+            previous.style.height="3800px";after.style.height="1100px";
+            question.before(previous);question.after(after);
+            document.querySelector("#group").style.minWidth="732px";
+            scrollTo(0,scrollY+question.getBoundingClientRect().top-86);
+        });
+        await page.setViewportSize({width:515,height:697});
+        await page.waitForFunction(()=>document.querySelector("#group").clientWidth<515);
+        const visibleQuestion=()=>page.locator(".questionWidget").evaluate(el=>{
+            const rect=el.getBoundingClientRect();
+            return {y:Math.round(rect.y),native:scrollY>3000,width:document.documentElement.scrollWidth};
+        });
+        assert.deepEqual(await visibleQuestion(),{y:86,native:true,width:515});
+        await open("page");
+        assert.equal((await visibleQuestion()).y,86);
+        paper=await open("paper");
+        assert.deepEqual(await visibleQuestion(),{y:86,native:true,width:515});
         await page.setViewportSize({width:1440,height:890});
         await page.locator("[data-ma-column]").waitFor({state:"attached",timeout:3000});
         await open("page");
         assert.equal(await edge(),before,"review centers again in full-page mode");
         assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"0px");
         await page.keyboard.press("Escape");
+        await page.evaluate(()=>{
+            window.scrollTo(0,0);
+            const content=document.querySelector("#stepsFrame");
+            content.id="content";
+            content.style.paddingTop="90px";
+            content.innerHTML='<div style="width:1000px"><div id="course" style="width:350px;float:left">'+
+                '<div class="sidebarFrame"><a id="courseName">Course</a></div></div>'+
+                '<div id="taskAnswersFrame" hidden></div>'+
+                '<div style="width:750px;margin-left:390px"><button id="task-1">Start</button></div>'+
+                '<div style="width:750px;margin-left:390px"><a id="task-2" href="#older">History</a></div></div>';
+            document.querySelector("#task-1").onclick=e=>{e.target.dataset.visited="true";};
+            for(const [height,parent] of [[51,document.body],[46,document.getElementById("wrap")]]) {
+                const layer=document.createElement("div");
+                layer.style.cssText="position:fixed;left:0;top:0;z-index:10;width:100%;height:"+height+"px";
+                parent.prepend(layer);
+            }
+        });
+        const task=page.locator("#task-1");
+        const originalX=(await task.boundingBox()).x;
+        const dashboard=await open("paper");
+        const bounds=await dashboard.boundingBox();
+        assert.equal(bounds.y,51,"navigation background must not cover the top tools");
+        assert.equal(await page.locator("#course").isVisible(),false);
+        for(const selector of ["#task-1","#task-2"]) {
+            const box=await page.locator(selector).boundingBox();
+            assert.ok(box && box.x<originalX && box.x+box.width<bounds.x,"keep current and historical tasks on the left");
+        }
+        await task.click({timeout:2500});
+        assert.equal(await task.getAttribute("data-visited"),"true");
+        await page.mouse.move(bounds.x+125,bounds.y+100);
+        await page.mouse.move(bounds.x+125,bounds.y+6,{steps:8});
+        await page.waitForTimeout(250);
+        assert.equal((await shadow(".inkEdgeTray")).shown,true);
+        await dashboard.focus();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(()=>!document.querySelector("[data-ma-column]"),null,{timeout:3000});
+        assert.equal((await task.boundingBox()).x,originalX);
+        assert.equal(await page.locator("#course").isVisible(),true);
         await page.evaluate(()=>{document.body.dataset.preserved="learner";});
         // An unpacked command-line-only install disappears on runtime.reload.
         // Exercise the actual install hook on a live tab without its host.
@@ -250,5 +336,5 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await openFromDock();
         assert.deepEqual(errors,[]);
         console.log("Browser whiteboard passed: isolated frame, real pointer input, local restore, scrolling, teardown");
-    } finally {await browser.close();}
+    } finally {await dispose();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

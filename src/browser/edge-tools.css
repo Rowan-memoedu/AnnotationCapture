@@ -106,7 +106,42 @@ dialog.inkLanguage button:is(:hover,:focus-visible,[aria-pressed=true]) {
     overflow-wrap: anywhere;
     user-select: text;
 }
-.inkResults :is(.ac-result-part-actions,.inkPinActions) { grid-column: 1/-1; display: flex; flex-wrap: wrap; }
+.inkResultPreview { display:grid; gap:5px; flex:1 0 100%; min-width:0; }
+.inkResults .inkPreview, .inkResultPreview .inkPreview {
+    display: block;
+    max-width: 100%;
+    overflow: auto;
+    scrollbar-width: thin;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    text-align: start;
+    font: 16px/1.45 "Cambria Math", system-ui, sans-serif;
+    color: #163347;
+}
+.inkPreview .ac-recognition-math {
+    display:inline-block;
+    vertical-align:middle;
+    background:currentColor;
+    mask:center / contain no-repeat;
+}
+.inkResults .inkTool { width: 32px; display:grid; place-items:center; padding:4px; }
+.inkResults .ac-result-part-actions { grid-column: 1/-1; display:grid; min-width:0; }
+.inkResults .ac-result-row {
+    display:grid;
+    grid-template-columns: 22px minmax(0,1fr) auto;
+    align-items:center;
+    gap:4px;
+    border-top:1px solid #e1eaf1;
+    min-width:0;
+    padding:3px 0;
+}
+.inkResults .ac-result-row::before {
+    content:attr(data-index);
+    color:#516e83;
+    text-align:center;
+    font:12px/1.4 system-ui,sans-serif;
+}
+.inkResults .inkPinActions { grid-column:1/-1; flex-wrap:wrap; }
 .inkResults .inkPinActions { display:none; justify-content:flex-end; }
 .inkResults > div:is(:hover,:focus-within) .inkPinActions { display:flex; }
 .inkResults button:hover, .inkResults .ac-primary { background:#e7f3fc; }

@@ -35,6 +35,7 @@ await bundle("src/browser/host.js", "host.js", {
         build.onResolve({filter:/^\.\/calculatorEngine$/}, () => ({path:source("src/browser/engine.js")}));
     }}],
 });
+require("./mathjax-assets.cjs")(path.join(out, "mathjax"));
 const html = read("src/renderer/whiteboard.html")
     .replace("</head>", '<link rel="stylesheet" href="editor.css">\n</head>')
     .replace('./annotation/whiteboardEditor.ts','./editor.js');

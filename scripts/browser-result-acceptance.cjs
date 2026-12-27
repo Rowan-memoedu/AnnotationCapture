@@ -1,0 +1,105 @@
+// Use the packaged extension renderer and the exact portable result module.
+const {openTestBoard}=require("./acceptance-whiteboard.cjs");
+const {execFileSync}=require("node:child_process");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+
+async function check(browser) {
+    const page=await browser.newPage();
+    const origin="https://board.fixture";
+    const runtime=execFileSync(process.execPath,["scripts/build-whiteboard-runtime.cjs"],{encoding:"utf8",maxBuffer:4*1024*1024});
+    await page.route(origin+"/**",route=>route.request().url().endsWith(".js")?
+        route.fulfill({contentType:"text/javascript",body:runtime}):
+        route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset=utf-8><main style="position:relative;height:640px;width:520px"></main>'}));
+    await page.goto(origin+"/");
+    await page.addStyleTag({content:fs.readFileSync("src/browser/edge-tools.css","utf8")});
+    const inputs=["\\frac{1}{2}","\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}","\\sqrt{3}+x^2"];
+    page.on("pageerror",err=>console.error(err.message.slice(0,180)));
+    const violations=[];
+    page.on("console",msg=>{
+        if(msg.type()==="error") console.warn(msg.text().slice(0,320));
+        if(msg.text().includes("Content Security Policy")) violations.push(msg.text());
+    });
+    await page.evaluate(async inputs=>{
+        const {resultRack,recognitionCard,recognitionRequest}=await import("/runtime.js");
+        Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>window.copied=text}});
+        const ticket=crypto.randomUUID(), chan=new MessageChannel(), pending=new Map();
+        let id=0;
+        const frame=document.createElement("iframe");
+        frame.style.cssText="position:absolute;left:560px;top:10px;width:440px;height:640px;border:0";
+        const live=new Promise(resolve=>chan.port1.onmessage=({data})=>{
+            if(data.ready) resolve();
+            if(pending.has(data.id)) {
+                const {ok,no}=pending.get(data.id);pending.delete(data.id);
+                if(data.failed) no(Error("typesetting failed")); else ok(data.result);
+            }
+        });
+        frame.src="chrome-extension://gdejildelbenfhefjohighebigmnmame/whiteboard.html#"+ticket;
+        frame.onload=()=>frame.contentWindow.postMessage({type:"annotation-whiteboard:v1",ticket,watch:true,edgeTools:"host"},"*",[chan.port2]);
+        document.body.append(frame);
+        await Promise.race([live,new Promise((_,fail)=>setTimeout(()=>fail(Error("frame did not start")),30000))]);
+        const typeset=value=>new Promise((ok,no)=>{
+            pending.set(++id,{ok,no});
+            chan.port1.postMessage({id,command:"typeset",value});
+        });
+        const rack=resultRack(document.querySelector("main"));
+        window.switchLocale=()=>rack.setEnglish(true);
+        window.addResults=async (value,format,compute)=>{
+            const result=await recognitionCard(value,format,compute,4);
+            rack.pin({...result,typeset,fill:()=>window.filled=result.parts,fillPart:i=>window.filled=[result.parts[i]]});
+            return result;
+        };
+        if(!recognitionRequest("mathAcademy").multipleFormulas || recognitionRequest("text").multipleFormulas)
+            throw Error("format routing");
+        await window.addResults({latex:inputs.join("\n"),formulas:inputs},"latex");
+    },inputs);
+    const card=page.locator(".inkResults > div").first(), rows=card.locator(".ac-result-row");
+    await rows.nth(2).locator(".ac-recognition-math").waitFor({timeout:20000});
+    assert.equal(await card.locator(".ac-recognition-math").count(),3);
+    for (const [i,input] of inputs.entries()) {
+        const row=rows.nth(i);
+        const formula=row.locator(".ac-recognition-math");
+        assert.equal(await formula.getAttribute("aria-label"),input);
+        assert.equal(await formula.innerText(),"");
+        assert.ok(await formula.evaluate(async el=>{
+            const url=el.style.maskImage.match(/^url\("(.*)"\)$/)?.[1];
+            const img=new Image(); img.src=url; await img.decode();
+            return img.naturalWidth>0 && el.getBoundingClientRect().height>8;
+        }));
+        await row.locator(".ac-copy-result-part").click();
+        assert.equal(await page.evaluate(()=>window.copied),input);
+        await row.locator(".ac-fill-result").click();
+        assert.deepEqual(await page.evaluate(()=>window.filled),[input]);
+    }
+    await card.locator(".ac-capture-result").click();
+    assert.equal(await page.evaluate(()=>window.copied),inputs.join(", "));
+    await page.evaluate(()=>window.switchLocale());
+    await card.locator(":scope > .ac-fill-result").click();
+    assert.deepEqual(await page.evaluate(()=>window.filled),inputs);
+    assert.equal(await card.locator(".inkTool").evaluateAll(nodes=>nodes.every(n=>!n.textContent.trim()&&n.getAttribute("aria-label"))),true);
+    await page.mouse.move(40,40);
+    if(process.env.ANNOTATION_EVIDENCE) await page.locator("main").screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"formulas.png")});
+    const checked=await page.evaluate(async()=>{
+        const partial=await window.addResults({latex:"2+3\n\\sqrt{x}",formulas:["2+3","\\sqrt{x}"],sourceFormulas:["2+3","\\sqrt{x}"],
+            calculatorSupported:false,calculatorParts:["2+3",null]},"calculatorDecimal",async()=>({text:"5"}));
+        const mixed=await window.addResults({latex:"Area $x^2$ <b>value</b>",detectedType:"text"},"auto");
+        return {partial:partial.parts,review:partial.review,mixed:mixed.text};
+    });
+    assert.deepEqual(checked,{partial:["5","\\sqrt{x}"],review:true,mixed:"Area $x^2$ <b>value</b>"});
+    await card.locator(".ac-recognition-math").waitFor();
+    assert.equal(await card.locator("b").count(),0);
+    if(process.env.ANNOTATION_EVIDENCE) await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"results.png")});
+    await page.evaluate(()=>window.addResults({latex:"\\unknown{x}\n\\pi",formulas:["\\unknown{x}","\\pi"]},"latex"));
+    await rows.first().locator('[title="Could not typeset this formula"]').waitFor();
+    await rows.last().locator(".ac-recognition-math").waitFor();
+    assert.equal(await rows.first().locator(".inkPreview").innerText(),"\\unknown{x}");
+    assert.deepEqual(violations,[]);
+    await page.close();
+}
+
+(async()=>{
+    const {browser,dispose}=await openTestBoard({width:1040,height:680});
+    try { await check(browser);console.log("PASS structured formula rendering, copy, fill and fallback"); }
+    finally { await dispose(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

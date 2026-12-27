@@ -2,7 +2,7 @@ import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mj
 import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
-import {toolStrip,toolIcon,submitTools,formatChooser,resultRack} from "./tool-strip";
+import {toolStrip,toolIcon,submitTools,formatChooser,resultRack,resultPreview} from "./tool-strip";
 import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
@@ -204,6 +204,9 @@ async function mount() {
     const panel=node("div",footer);
     panel.className="result";
     panel.hidden=true;
+    const previews=node("div",panel);
+    previews.className="inkResultPreview";
+    const typeset=source=>active().call("typeset",source);
     const editor=node("textarea",panel);
     editor.rows=2;editor.maxLength=8192;
     editor.setAttribute("aria-label","识别结果与原式");
@@ -212,7 +215,7 @@ async function mount() {
     action(panel,"复制",async()=>{await navigator.clipboard.writeText(editor.value);message("已复制");});
     action(panel,"贴在屏幕上",()=>{
         const text=editor.value;
-        pin(text===binding?.text?binding:{text});
+        pin(text===binding?.text?binding:{text,displayParts:[editedPart(text)]});
         returnToInk();
     });
     action(panel,"写回",()=>active().call("insert",editor.value));
@@ -235,8 +238,22 @@ async function mount() {
         if(!Number.isInteger(n) || n<0 || n>14) throw Error("小数位数应在 0–14 之间");
         return n;
     }
+    function editedPart(text) {
+        return /\\[a-zA-Z]+/.test(text)?{text,latex:text}:{text};
+    }
+    function showPreview(parts) {
+        previews.replaceChildren(...parts.map(part=>resultPreview(part,typeset,tr)));
+        previews.hidden=!parts.length;
+    }
+    let previewTimer;
+    editor.oninput=()=>{
+        clearTimeout(previewTimer);
+        previewTimer=setTimeout(()=>showPreview(editor.value?[editedPart(editor.value)]:[]),190);
+    };
     function result(text,op) {
-        binding=op;write.hidden=!op;
+        clearTimeout(previewTimer);
+        binding=op;write.hidden=!op?.answers;
+        showPreview(op?.displayParts || (text?[editedPart(text)]:[]));
         panel.hidden=footer.hidden=false;editor.value=text;
         tray.near(true);
         tray.near(false);
@@ -248,6 +265,7 @@ async function mount() {
         const output=await calculate(source,places,preferences.cas!==false);
         if(now!==operation || source!==editor.value.trim()) throw Error("原式已经变化");
         editor.value=output;
+        showPreview([editedPart(output)]);
         message(source+" = "+output);
     }
     function pass(value) {
@@ -280,32 +298,31 @@ async function mount() {
     }
     function pin(card) {
         const from=page;
-        const parts=card.answers?.map(a=>a.value) || card.parts;
-        const fill=async()=>{
+        const fill=async index=>{
             if(busy || from!==page || !mode) return;
             busy=true;
             const now=++operation;
             try {
-                const op=await pinnedAnswers(from,card,target.value);
+                const op=await pinnedAnswers(from,card,target.value,index);
                 if(now!==operation || from!==page) return;
                 const count=await writeAnswers(op,op.text,preferences.overwriteWebAnswers,english());
                 if(now===operation) message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
             } catch(error) {message(error.message);}
             finally {busy=false;}
         };
-        pins.pin({text:card.text,parts,fill:card.identity?fill:undefined,edit:()=>{
+        pins.pin({...card,typeset,fill:card.identity?()=>fill():undefined,fillPart:card.identity?fill:undefined,edit:()=>{
             formats.hidden=true;
-            result(card.text,null);
+            result(card.text,{...card,answers:undefined});
             editor.focus({preventScroll:true});
         }});
     }
-    async function send() {
+    async function send(text=editor.value) {
         const op=binding;
         if(!op?.answers || op!==binding || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision)
             throw Error("笔迹或页面已变化，请重新识别");
         write.disabled=true;
         try {
-            const count=await writeAnswers(op,editor.value,preferences.overwriteWebAnswers,english());
+            const count=await writeAnswers(op,text,preferences.overwriteWebAnswers,english());
             if(binding!==op) return;
             binding=undefined;write.hidden=true;
             message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
@@ -350,15 +367,17 @@ async function mount() {
             }
             const data=await readInk({page,image,mode,action,target:target.value,preferences:request});
             if(now!==operation || image.revision!==await board.call("revision")) throw Error("原稿已更新，请重新识别");
-            result(data.text,data.answers?{...data,page,mode,revision:image.revision}:null);
+            if(!direct && action!=="preferred" && action!=="calculate")
+                result(data.text,{...data,page,mode,revision:image.revision});
             const summary=tr(data.warning) || (data.answers?(english()?"Fields ":"依次对应 ")+
                 data.answers.map(a=>a.id).join(english()?", ":"、"):tr("识别完成"));
             message(summary+" · "+Math.round(performance.now()-start)+" ms");
-            if(action==="calculate") await evaluate();
             if(direct && data.answers) {
-                await send();
+                binding={...data,page,mode,revision:image.revision};
+                await send(data.text);
                 returnToInk();
-            } else if(action==="preferred" && !preferences.exitAfterRecognition) {
+            } else if(!direct && (action==="preferred" || action==="calculate") &&
+                (action==="calculate" || !preferences.exitAfterRecognition || data.review)) {
                 pin(data);
                 returnToInk();
             } else if(action==="preferred" && !data.warning) {
@@ -367,7 +386,11 @@ async function mount() {
                     if(now!==operation) return;
                     if(preferences.exitAfterRecognition) close();
                     else message("已复制识别结果");
-                } catch {message("浏览器未允许自动复制，请在识别结果中点复制");}
+                } catch {
+                    pin(data);
+                    returnToInk();
+                    message("浏览器未允许自动复制，请在识别结果中点复制");
+                }
             }
         } finally {busy=false;}
     }
@@ -399,9 +422,9 @@ async function mount() {
         section.hidden=true;dockState(false);
         clearInterval(tracking);
     }
-    async function open(next) {
+    async function open(next,linking=false) {
         if(!validLanguage(language) && !await pick()) return;
-        if(mode===next && !section.hidden) {active()?.show(true,false);permanent=false;pass(false);return;}
+        if(mode===next && !section.hidden && !linking) {active()?.show(true,false);permanent=false;pass(false);return;}
         const request=++generation;
         operation++;
         const context=Promise.all([rpc("context"),rpc("status")]);
@@ -434,8 +457,13 @@ async function mount() {
             missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent=english()?`Recover ${n} objects`:"定位 "+n+" 个未匹配对象";},
         }));
         const board=boards.get(next);
-        strip.hide();tray.hide();dockState(true);section.hidden=false;
-        views.show(next);
+        // Linking must flush and load the account's own journal, but the
+        // pointer can already be over an action on the same question.
+        const keepTools=linking && mode===next && info.guestPage===page;
+        if(!keepTools) {
+            strip.hide();tray.hide();dockState(true);section.hidden=false;
+            views.show(next);
+        }
         labels.apply(root,english());
         message("正在恢复白板…");
         try {
@@ -478,9 +506,13 @@ async function mount() {
         try {
             const info=await rpc("context");
             if(info.page!==page && mode) {
-                const previous=mode;
-                close();
-                await open(previous);
+                if(info.guestPage===page) {
+                    if(!busy) await open(mode,true);
+                } else {
+                    const previous=mode;
+                    close();
+                    await open(previous);
+                }
             }
         } catch(error) {message(error.message);}
         finally {checking=false;}

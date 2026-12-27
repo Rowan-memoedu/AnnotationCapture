@@ -51,6 +51,7 @@ export function toolStrip(root: HTMLElement) {
             });
         return open;
     }
+    root.addEventListener("inktrayhide", hide);
     root.addEventListener("keydown", (e) => {
         if (e.key !== "Escape" || !current || e.isComposing) return;
         e.stopPropagation();
