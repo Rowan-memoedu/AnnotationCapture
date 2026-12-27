@@ -330,12 +330,41 @@ async function main() {
             await restored.close();
             await page.bringToFront();
         }
+        // load does not wait for an extension storage write. Watch both the
+        // visible action during the redirect and the actual removal event.
+        await page.addInitScript(() => {
+            if (location.pathname !== "/topics/4") return;
+            window.staleReturn = false;
+            new MutationObserver(records => {
+                for (const record of records) for (const node of record.addedNodes)
+                    if (node.id === "annotationcapture-daily-xp") window.staleReturn = true;
+            }).observe(document, { childList: true, subtree: true });
+        });
+        await worker.evaluate(async () => {
+            const remaining = new Set(["academyLastTopic", "academyDailyXP"]);
+            const before = await chrome.storage.local.get([...remaining]);
+            if (!before.academyLastTopic || !before.academyDailyXP) throw Error("missing sign-out fixture");
+            self.signOutCommitted = new Promise(resolve => {
+                const observe = (changes, area) => {
+                    if (area !== "local") return;
+                    for (const [key, change] of Object.entries(changes))
+                        if (change.newValue === undefined) remaining.delete(key);
+                    if (remaining.size) return;
+                    chrome.storage.onChanged.removeListener(observe);
+                    resolve();
+                };
+                chrome.storage.onChanged.addListener(observe);
+            });
+        });
         await page.goto(host + "/logout");
         await page.goto(host + "/topics/4");
         await worker.evaluate(async () => {
+            await Promise.race([self.signOutCommitted, new Promise((_, reject) =>
+                setTimeout(() => reject(Error("sign-out storage not cleared")), 6000))]);
             const values = await chrome.storage.local.get(["academyLastTopic", "academyDailyXP"]);
             if (values.academyLastTopic || values.academyDailyXP) throw Error("stale return or daily XP");
         });
+        assert.equal(await page.evaluate(() => window.staleReturn), false);
         assert.equal(await panel.count(), 0);
         assert.equal(reads, 10);
         await worker.evaluate(() => chrome.storage.local.set({
