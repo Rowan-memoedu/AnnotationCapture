@@ -6,7 +6,7 @@ const {chromium}=require("./acceptance-chromium.cjs");
 // A fresh Chromium profile can still discover a real system native host.
 // Keep the production ID and built assets, but don't connect UI fixtures
 // to a learner's desktop account.
-exports.openTestBoard=async viewport=>{
+exports.openTestBoard=async (viewport,{profile="",channel="chromium",source=path.join(require("./artifacts.cjs"),"browser")}={})=>{
     const root=fs.realpathSync(os.tmpdir());
     const folder=fs.mkdtempSync(path.join(root,"ac-board-"));
     const extension=path.join(folder,"browser");
@@ -16,12 +16,12 @@ exports.openTestBoard=async viewport=>{
         fs.rmSync(folder,{recursive:true,maxRetries:3});
     };
     try {
-        fs.cpSync(path.join(require("./artifacts.cjs"),"browser"),extension,{recursive:true});
+        fs.cpSync(source,extension,{recursive:true});
         const file=path.join(extension,"manifest.json");
         const manifest=JSON.parse(fs.readFileSync(file,"utf8"));
         manifest.permissions=manifest.permissions.filter(permission=>permission!=="nativeMessaging");
         fs.writeFileSync(file,JSON.stringify(manifest));
-        const browser=await chromium.launchPersistentContext("",{headless:true,channel:"chromium",
+        const browser=await chromium.launchPersistentContext(profile,{headless:true,channel,
             executablePath:process.env.ANNOTATION_TEST_BROWSER || undefined,viewport,
             args:["--disable-extensions-except="+extension,"--load-extension="+extension]});
         return {browser,dispose:async()=>{await browser.close();cleanup();}};

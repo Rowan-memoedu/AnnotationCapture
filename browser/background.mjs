@@ -292,27 +292,37 @@ function installInOpenTabs(matches, install) {
 const taskKey = tab => tab.incognito ? "academyPrivateTopic" : "academyLastTopic";
 const originKey = tab => taskKey(tab) + "." + tab.id;
 const taskStorage = tab => tab.incognito ? chrome.storage.session : chrome.storage.local;
+// Both tab navigation and the sign-out document can report the same transition.
+// A new document can ask for its return action before storage has committed.
+const clearingTasks = new Map();
 async function rememberTask(sender) {
     const path = new URL(sender.url).pathname;
     if (!academyTaskPath(path)) return;
     const key = taskKey(sender.tab);
+    if (clearingTasks.has(key)) await clearingTasks.get(key);
     await Promise.all([
         taskStorage(sender.tab).set({ [key]: path }),
         chrome.storage.session.set({ [key + ".source"]: { id: sender.tab.id, path } }),
     ]);
 }
 
-async function clearTasks(tab) {
+function clearTasks(tab) {
     const key = taskKey(tab);
-    const entries = await chrome.storage.session.get(null);
-    await chrome.storage.session.remove(Object.keys(entries).filter(id => id.startsWith(key + ".")));
-    await taskStorage(tab).remove(tab.incognito ? key : [key, "academyDailyXP"]);
+    if (clearingTasks.has(key)) return clearingTasks.get(key);
+    const done = Promise.all([
+        taskStorage(tab).remove(tab.incognito ? key : [key, "academyDailyXP"]),
+        chrome.storage.session.get(null).then(entries =>
+            chrome.storage.session.remove(Object.keys(entries).filter(id => id.startsWith(key + ".")))),
+    ]).finally(() => clearingTasks.delete(key));
+    clearingTasks.set(key, done);
+    return done;
 }
 
 async function lastTask(tab) {
     const key = taskKey(tab);
+    if (clearingTasks.has(key)) return null;
     const path = (await taskStorage(tab).get(key))[key];
-    return academyTaskPath(path) ? path : null;
+    return !clearingTasks.has(key) && academyTaskPath(path) ? path : null;
 }
 
 async function switchTopicTab(sender, brushUp) {
@@ -400,8 +410,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
-    if (change.url && siteAdapter(change.url) && academyTaskPath(new URL(change.url).pathname))
-        void chrome.storage.session.remove(originKey(tab));
+    if (change.url && siteAdapter(change.url)) {
+        const path = new URL(change.url).pathname;
+        if (academyTaskPath(path)) void chrome.storage.session.remove(originKey(tab));
+        if (/^\/(?:login|logout)\/?$/.test(path)) void clearTasks(tab).catch(() => {});
+    }
     if (change.url || change.status === "complete") {
         wake();
         void installKeyboard(tab).catch(() => {});

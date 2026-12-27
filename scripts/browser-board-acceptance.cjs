@@ -235,6 +235,8 @@ const path=require("node:path");
         assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"");
         await page.route("**/review",route=>route.fulfill({contentType:"text/html",
             body:'<!doctype html><style>body{margin:0}#stepsFrame{margin:0 20px}#group{width:732px;margin:auto}</style>'+
+                // A previous isolated world can leave the XP element on the page.
+                '<div id="annotationcapture-daily-xp" data-retired>XP</div>'+
                 '<div id="wrap" style="margin-left:0px"><div id="stepsFrame"><div id="group">'+
                 '<div class="step questionWidget">Question</div></div></div></div>'}));
         await page.goto("https://www.mathacademy.com/tasks/1/topics/2/review");
@@ -242,6 +244,7 @@ const path=require("node:path");
         const edge=()=>page.locator(".questionWidget").evaluate(el=>el.getBoundingClientRect().right);
         const before=await edge();
         const dock=page.locator("#annotationcapture-daily-xp");
+        assert.equal(await dock.getAttribute("data-retired"),null,"replace the stale dock in a fresh isolated world");
         await dock.locator("#board").waitFor({timeout:5000});
         assert.equal(await dock.locator("button").count(),2);
         async function openFromDock() {

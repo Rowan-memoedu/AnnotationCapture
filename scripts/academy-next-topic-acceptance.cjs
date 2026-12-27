@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { chromium } = require("./acceptance-chromium.cjs");
+const { openTestBoard } = require("./acceptance-whiteboard.cjs");
 
 const host = "https://www.mathacademy.com";
 const completed = "/tasks/10/topics/20/lesson";
@@ -39,10 +39,8 @@ async function main() {
     const profile = await fs.promises.mkdtemp(path.join(
         process.env.ANNOTATION_EVIDENCE || os.tmpdir(), "next-topic-",
     ));
-    const context = await chromium.launchPersistentContext(profile, {
-        channel: process.env.ANNOTATION_BROWSER_CHANNEL || "msedge",
-        headless: true,
-        args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
+    const { browser: context, dispose } = await openTestBoard(undefined, {
+        profile, source: extension, channel: process.env.ANNOTATION_BROWSER_CHANNEL || "msedge",
     });
     try {
         const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
@@ -258,7 +256,7 @@ async function main() {
         }
         console.log("Verified focus, signed Topic XP, dismissal, daily XP, automatic and manual Review/Listen/Quiz, cancellation and retry.");
     } finally {
-        await context.close();
+        await dispose();
     }
 }
 

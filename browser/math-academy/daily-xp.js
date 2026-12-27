@@ -4,13 +4,13 @@
     const lastTopic = chrome.extension.inIncognitoContext ? "academyPrivateTopic" : "academyLastTopic";
 
     const id = "annotationcapture-daily-xp";
-    const previous = document.getElementById(id);
-    // An extension update leaves the old DOM behind but replaces the isolated world.
-    if (globalThis[id]) return;
-    previous?.remove();
+    // A DOM id is also a named Window property, even in a new isolated
+    // world. Only the controller from this world proves we are installed.
+    const dock = Symbol.for("annotation.whiteboard.academyDock");
+    if (globalThis[dock]) return;
+    document.getElementById(id)?.remove();
     const host = document.createElement("div");
     host.id = id;
-    globalThis[id] = host;
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
         <style>
@@ -101,7 +101,6 @@
     `;
     const button = root.querySelector("button");
     const output = root.querySelector("output");
-    const dock = Symbol.for("annotation.whiteboard.academyDock");
     const attach = Symbol.for("annotation.whiteboard.academyAttach");
     // The study page owns the route-specific actions. The common host owns the
     // drawing button and uses its own fallback on pages without an XP/Topic tool.
