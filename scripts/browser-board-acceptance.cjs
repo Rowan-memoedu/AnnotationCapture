@@ -166,7 +166,15 @@ const path=require("node:path");
         assert.equal((await paper.boundingBox()).y,70);
         await page.evaluate(()=>window.scrollTo(0,220));
         await page.waitForTimeout(150);
-        assert.equal((await paper.boundingBox()).y,70,"sticky below the live progress header");
+        assert.equal((await paper.boundingBox()).y,70,"below the live progress header");
+        await page.evaluate(()=>{
+            const footer=document.createElement("footer");
+            footer.style.height="56px";
+            document.body.append(footer);
+            window.scrollTo(0,document.documentElement.scrollHeight);
+        });
+        await page.waitForTimeout(140);
+        assert.equal((await paper.boundingBox()).y,70,"the footer cannot push tools behind the fixed header");
         await page.evaluate(()=>window.scrollTo(0,0));
         await edges(paper);
         await options.locator("#language").selectOption("en");
