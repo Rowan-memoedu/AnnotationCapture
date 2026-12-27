@@ -15,7 +15,7 @@ export function resultRack(container,english=false) {
     rack.setAttribute("aria-label",english?"Recognition results":"识别结果");
     rack.setAttribute("aria-live","polite");
     container.append(rack);
-    function pin({text,parts=[text],fill,edit,preview}) {
+    function pin({text,parts=[text],fill,edit,insert,preview}) {
         if(!text.trim()) return;
         const slot=document.createElement("div");
         const label=document.createElement("span");
@@ -32,12 +32,16 @@ export function resultRack(container,english=false) {
             actions.append(b);
         };
         if(edit) add(english?"Edit":"编辑",edit);
+        if(insert) add(english?"Insert":"写回",insert);
         add(english?"Dismiss":"移除",()=>slot.remove());
         slot.append(actions);
         rack.prepend(slot);
         rack.scrollTop=0;
     }
-    return {pin,clear:()=>rack.replaceChildren(),rack};
+    return {pin,clear:()=>rack.replaceChildren(),rack,setEnglish(value){
+        english=value;
+        rack.setAttribute("aria-label",english?"Recognition results":"识别结果");
+    }};
 }
 
 const englishLabels=["Automatic ($ math)","Plain text","Markdown text","Inline math ($…$)","Calculator","Calculator (CAS)","Calculate (decimals)","Raw LaTeX","Math Academy","Markdown math","Mermaid"];

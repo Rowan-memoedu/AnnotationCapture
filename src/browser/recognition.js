@@ -74,14 +74,15 @@ export async function pinnedAnswers(page,card,preferredId) {
         {latex:card.text,displayParts:card.parts?.map(text=>({text}))},{preferredId:preferredId||undefined});
     return {ticket,answers,text:answers.map(a=>a.value).join("\n")};
 }
-export async function writeAnswers({ticket,answers},text,overwrite) {
+export async function writeAnswers({ticket,answers},text,overwrite,english=false) {
     const values=text.trim().split(/\r?\n/);
     if(values.length!==answers.length || values.some(v=>!v.trim())) throw Error("请按原顺序每空填写一行");
     const message={ticket,answers:answers.map(({id},i)=>({id,value:values[i].trim()}))};
     try {
         let result=await rpc("write",{...message,overwriteIds:overwrite?answers.map(a=>a.id):[]});
         if(result.conflicts?.length) {
-            if(!confirm("将替换已有答案 "+result.conflicts.join("、")+"。继续填写？")) throw Error("已取消覆盖，原答案未改动");
+            if(!confirm(english?"Replace existing answers in "+result.conflicts.join(", ")+"?":
+                "将替换已有答案 "+result.conflicts.join("、")+"。继续填写？")) throw Error("已取消覆盖，原答案未改动");
             result=await rpc("write",{...message,overwriteIds:result.conflicts});
         }
         if(!result.filled) throw Error("请检查原题答案");

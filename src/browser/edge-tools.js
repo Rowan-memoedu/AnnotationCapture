@@ -9,9 +9,48 @@ export function edgeTray(tray, edge, label) {
     tray.classList.add("inkEdgeTray");
     tab.dataset.edge = tray.dataset.edge = edge;
     tray.before(tab);
+    // Match the capture toolbar's icon-only face. Keep the label outside the
+    // strip, so it never changes the hit target or covers a secondary tool.
+    const hint=document.createElement("div");
+    hint.className="inkHoverLabel";
+    hint.hidden=true;
+    hint.setAttribute("aria-hidden","true");
+    tray.after(hint);
+    let hoverTimer, described, savedTitle;
+    function clearHint() {
+        clearTimeout(hoverTimer);
+        if(described && !described.title && savedTitle) described.title=savedTitle;
+        described=undefined;
+        hint.hidden=true;
+    }
+    function describe(event) {
+        const button=event.target.closest?.("button.inkTool");
+        if(!button || button===described || event.pointerType==="touch") return;
+        clearHint();
+        described=button;
+        savedTitle=button.title;
+        button.removeAttribute("title");
+        hoverTimer=setTimeout(()=>{
+            if(!button.getClientRects().length || !tray.hasAttribute("data-revealed") ||
+                !button.matches(":hover,:focus-visible")) return clearHint();
+            const box=button.getBoundingClientRect(), pos=tray.getBoundingClientRect();
+            hint.textContent=savedTitle || button.getAttribute("aria-label");
+            hint.hidden=false;
+            const w=hint.offsetWidth, h=hint.offsetHeight;
+            hint.style.left=Math.max(5,Math.min(innerWidth-w-5,box.left+(box.width-w)/2))+"px";
+            hint.style.top=Math.max(4,Math.min(innerHeight-h-4,edge==="top"?pos.bottom+6:
+                Math.min(pos.top,box.top,tray.querySelector(".inkShelf:not([hidden]),.whiteboardShapeOptions:not([hidden])")?.getBoundingClientRect().top??Infinity)-h-6))+"px";
+        },event.type==="focusin"?0:320);
+    }
+    tray.addEventListener("pointerover",describe);
+    tray.addEventListener("focusin",describe);
+    tray.addEventListener("pointerout",e=>{if(!(e.relatedTarget instanceof Node) || !described?.contains(e.relatedTarget)) clearHint();});
+    tray.addEventListener("focusout",clearHint);
+    tray.addEventListener("pointerdown",clearHint);
     let timer, keyboard = false;
     function set(open) {
         clearTimeout(timer);
+        if(!open) clearHint();
         tray.toggleAttribute("data-revealed", open);
         tab.setAttribute("aria-expanded", String(open));
     }

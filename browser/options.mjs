@@ -1,3 +1,88 @@
+import {interfaceLabels,validLanguage} from "./board-language.mjs";
+const language=document.getElementById("language");
+const initial=(await chrome.storage.local.get("whiteboardLanguage")).whiteboardLanguage;
+const english=initial==="en";
+const labels=interfaceLabels({
+    "扩展已更新，请重新加载扩展后打开设置": "The extension was updated. Reload it and open Settings again.",
+    "未获得权限，仍可通过扩展按钮临时使用": "Permission denied. You can still use the extension button on this tab.",
+    "已记住，下次访问时显示入口": "Pinned. The launcher will appear on your next visit.",
+    "已取消常驻": "Unpinned",
+    "笔色": "Ink color",
+    "笔宽": "Stroke width",
+    "数位笔压感": "Pen pressure",
+    "压感灵敏度": "Pressure sensitivity",
+    "涂抹删除": "Scribble to erase",
+    "停笔成形": "Hold to snap shapes",
+    "套索范围": "Lasso rule",
+    "相交": "Intersects",
+    "完全包含": "Fully enclosed",
+    "符号计算": "Symbolic calculation",
+    "小数位数": "Decimal places",
+    "计算填答使用小数": "Use decimals when filling calculated answers",
+    "填写时允许替换已有答案": "Allow replacing existing answers",
+    "公式字体": "Formula font",
+    "默认识别格式": "Default recognition format",
+    "行内公式": "Inline math",
+    "Markdown 公式": "Markdown math",
+    "计算器": "Calculator",
+    "小数": "Decimal",
+    "自动": "Automatic",
+    "纯文本": "Plain text",
+    "图文识别服务": "Recognition provider",
+    "未登录 · 可离线书写和计算": "Signed out · writing and calculation work offline",
+    " · 偏好待同步": " · Preferences pending",
+    "已保存在本机": "Saved on this device",
+    "已保存在本机，等待同步": "Saved on this device. Sync pending.",
+    "偏好已同步": "Preferences synced",
+    "正在登录…": "Signing in…",
+    "已登录": "Signed in",
+    "无法读取批注邀请码文件": "Cannot read this invitation file",
+    "已退出，暂停自动登录": "Signed out. Automatic sign-in paused.",
+    "已连接桌面端 ": "Desktop connected ",
+    " · 快捷键、启动、诊断和归档目录仅保存在本机": " · Shortcuts, startup, diagnostics and archives stay on this device",
+    "下次桌面连接时将打开设置，最长约 30 秒": "Settings will open at the next desktop connection, within 30 seconds.",
+    "请重新加载扩展以启用快捷键": "Reload the extension to enable keyboard shortcuts",
+    "全界面批注 · ": "Annotate page · ",
+    "Alt+W 未分配，使用备用键 ": "Alt+W is unavailable. Use ",
+    "Math Academy 页面可按 Alt+Shift+W，其他站点请使用扩展按钮或设置快捷键": "Use Alt+Shift+W on Math Academy. Elsewhere, use the extension button or assign a shortcut.",
+    "无法读取设置，请刷新后重试。": "Could not read settings. Reload and try again.",
+    "保存中…": "Saving…",
+    "专注模式已开启。": "Focus mode enabled.",
+    "专注模式已关闭。": "Focus mode disabled.",
+    "无法保存设置，请重试。": "Could not save settings. Try again.",
+    "批注邀请码": "Invitation code",
+    "专注模式": "Focus mode",
+    "白板与网页填答设置": "Whiteboard settings",
+    "白板与网页填答": "Whiteboard and web answers",
+    "当前网站": "Current site",
+    "记住此网站": "Pin on this site",
+    "取消常驻": "Unpin",
+    "白板账号": "Whiteboard account",
+    "用 GraspMemoEdu 登录": "Sign in with GraspMemoEdu",
+    "登录": "Sign in",
+    "退出": "Sign out",
+    "从本机邀请码文件登录": "Use a local invitation file",
+    "书写和识别": "Drawing and recognition",
+    "笔迹仅保存在当前浏览器。识别只发送所选内容和填答所需的题面。扩展不会触发网站判题。": "Ink stays in this browser. Recognition sends only the selection and required question context. The extension never grades an answer.",
+    "打开此设备的桌面设置": "Open desktop settings",
+    "未连接桌面程序。快捷键、启动、诊断和归档目录仅在本机设置。": "Desktop disconnected. Shortcuts, startup, diagnostics and archives are managed on this device.",
+    "完成 Topic 后跳过结算页，自动进入下一项，在右侧短暂显示本次 XP 变化。": "After a Topic, skip the summary, open the next task and briefly show the XP change on the right.",
+    "识别后自动退出": "Exit after recognition",
+    "界面语言": "Interface language"
+});
+const tr=value=>labels.text(value,english);
+language.value=validLanguage(initial)?initial:"";
+language.onchange=async()=>{
+    if(!validLanguage(language.value)) return;
+    await chrome.storage.local.set({whiteboardLanguage:language.value});
+    location.reload();
+};
+language.options[0].disabled=true;
+document.documentElement.lang=english?"en":"zh-CN";
+document.title=tr(document.title);
+labels.apply(document,english);
+for(const element of document.querySelectorAll("p:not(:has(*)),#focus-description"))
+    element.textContent=tr(element.textContent);
 const toggle = document.getElementById("focus-mode");
 const status = document.getElementById("save-status");
 const elem=id=>document.getElementById(id);
@@ -7,7 +92,7 @@ async function request(action,props={}) {
     if(!reply || (action==="status" && !reply.result)) throw Error("扩展已更新，请重新加载扩展后打开设置");
     return reply.result;
 }
-const info=message=>{elem("notice").textContent=message;};
+const info=message=>{elem("notice").textContent=tr(message);};
 const showError=error=>info(error.message);
 elem("version").textContent="v"+chrome.runtime.getManifest().version;
 const website=document.querySelector('a[href*="whiteboard=connect"]');
@@ -38,18 +123,19 @@ const schema=[
     ["decimal","计算填答使用小数","checkbox",false],["overwriteWebAnswers","填写时允许替换已有答案","checkbox",false],
     ["formulaFont","公式字体",{stix2:"STIX Two",newcm:"New Computer Modern"},"stix2"],
     ["outputFormat","默认识别格式",{latex:"LaTeX",inlineMath:"行内公式",markdown:"Markdown 公式",mathAcademy:"Math Academy",calculator:"计算器",calculatorCas:"符号计算",calculatorDecimal:"小数",auto:"自动",text:"纯文本",markdownText:"Markdown",mermaid:"Mermaid"},"latex"],
+    ["exitAfterRecognition","识别后自动退出","checkbox",false],
     ["ocrProvider","图文识别服务",{deepseek:"DeepSeek",openai:"OpenAI"},"deepseek"],
 ];
 function display(state) {
-    elem("identity").textContent=(state.label||"未登录 · 可离线书写和计算")+(state.pending && state.account?" · 偏好待同步":"");
+    elem("identity").textContent=(state.label||tr("未登录 · 可离线书写和计算"))+(state.pending && state.account?tr(" · 偏好待同步"):"");
     elem("logout").disabled=!state.account;
     elem("prefs").replaceChildren();
     for(const [key,label,type,fallback,min,max] of schema) {
         const row=document.createElement("label");
-        row.textContent=label;
+        row.textContent=tr(label);
         const choices=typeof type==="object";
         const control=document.createElement(choices?"select":"input");
-        if(choices) for(const [id,text] of Object.entries(type)) control.add(new Option(text,id));
+        if(choices) for(const [id,text] of Object.entries(type)) control.add(new Option(tr(text),id));
         else control.type=type;
         const prop=type==="checkbox"?"checked":type==="number"?"valueAsNumber":"value";
         if(min!==undefined) Object.assign(control,{min,max,required:true});
@@ -87,17 +173,17 @@ async function desktopStatus() {
     const {boardDesktop}=await chrome.storage.session.get("boardDesktop");
     if(boardDesktop && Date.now()-boardDesktop.at<65000) {
         elem("desktop").disabled=false;
-        elem("desktop-state").textContent="已连接桌面端 "+boardDesktop.version+" · 快捷键、启动、诊断和归档目录仅保存在本机";
+        elem("desktop-state").textContent=tr("已连接桌面端 ")+boardDesktop.version+tr(" · 快捷键、启动、诊断和归档目录仅保存在本机");
     }
 }
 void desktopStatus();
 chrome.storage.onChanged.addListener(()=>void desktopStatus());
 elem("desktop").onclick=()=>request("desktop").then(()=>info("下次桌面连接时将打开设置，最长约 30 秒"),showError);
-if(!chrome.commands?.getAll) elem("shortcut").textContent="请重新加载扩展以启用快捷键";
+if(!chrome.commands?.getAll) elem("shortcut").textContent=tr("请重新加载扩展以启用快捷键");
 else chrome.commands.getAll().then(list=>{
     const key=list.find(c=>c.name==="annotate-page")?.shortcut;
     const alternate=list.find(c=>c.name==="annotate-alternate")?.shortcut;
-    elem("shortcut").textContent=key?"全界面批注 · "+key:alternate?"Alt+W 未分配，使用备用键 "+alternate:"Math Academy 页面可按 Alt+Shift+W，其他站点请使用扩展按钮或设置快捷键";
+    elem("shortcut").textContent=key?tr("全界面批注 · ")+key:alternate?tr("Alt+W 未分配，使用备用键 ")+alternate:tr("Math Academy 页面可按 Alt+Shift+W，其他站点请使用扩展按钮或设置快捷键");
 }).catch(showError);
 
 try {
@@ -105,19 +191,19 @@ try {
     toggle.checked = academyFocusMode !== false;
     toggle.disabled = false;
 } catch {
-    status.textContent = "无法读取设置，请刷新后重试。";
+    status.textContent = tr("无法读取设置，请刷新后重试。");
 }
 
 toggle.addEventListener("change", async () => {
     const enabled = toggle.checked;
     toggle.disabled = true;
-    status.textContent = "保存中…";
+    status.textContent = tr("保存中…");
     try {
         await chrome.storage.local.set({ academyFocusMode: enabled });
-        status.textContent = enabled ? "专注模式已开启。" : "专注模式已关闭。";
+        status.textContent = enabled ? tr("专注模式已开启。") : tr("专注模式已关闭。");
     } catch {
         toggle.checked = !enabled;
-        status.textContent = "无法保存设置，请重试。";
+        status.textContent = tr("无法保存设置，请重试。");
     } finally {
         toggle.disabled = false;
     }

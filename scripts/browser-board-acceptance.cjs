@@ -14,8 +14,8 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await options.goto("chrome-extension://gdejildelbenfhefjohighebigmnmame/options.html");
         await options.getByText("笔色",{exact:true}).waitFor({state:"attached",timeout:5000});
         assert.equal(await options.locator("#version").innerText(),"v"+require("../browser/manifest.json").version);
-        await options.close();
         const page=browser.pages()[0];
+        await page.bringToFront();
         const errors=[];
         page.on("pageerror",error=>errors.push(error.message));
         page.on("console",item=>{if(item.type()==="error") console.warn(item.text().slice(0,160));});
@@ -54,7 +54,18 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
             for(let i=0;i<data.length;i+=4) if(data[i]>data[i+1]+50 && data[i+3]>60) red++;
             return red;
         });
-        let paper=await open("paper");
+        const first=open("paper");
+        const cdp=await browser.newCDPSession(page);
+        // Select the first-run language with a real key. A closed shadow tree
+        // is deliberately inaccessible to the site.
+        for(let attempt=0;attempt<60;attempt++) {
+            const {nodes}=await cdp.send("Accessibility.getFullAXTree");
+            if(nodes.some(n=>n.role.value==="dialog" && n.name?.value.includes("Whiteboard language"))) break;
+            await page.waitForTimeout(100);
+        }
+        await page.keyboard.press("Enter");
+        let paper=await first;
+        assert.equal(await worker.evaluate(async()=> (await chrome.storage.local.get("whiteboardLanguage")).whiteboardLanguage),"zh-CN");
         const shadow=async selector=>worker.evaluate(async selector=>{
             const [tab]=await chrome.tabs.query({url:"https://www.mathacademy.com/*"});
             const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:selector=>{
@@ -83,6 +94,16 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
             await page.waitForTimeout(200);
             assert.equal((await shadow(".inkEdgeTray")).shown,true);
             await touch("提交");
+            assert.equal(await worker.evaluate(async()=>{
+                const [tab]=await chrome.tabs.query({url:"https://www.mathacademy.com/*"});
+                const [res]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+                    const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
+                    return [...root.querySelectorAll(".inkTool")].every(b=>!b.textContent.trim() && b.getAttribute("aria-label"));
+                }});
+                return res.result;
+            }),true);
+            await page.waitForTimeout(230);
+            assert.ok((await shadow(".inkHoverLabel:not([hidden])"))?.x>0);
             assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
             if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
                 await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
@@ -111,6 +132,14 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         assert.equal((await paper.boundingBox()).y,70,"sticky below the live progress header");
         await page.evaluate(()=>window.scrollTo(0,0));
         await edges(paper);
+        await options.locator("#language").selectOption("en");
+        await options.getByText("Ink color",{exact:true}).waitFor();
+        await page.frames().find(f=>f.url().includes("whiteboard.html")).getByRole("button",{name:"Pen",exact:true}).waitFor();
+        assert.ok(await shadow('button[aria-label="Submit"]'));
+        await options.locator("#language").selectOption("zh-CN");
+        await options.getByText("笔色",{exact:true}).waitFor();
+        await options.close();
+        await page.frames().find(f=>f.url().includes("whiteboard.html")).getByRole("button",{name:"画笔",exact:true}).waitFor();
         assert.equal(await page.locator("#random").isVisible(),false,"collapse the MA directory only");
         assert.ok(await page.locator(".exampleQuestion").evaluate(el=>el.getBoundingClientRect().right)
             <= (await paper.boundingBox()).x,"lesson is clear of the paper");

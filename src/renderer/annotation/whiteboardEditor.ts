@@ -179,9 +179,10 @@ const shapeHold = holdToShape(() => {
     };
     render();
 });
-const english =
+let english =
     document.documentElement.lang === "en" ||
     new URL(location.href).searchParams.get("lang") === "en";
+const labels = new Map<HTMLButtonElement, [string, string]>();
 
 function button(
     zh: string,
@@ -191,6 +192,7 @@ function button(
 ) {
     const element = document.createElement("button");
     element.type = "button";
+    labels.set(element, [zh, en]);
     element.textContent = english ? en : zh;
     element.addEventListener("click", () => {
         if (!locked) action();
@@ -1735,7 +1737,27 @@ function installEdges(port: MessagePort, self: boolean) {
     toolIcon(undoButton, "last");
     toolIcon(redoButton, "next");
     toolIcon(deleteButton, "delete");
-    toolIcon(clearButton, "clear", false);
+    toolIcon(clearButton, "clear");
+    toolIcon(holdButton, "shapes");
+    toolIcon(scribbleButton, "free_select");
+    toolIcon(actionSubmit, "ai_check");
+    toolIcon(actionCalculate, "formula");
+    toolIcon(actionCopy, "copy");
+    for (const shape of [
+        "line",
+        "arrow",
+        "rect",
+        "circle",
+        "polyline",
+        "polygon",
+    ] as const)
+        toolIcon(controls.get(shape)!, shape);
+    const ellipse = controls.get("ellipse")!;
+    const diamond = controls.get("diamond")!;
+    toolIcon(ellipse, "circle");
+    toolIcon(diamond, "rect");
+    ellipse.classList.add("inkEllipse");
+    diamond.classList.add("inkDiamond");
     const strip = toolStrip(tools);
     const penOptions = document.createElement("div");
     const eraserOptions = document.createElement("div");
@@ -1787,6 +1809,48 @@ function installEdges(port: MessagePort, self: boolean) {
         ).near;
     }
     watchInkEdges(bottom, top);
+}
+
+function language(value: unknown) {
+    if (value !== "zh-CN" && value !== "en") return;
+    english = value === "en";
+    document.documentElement.lang = value;
+    for (const [button, [zh, en]] of labels) {
+        const label = english ? en : zh;
+        if (button.classList.contains("inkTool")) {
+            button.title = label;
+            button.setAttribute("aria-label", label);
+        } else button.textContent = label;
+    }
+    tools.setAttribute(
+        "aria-label",
+        overlay
+            ? english
+                ? "Annotation tools"
+                : "批注工具"
+            : english
+              ? "Whiteboard tools"
+              : "白板工具",
+    );
+    board.setAttribute(
+        "aria-label",
+        overlay
+            ? english
+                ? "Page annotations"
+                : "全界面批注"
+            : english
+              ? "Whiteboard canvas"
+              : "白板画布",
+    );
+    color.setAttribute("aria-label", english ? "Ink color" : "笔色");
+    width.setAttribute("aria-label", english ? "Stroke width" : "笔宽");
+    const tab = document.querySelector<HTMLButtonElement>(
+        ".inkEdgeTab[data-edge=bottom]",
+    );
+    if (tab) {
+        tab.title = english ? "Drawing tools" : "展开绘图工具";
+        tab.setAttribute("aria-label", tab.title);
+    }
 }
 
 function connect(event: MessageEvent) {
@@ -1893,6 +1957,7 @@ function connect(event: MessageEvent) {
     }
     if (event.data.overlay === true)
         enableOverlay(port, event.data.referenceViewportWidth);
+    if (floating) language(event.data.language || (english ? "en" : "zh-CN"));
     let reportGeometry = false;
     let lastReferenceWidth = 0;
     const geometry = () => {
@@ -1941,6 +2006,7 @@ function connect(event: MessageEvent) {
             let result: unknown;
             if (command === "lock") setLocked(value === true);
             else if (command === "preferences") configure(value);
+            else if (command === "language") language(value);
             else if (command === "revision") result = revision;
             else if (command === "present") {
                 // requestAnimationFrame is suspended in a background tab. A
@@ -2000,7 +2066,13 @@ function connect(event: MessageEvent) {
     };
     port.postMessage({
         ready: 1,
-        capabilities: ["place", "preferences", "viewport", "revision"],
+        capabilities: [
+            "place",
+            "preferences",
+            "viewport",
+            "revision",
+            "language",
+        ],
         selection: { id: selectionId, count: selected.size },
     });
 }

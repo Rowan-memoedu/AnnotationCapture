@@ -6,7 +6,8 @@ const {outputFiles} = esbuild.buildSync({
     stdin: {
         contents: ["anchors","journal","edge-tools","area","tool-strip"].map(
             name=>'export * from "./src/browser/'+name+'.js";'
-        ).join("\n")+'\nexport {mathAcademyRecognitionParts} from "./src/main/mathAcademy.ts";',
+        ).join("\n")+'\nexport {mathAcademyRecognitionParts} from "./src/main/mathAcademy.ts";'+
+          '\nexport * from "./browser/board-language.mjs";',
         resolveDir: path.resolve(__dirname, ".."),
     },
     loader: {".svg":"text"},

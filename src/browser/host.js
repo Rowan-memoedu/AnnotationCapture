@@ -1,3 +1,5 @@
+import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mjs";
+import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
 import {toolStrip,toolIcon,submitTools,formatChooser,resultRack} from "./tool-strip";
@@ -23,6 +25,35 @@ async function mount() {
     const {signal}=life;
     const views=layout(academy,root,host);
     const boards=new Map();
+    let {whiteboardLanguage:language}=await chrome.storage.local.get("whiteboardLanguage");
+    const english=()=>language==="en";
+    const tr=value=>labels.text(value,english());
+    let picking;
+    async function pick() {
+        if(picking) return picking;
+        picking=chooseBoardLanguage(root,language).then(async choice=>{
+            if(choice) {
+                await chrome.storage.local.set({whiteboardLanguage:choice});
+                applyLanguage(choice);
+            }
+            return choice;
+        }).finally(()=>{picking=undefined;});
+        return picking;
+    }
+    function applyLanguage(choice) {
+        if(!validLanguage(choice)) return;
+        language=choice;
+        root.lang=choice;
+        labels.apply(root,english());
+        dockState(!!mode);
+        pins.setEnglish(english());
+        for(const board of boards.values()) board.call("language",choice).catch(error=>message(error.message));
+        for(let i=1;i<target.length;i++) target.options[i].textContent=english()?"Field "+i:"第 "+i+" 空";
+        if(!formats.hidden && !busy) chooseFormat(currentKind,currentSubmit);
+    }
+    function languageChanged(changes,area) {
+        if(area==="local" && changes.whiteboardLanguage) applyLanguage(changes.whiteboardLanguage.newValue);
+    }
     let page,mode,passing=false,permanent=false,operation=0,busy=false,binding,detached=false;
     let preferences={},generation=0,tracking,raf,checking=false;
     const active=()=>boards.get(mode);
@@ -36,6 +67,7 @@ async function mount() {
         const button=node("button",parent,text);
         button.type="button";
         button.title=title;
+        if(glyphs[text]) toolIcon(button,glyphs[text]);
         button.addEventListener("click",event=>{
             if(!event.isTrusted) return;
             Promise.resolve().then(run).catch(error=>message(error.message));
@@ -44,6 +76,9 @@ async function mount() {
     }
     let dock, dockButton;
     const attach=Symbol.for("annotation.whiteboard.academyAttach");
+    const glyphs={"区域选择":"rect_select","识别填答":"scan","计算填答":"formula","框选网页识别":"screen",
+        "计算":"formula","按偏好识别":"ocr","目录":"file","换侧":"size","输入原式":"text","设置":"setting",
+        "导出原稿":"save","白板语言":"translate","复制":"copy","贴在屏幕上":"ding","写回":"paste","收起":"down"};
     const launch=action(root,"白板",()=>open("paper"));
     launch.className="launch";
     toolIcon(launch,"draw");
@@ -52,7 +87,7 @@ async function mount() {
         launch.hidden=opened || !!dock;
         if(!dock) return;
         dock.host.toggleAttribute("data-drawing",opened);
-        const label=opened?"收起白板":"白板";
+        const label=tr(opened?"收起白板":"白板");
         dockButton.title=label;
         dockButton.setAttribute("aria-label",label);
     }
@@ -84,18 +119,18 @@ async function mount() {
     const tray=edgeTray(commands,"top","展开白板操作");
     const strip=toolStrip(commands);
     const tools=node("header",commands);
-    const tool=(text,icon,run,title=text,compact=true)=>{
+    const tool=(text,icon,run,title=text)=>{
         const button=action(tools,text,run,title);
-        toolIcon(button,icon,compact);
+        toolIcon(button,icon);
         return button;
     };
     const paper=tool("分栏","browser",()=>open("paper"));
     const overlay=tool("批注","screen",()=>open("page"),"全界面批注 · Alt+W");
     const pointer=tool("指针","position",()=>{permanent=!permanent;pass(permanent);},"操作网页，按住空格临时切换");
-    const submit=tool(submitTools.submit[1],submitTools.submit[0],()=>recognition("fill",true),"提交 · 填入当前题目，使用原站判题",false);
+    const submit=tool(submitTools.submit[1],submitTools.submit[0],()=>recognition("fill",true),"提交 · 填入当前题目，使用原站判题");
     submit.classList.add("primary");
     submit.hidden=!academy;
-    const formula=tool("识别","ocr",()=>chooseFormat(),"识别 · Ctrl+Shift+Enter",false);
+    const formula=tool("识别","ocr",()=>chooseFormat(),"识别 · Ctrl+Shift+Enter");
     if(!academy) formula.classList.add("primary");
     const extra=tool("更多","setting",()=>{});
     tool("关闭","close",close);
@@ -107,7 +142,7 @@ async function mount() {
     const prepare=shelf(submit);
     const submitOption=(item,run)=>{
         const button=action(prepare,item[1],run);
-        toolIcon(button,item[0],false);
+        toolIcon(button,item[0]);
     };
     submitOption(submitTools.region,()=>chooseFormat("ink",true));
     submitOption(submitTools.decimal,()=>recognition("computeFill",true,null,"calculatorDecimal"));
@@ -125,6 +160,7 @@ async function mount() {
     const more=shelf(extra,true);
     const side=action(more,academy?"目录":"换侧",()=>side.setAttribute("aria-pressed",String(views.toggle())));
     action(more,"输入原式",()=>{strip.hide();result("",null);editor.focus();});
+    action(more,"白板语言",pick);
     action(more,"设置",()=>rpc("options"),"白板账号、偏好与网站授权");
     const transfer=action(tools,"复制到页面",copy);
     transfer.hidden=true;
@@ -141,11 +177,13 @@ async function mount() {
     const formats=node("div",footer);
     formats.className="inkShelf";
     formats.hidden=true;
+    let currentKind,currentSubmit;
     function chooseFormat(kind,forSubmit=false) {
+        currentKind=kind; currentSubmit=forSubmit;
         if(busy || !mode) return;
         strip.hide();
-        const select=formatChooser(formats,{preferences,submit:forSubmit,save:setPreferences,
-            confirm:forSubmit?"提交":kind?"开始框选":active().selected?"识别选区":"开始识别",
+        const select=formatChooser(formats,{preferences,english:english(),submit:forSubmit,save:setPreferences,
+            confirm:tr(forSubmit?"提交":kind?"开始框选":active().selected?"识别选区":"开始识别"),
             run:format=>recognition(forSubmit?(format==="latex"?"fill":"computeFill"):"preferred",forSubmit,kind,format),
             cancel:returnToInk,report:message});
         formats.hidden=footer.hidden=false;
@@ -160,7 +198,7 @@ async function mount() {
         active()?.iframe.focus({preventScroll:true});
     }
     const lost=action(footer,"定位未匹配笔迹",async()=>{
-        if(confirm("将未匹配的原稿放回当前视口原位置？")) await active().relocate();
+        if(confirm(tr("将未匹配的原稿放回当前视口原位置？"))) await active().relocate();
     });
     lost.hidden=true;
     const panel=node("div",footer);
@@ -188,7 +226,7 @@ async function mount() {
     status.setAttribute("role","status");
     let clearStatus;
     function message(text){
-        status.textContent=text;
+        status.textContent=tr(text);
         clearTimeout(clearStatus);
         if(text) clearStatus=setTimeout(()=>{status.textContent="";},5500);
     }
@@ -220,8 +258,9 @@ async function mount() {
     function selection(which,selected) {
         if(mode!==which) return;
         transfer.hidden=!selected;
-        transfer.textContent=which==="page"?"复制到白板":"复制到页面";
-        formula.title=selected?"识别选区":"识别 · Ctrl+Shift+Enter";
+        transfer.textContent=tr(which==="page"?"复制到白板":"复制到页面");
+        transfer.title=transfer.textContent;toolIcon(transfer,"copy");
+        formula.title=tr(selected?"识别选区":"识别 · Ctrl+Shift+Enter");
     }
     function setPreferences(patch) {
         Object.assign(preferences,patch);
@@ -249,8 +288,8 @@ async function mount() {
             try {
                 const op=await pinnedAnswers(from,card,target.value);
                 if(now!==operation || from!==page) return;
-                const count=await writeAnswers(op,op.text,preferences.overwriteWebAnswers);
-                if(now===operation) message("已填入并回读 "+count+" 项。请核对后使用原站判题");
+                const count=await writeAnswers(op,op.text,preferences.overwriteWebAnswers,english());
+                if(now===operation) message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
             } catch(error) {message(error.message);}
             finally {busy=false;}
         };
@@ -266,10 +305,10 @@ async function mount() {
             throw Error("笔迹或页面已变化，请重新识别");
         write.disabled=true;
         try {
-            const count=await writeAnswers(op,editor.value,preferences.overwriteWebAnswers);
+            const count=await writeAnswers(op,editor.value,preferences.overwriteWebAnswers,english());
             if(binding!==op) return;
             binding=undefined;write.hidden=true;
-            message("已填入并回读 "+count+" 项。请核对后使用原站判题");
+            message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
         } finally {write.disabled=false;}
     }
     async function region(kind,board) {
@@ -312,7 +351,9 @@ async function mount() {
             const data=await readInk({page,image,mode,action,target:target.value,preferences:request});
             if(now!==operation || image.revision!==await board.call("revision")) throw Error("原稿已更新，请重新识别");
             result(data.text,data.answers?{...data,page,mode,revision:image.revision}:null);
-            message((data.warning || (data.answers?"依次对应 "+data.answers.map(a=>a.id).join("、"):"识别完成"))+" · "+Math.round(performance.now()-start)+" ms");
+            const summary=tr(data.warning) || (data.answers?(english()?"Fields ":"依次对应 ")+
+                data.answers.map(a=>a.id).join(english()?", ":"、"):tr("识别完成"));
+            message(summary+" · "+Math.round(performance.now()-start)+" ms");
             if(action==="calculate") await evaluate();
             if(direct && data.answers) {
                 await send();
@@ -358,6 +399,7 @@ async function mount() {
         clearInterval(tracking);
     }
     async function open(next) {
+        if(!validLanguage(language) && !await pick()) return;
         if(mode===next && !section.hidden) {active()?.show(true,false);permanent=false;pass(false);return;}
         const request=++generation;
         operation++;
@@ -366,22 +408,23 @@ async function mount() {
         const reset=page!==info.page;
         if(reset) {
             pins.clear();
-            target.replaceChildren(new Option("自动定位",""));
+            target.replaceChildren(new Option(tr("自动定位"),""));
             if(academy && !info.submitted) {
                 const count=await rpc("targets").catch(()=>0);
-                for(let i=1;i<=count;i++) target.add(new Option("第 "+i+" 空","s"+i));
+                for(let i=1;i<=count;i++) target.add(new Option(english()?"Field "+i:"第 "+i+" 空","s"+i));
             }
         }
         preferences=settings.preferences||{};
         decimals.value=String(preferences.calculatorDecimalPlaces??6);
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
-            message,pass,close:escape,selection,topEdge:tray.near,recognize:()=>chooseFormat(),
+            message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>chooseFormat(),
             preferences:patch=>setPreferences(patch).catch(error=>message(error.message)),
-            missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent="定位 "+n+" 个未匹配对象";},
+            missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent=english()?`Recover ${n} objects`:"定位 "+n+" 个未匹配对象";},
         }));
         const board=boards.get(next);
         strip.hide();tray.hide();dockState(true);section.hidden=false;
         views.show(next);
+        labels.apply(root,english());
         message("正在恢复白板…");
         try {
             await board.load(info.page,preferences);
@@ -460,6 +503,7 @@ async function mount() {
         if(detached) return;
         detached=true;
         clearInterval(heartbeat);clearInterval(tracking);
+        chrome.storage?.onChanged?.removeListener(languageChanged);
         life.abort();observer.disconnect();resize.disconnect();views.reset();
         for(const board of boards.values()) board.dispose();
         if(academy) {
@@ -471,6 +515,8 @@ async function mount() {
         if(chrome.runtime?.id) chrome.runtime.onMessage.removeListener(listener);
     }
     views.show(null);
+    applyLanguage(language);
+    chrome.storage.onChanged.addListener(languageChanged);
     chrome.runtime.onMessage.addListener(listener);
     window.addEventListener("pagehide",e=>{if(!e.persisted) dispose();},{signal});
     return {open,dispose};

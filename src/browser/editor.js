@@ -51,9 +51,9 @@ export function createEditor(mode,container,host,events) {
     iframe.hidden=true;
     iframe.addEventListener("load",()=>{
         iframe.contentWindow.postMessage({type:"annotation-whiteboard:v1",ticket,watch:true,
-            overlay:mode==="page",edgeTools:"host",referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
+            overlay:mode==="page",edgeTools:"host",language:events.language(),referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
     },{once:true});
-    iframe.src=chrome.runtime.getURL("whiteboard.html")+"#"+ticket;
+    iframe.src=chrome.runtime.getURL("whiteboard.html")+"?lang="+events.language()+"#"+ticket;
     container.append(iframe);
     return {
         iframe,call,mode,reposition,

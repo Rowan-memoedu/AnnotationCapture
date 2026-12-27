@@ -1,3 +1,63 @@
+dialog.inkLanguage {
+    position:fixed;
+    inset:0;
+    z-index:2147483647;
+    width:min(300px,calc(100% - 34px));
+    height:fit-content;
+    max-height:calc(100dvh - 26px);
+    margin:auto;
+    box-sizing:border-box;
+    padding:22px;
+    background:#fff;
+    color:#1e3b51;
+    color-scheme:light;
+    border:1px solid #cbdce8;
+    border-radius:18px;
+    box-shadow:0 16px 45px #132e4838;
+    pointer-events:auto;
+    font:14px/1.5 system-ui,sans-serif;
+    text-align:left;
+}
+dialog.inkLanguage::backdrop { background:#142d4642; }
+dialog.inkLanguage h2 { margin:0; font:600 20px/1.4 system-ui,sans-serif; color:#18344c; }
+dialog.inkLanguage p { margin:2px 0 16px; font:14px/1.4 system-ui,sans-serif; color:#526e83; }
+dialog.inkLanguage button {
+    display:block;
+    box-sizing:border-box;
+    margin-top:7px;
+    padding:10px 14px;
+    width:100%;
+    min-height:42px;
+    border-radius:10px;
+    border:1px solid #d6e1ea;
+    background:white;
+    color:#1e4565;
+    font:500 15px/1.4 system-ui,sans-serif;
+    cursor:pointer;
+    text-align:left;
+}
+dialog.inkLanguage button:is(:hover,:focus-visible,[aria-pressed=true]) {
+    background:#e9f5ff;
+    color:#075c98;
+    border-color:#7db7dd;
+}
+.inkHoverLabel {
+    position: fixed;
+    z-index: 12;
+    max-width: min(290px, calc(100vw - 14px));
+    box-sizing: border-box;
+    border-radius: 7px;
+    padding: 5px 10px;
+    pointer-events: none;
+    background: #20364a;
+    color: #fff;
+    font: 12px/1.45 system-ui,sans-serif;
+    text-align: center;
+    box-shadow: 0 2px 6px #0f2b4120;
+}
+.inkHoverLabel[hidden] {display:none}
+.inkEllipse .inkIcon {transform:scaleY(.65)}
+.inkDiamond .inkIcon {transform:rotate(45deg) scale(.88)}
 .inkResults {
     position: absolute;
     inset: 74px 12px auto auto;
