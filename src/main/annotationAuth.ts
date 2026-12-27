@@ -15,7 +15,7 @@ import {
     whiteboardRects,
 } from "../../lib/whiteboard";
 import type { AnnotationConfig } from "./annotationConfig";
-import { type FormulaProvider, normalizeOutput } from "./formulaProvider";
+import { type FormulaProvider, normalizeRecognition } from "./formulaProvider";
 
 export const serviceUrl =
     process.env.ANNOTATION_SERVICE_URL ||
@@ -456,46 +456,12 @@ export class AnnotationAuth {
                     (mode && typeof value.prefixLatex !== "string")
                 )
                     throw new Error("识别服务返回无效数据");
-                const formulas =
-                    multipleFormulas &&
-                    Array.isArray(value.formulas) &&
-                    value.formulas.length >= 1 &&
-                    value.formulas.length <= 12 &&
-                    value.formulas.every((entry) => typeof entry === "string")
-                        ? value.formulas.map((entry) =>
-                              normalizeOutput(entry, outputFormat),
-                          )
-                        : undefined;
-                if (
-                    multipleFormulas &&
-                    value.formulas !== undefined &&
-                    !formulas
-                )
-                    throw new Error("识别服务返回的公式列表无效");
-                const parts = value.calculatorParts;
-                const calculatorParts =
-                    outputFormat === "calculator" &&
-                    value.calculatorSupported === false &&
-                    Array.isArray(parts) &&
-                    parts.length === formulas?.length &&
-                    parts.every(
-                        (entry) => entry === null || typeof entry === "string",
-                    )
-                        ? parts.map((entry) =>
-                              entry === null
-                                  ? null
-                                  : normalizeOutput(entry, "calculator"),
-                          )
-                        : undefined;
-                const source = value.sourceFormulas;
-                const sourceFormulas =
-                    Array.isArray(source) &&
-                    source.length === formulas?.length &&
-                    source.every((entry) => typeof entry === "string")
-                        ? source.map((entry) => normalizeOutput(entry, "latex"))
-                        : typeof value.sourceLatex === "string"
-                          ? [normalizeOutput(value.sourceLatex, "latex")]
-                          : undefined;
+                const normalized = normalizeRecognition(
+                    value,
+                    outputFormat,
+                    multipleFormulas,
+                    Boolean(mode),
+                );
                 this.state = {
                     ...this.state,
                     verified: true,
@@ -504,18 +470,7 @@ export class AnnotationAuth {
                 };
                 this.changed();
                 return {
-                    latex:
-                        formulas?.join("\n") ??
-                        (mode && !value.latex
-                            ? ""
-                            : normalizeOutput(
-                                  value.latex,
-                                  outputFormat,
-                                  value.detectedType,
-                              )),
-                    ...(formulas ? { formulas } : {}),
-                    ...(sourceFormulas ? { sourceFormulas } : {}),
-                    ...(calculatorParts ? { calculatorParts } : {}),
+                    ...normalized,
                     model: value.model,
                     ...(mode ? { prefixLatex: value.prefixLatex } : {}),
                     ...(mode === "completion" &&

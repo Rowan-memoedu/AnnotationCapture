@@ -1,6 +1,6 @@
 import {selectWebAnswerFields,positionedWebAnswerField,formatWebAnswers,calculateWebAnswers,resolveCaptureResultAnswers} from "../main/webAnswerFormats";
 import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
-import {mathAcademyRecognitionParts} from "../main/mathAcademy";
+import {recognitionCard, recognitionRequest} from "./result-card";
 import {rpc} from "./editor";
 
 import {asPng} from "./area";
@@ -15,22 +15,17 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     const {ticket,context,fieldBoxes}=begin;
     const png=await asPng(image.png);
     if (!fill) {
-        const calc=action==="calculate";
-        if (calc && image.expression) return {text:image.expression};
-        const format=calc?"calculator":action==="readText"?"auto":action==="preferred"?preferences.outputFormat || "latex":
-            action==="academy"?"mathAcademy":"latex";
-        const outputFormat=format.startsWith("calculator")?"calculator":format==="mathAcademy"?"latex":format;
-        const value=await rpc("read",{ticket,png,options:{outputFormat,formulaMode:"shared",provider:preferences.ocrProvider}});
+        const format=action==="calculate"?(preferences.cas===false?"calculator":"calculatorCas"):
+            preferences.outputFormat || "latex";
+        const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
+        const value=action==="calculate" && image.expression ? {latex:image.expression} :
+            await rpc("read",{ticket,png,options});
         if(!value.latex) throw Error("未识别到可用的公式");
-        const link=context?.fields.length && context.fields.every(f=>["latex","text"].includes(f.format)) ?
-            {identity:begin.identity} : {};
-        if(format==="mathAcademy") {
-            try {return {...link,...mathAcademyRecognitionParts(value.latex)};}
-            catch {return {text:value.latex,warning:"MA 格式不兼容，已保留原始 LaTeX"};}
-        }
-        if(format==="calculatorCas" || format==="calculatorDecimal")
-            return {...link,text:await calculate(value.latex,format==="calculatorDecimal"?preferences.calculatorDecimalPlaces??6:undefined)};
-        return {...link,text:value.latex};
+        const card=await recognitionCard(value,format,calculateWhiteboardResult,
+            preferences.calculatorDecimalPlaces??6,preferences.academyStudy===true);
+        if(!card.review && context?.fields.length && context.fields.every(f=>["latex","text"].includes(f.format)))
+            card.identity=begin.identity;
+        return card;
     }
     const spec={context,fieldBoxes,siteId:"math-academy",partial:true};
     let preferred=target;
@@ -65,17 +60,26 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     }
     const answers=includeCalculation ? await calculateWebAnswers(spec,data.answers,options.decimalPlaces) :
         formatWebAnswers(spec,data.answers);
-    return {ticket,answers,identity:begin.identity,text:answers.map(a=>a.value).join("\n")};
+    const displayParts=answers.map(({id,value:text})=>context.fields.find(field=>field.id===id)?.format==="latex"?{text,latex:text}:{text});
+    return {ticket,answers,identity:begin.identity,displayParts,text:answers.map(a=>a.value).join("\n")};
 }
-export async function pinnedAnswers(page,card,preferredId) {
+export async function pinnedAnswers(page,card,preferredId,index) {
     const {ticket,identity,context}=await rpc("begin",{page,fill:true});
     if(!card.identity || identity!==card.identity) throw Error("题目或原有答案已更改，请重新识别");
-    const answers=card.answers || await resolveCaptureResultAnswers({siteId:"math-academy",context,partial:true},
-        {latex:card.text,displayParts:card.parts?.map(text=>({text}))},{preferredId:preferredId||undefined});
+    const single=index!==undefined;
+    const entries=card.displayParts || [{text:card.text}];
+    if(single) {
+        const id=card.answers?.[index]?.id || preferredId ||
+            (entries.length===context.fields.length?context.fields[index]?.id:undefined);
+        if(id && context.fields.some(f=>f.id===id)) context.targetIds=[id];
+    }
+    const answers=card.answers?(single?[card.answers[index]]:card.answers):
+        await resolveCaptureResultAnswers({siteId:"math-academy",context,partial:true},
+            {latex:card.text,displayParts:single?[entries[index]]:entries},{preferredId:preferredId||undefined});
     return {ticket,answers,text:answers.map(a=>a.value).join("\n")};
 }
 export async function writeAnswers({ticket,answers},text,overwrite,english=false) {
-    const values=text.trim().split(/\r?\n/);
+    const values=text===answers.map(a=>a.value).join("\n") ? answers.map(a=>a.value) : text.trim().split(/\r?\n/);
     if(values.length!==answers.length || values.some(v=>!v.trim())) throw Error("请按原顺序每空填写一行");
     const message={ticket,answers:answers.map(({id},i)=>({id,value:values[i].trim()}))};
     try {

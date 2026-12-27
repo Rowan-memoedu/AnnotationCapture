@@ -79,7 +79,9 @@ def main():
     with ZipFile(dest / extension_name) as extension, ZipFile(dest / names[0]) as windows:
         browser_files = {name.removeprefix("browser/"): extension.read(name)
                          for name in extension.namelist() if name.startswith("browser/") and not name.endswith("/")}
-        check({"host.js", "whiteboard.html", "editor.js", "editor.css"}.issubset(browser_files), "Incomplete browser build")
+        check({"host.js", "whiteboard.html", "editor.js", "editor.css",
+               "mathjax/index.html", "mathjax/render.js", "mathjax/startup.js",
+               "mathjax/stix2/svg.js", "mathjax/newcm/svg.js"}.issubset(browser_files), "Incomplete browser build")
         for path in subprocess.check_output(["git", "ls-tree", "-r", "--name-only", args.source, "browser"], cwd=ROOT, text=True).splitlines():
             original = subprocess.check_output(["git", "show", args.source + ":" + path], cwd=ROOT)
             check(browser_files[path.removeprefix("browser/")].replace(b"\r\n", b"\n") == original.replace(b"\r\n", b"\n"),
