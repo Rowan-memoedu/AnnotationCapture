@@ -287,6 +287,14 @@ async function mount() {
     window.addEventListener("blur",()=>pass(false),{signal});
     window.addEventListener("keyup",e=>{if(e.code==="Space" && passing) pass(false);},{signal});
     window.addEventListener("keydown",e=>{
+        // Existing unpacked installs can leave new commands unassigned. In the
+        // site host reserve only the fallback, never the user's Alt+W binding.
+        if(academy && e.isTrusted && !e.defaultPrevented && !e.isComposing &&
+           e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==="KeyW") {
+            e.preventDefault();
+            if(!e.repeat) void open("page").catch(error=>message(error.message));
+            return;
+        }
         if(!mode || e.isComposing || e.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
         if(e.key==="Escape" && passing) {permanent=false;pass(false);}
     },{signal});

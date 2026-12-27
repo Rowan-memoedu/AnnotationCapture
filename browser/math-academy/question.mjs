@@ -87,6 +87,24 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                         s.element.contains(s.frame) && visible(s.frame))) {
                     return {selectedOptions: list.map(selectedIndex).filter(i => i !== -1)};
                 }
+                const choices = root.querySelectorAll(".questionWidget-choicesTable .questionWidget-choiceLetterCircle");
+                if (choices.length && Object.hasOwn(source, "selectedChoice")) {
+                    const value = source.selectedChoice;
+                    if (value == null || value === "") return {selectedChoice: null};
+                    const marked = [...choices].filter(element => element.matches(
+                        '[aria-checked="true"],[aria-selected="true"],.selected,.questionWidget-choiceLetterCircleSelected'));
+                    const letter = element => element.id.split("-").pop().toLowerCase();
+                    if (marked.length === 1) return {selectedChoice: letter(marked[0])};
+                    if (marked.length > 1) throw Error("网页返回多项选中状态，请检查选项");
+                    if (Number.isInteger(value) && value >= 1 && value <= choices.length)
+                        return {selectedChoice: String.fromCharCode(96 + value)};
+                    return {selectedChoice: value};
+                }
+                const fields = [...root.querySelectorAll(fieldSelector)].filter(editable);
+                if (fields.length && !choices.length && !root.querySelector(".selectListFrame")) {
+                    return {freeResponseAnswers: fields.map(el => el.matches(".mq-editable-field") ?
+                        window.MathQuill?.getInterface(2)?.(el)?.latex() ?? "" : el.value)};
+                }
                 return {};
             },
         };
@@ -508,6 +526,11 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 letters.set(letter, el);
             }
             if (letters.size < 2) throw loading("选择题未完成加载");
+            if (widget.source && [...letters].some(([letter, element]) =>
+                typeof element.onclick !== "function" ||
+                element.id !== "questionWidget-choiceLetterCircle-" + step.question.id + "-" + letter ||
+                element.textContent.trim().toLowerCase() !== letter.toLowerCase()))
+                throw Error("选项尚未对应当前题目");
             const responses = new Map();
             for (const letter of letters.keys()) {
                 const code = typeof widget.getSelectedChoice === "function"
@@ -787,6 +810,9 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     controls.map(readResponse),
                 )) return false;
                 if (checkWidgetAnswers && !checkWidgetAnswers()) return false;
+                if (widget.source && controls.every(c => c.read()) &&
+                    (widget.submitButton.disabled || widget.submitButton.matches("[disabled],[aria-disabled=true]")))
+                    return false;
                 readback = confirmed;
                 return true;
             };

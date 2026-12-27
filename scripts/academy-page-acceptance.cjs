@@ -691,6 +691,44 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.equal(await review.evaluate(()=>window.grades),0);
         await review.evaluate(() => {window.bundleActivity.topicId=57;});
         assert.equal((await bind()).snapshot,undefined);
+        await review.evaluate(() => {
+            window.bundleActivity.topicId=54;
+            const w=window.bundleActivity.step.bundleWidget;
+            const table=document.createElement("table");
+            table.className="questionWidget-choicesTable";
+            w.selectedChoice=null;
+            w.submitButton.disabled=true;
+            for (const [i,letter] of [..."abcde"].entries()) {
+                const tr=table.insertRow();
+                const button=document.createElement("div");
+                button.className="questionWidget-choiceLetterCircle";
+                button.id="questionWidget-choiceLetterCircle-91-"+letter;
+                button.textContent=letter;
+                button.onclick=()=>{w.selectedChoice=i+1;w.submitButton.disabled=false;};
+                tr.insertCell().append(button);
+                tr.insertCell().textContent="Item "+i;
+            }
+            w.body=undefined;
+            w.element.replaceChildren("Select an item",table,w.submitButton);
+        });
+        const fillAll = async values => {
+            const data=await bind();
+            assert.ok(data.snapshot,data.error);
+            return review.evaluate(({snapshot,values}) => academyQuestion(snapshot,
+                values.map((value,i)=>({id:"s"+(i+1),value})),true,
+                {dropdown:true,partial:true}),{snapshot:data.snapshot,values});
+        };
+        assert.deepEqual((await fillAll(["d"])).readback,[{id:"s1",value:"d"}]);
+        assert.deepEqual((await fillAll(["c"])).conflicts,["s1"]);
+        await review.evaluate(() => {
+            const w=window.bundleActivity.step.bundleWidget;
+            w.submitButton.disabled=true;
+            const field=document.createElement("input");
+            field.oninput=()=>{w.submitButton.disabled=!field.value;};
+            w.element.replaceChildren("Your answer",field,w.submitButton);
+        });
+        assert.deepEqual((await fillAll(["8"])).readback,[{id:"s1",value:"8"}]);
+        assert.equal(await review.evaluate(()=>window.grades),0);
         await review.close();
         }
         console.log(
