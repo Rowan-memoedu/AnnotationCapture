@@ -58,11 +58,16 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const cdp=await browser.newCDPSession(page);
         // Select the first-run language with a real key. A closed shadow tree
         // is deliberately inaccessible to the site.
-        for(let attempt=0;attempt<60;attempt++) {
+        let choosing=false;
+        for(let attempt=0;attempt<100;attempt++) {
             const {nodes}=await cdp.send("Accessibility.getFullAXTree");
-            if(nodes.some(n=>n.role.value==="dialog" && n.name?.value.includes("Whiteboard language"))) break;
+            if(nodes.some(n=>n.role.value==="dialog" && n.name?.value.includes("Whiteboard language"))) {
+                choosing=true;
+                break;
+            }
             await page.waitForTimeout(100);
         }
+        assert.ok(choosing,"first-use language dialog");
         await page.keyboard.press("Enter");
         let paper=await first;
         assert.equal(await worker.evaluate(async()=> (await chrome.storage.local.get("whiteboardLanguage")).whiteboardLanguage),"zh-CN");
@@ -156,6 +161,25 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         assert.equal(await layer.evaluate(n=>n.width),2880);
         await draw(layer);
         assert.ok(await ink(layer)>10,"overlay writes");
+        // Viewport updates can arrive mid-stroke, including the delayed
+        // anchor of a previous stroke. The tip must follow the pen until up.
+        await page.mouse.move(310,145);
+        await page.mouse.down();
+        await page.mouse.move(321,152,{steps:4});
+        for(const y of [5,12]) {
+            await page.evaluate(y=>scrollTo(0,y),y);
+            await page.waitForTimeout(160);
+        }
+        await page.mouse.move(390,165,{steps:16});
+        await page.mouse.up();
+        assert.ok(await layer.evaluate(node=>{
+            const s=node.width/node.getBoundingClientRect().width;
+            const data=node.getContext("2d").getImageData(375*s,155*s,16*s,18*s).data;
+            for(let i=0;i<data.length;i+=4) if(data[i]>data[i+1]+50 && data[i+3]>60) return true;
+            return false;
+        }),"viewport changes must not truncate the active stroke");
+        await page.evaluate(()=>scrollTo(0,0));
+        await page.waitForTimeout(180);
         await page.evaluate(()=>document.querySelector("#answer").textContent="filled");
         await page.waitForTimeout(160);
         assert.ok(await ink(layer)>10,"the same MA question keeps ink when a dropdown label changes");
@@ -180,8 +204,16 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const dock=page.locator("#annotationcapture-daily-xp");
         await dock.locator("#board").waitFor({timeout:5000});
         assert.equal(await dock.locator("button").count(),2);
-        await dock.locator("#board").click();
-        await page.locator("#wrap > [data-ma-column]").waitFor({timeout:5000});
+        async function openFromDock() {
+            await dock.locator("#board").click();
+            await page.locator("#wrap > [data-ma-column]").waitFor({timeout:5000});
+            for(let i=0;i<120;i++) {
+                if(await shadow("section:not([hidden],[inert])")) return;
+                await page.waitForTimeout(200);
+            }
+            assert.fail("Whiteboard stayed locked after opening");
+        }
+        await openFromDock();
         paper=await open("paper");
         const start=(await paper.boundingBox()).x;
         assert.ok(before>start && await edge()<=start,"review without #content moves clear of the paper");
@@ -195,6 +227,24 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         assert.equal(await edge(),before,"review centers again in full-page mode");
         assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"0px");
         await page.keyboard.press("Escape");
+        await page.evaluate(()=>{document.body.dataset.preserved="learner";});
+        // An unpacked command-line-only install disappears on runtime.reload.
+        // Exercise the actual install hook on a live tab without its host.
+        const settings=await browser.newPage();
+        await settings.goto("chrome-extension://gdejildelbenfhefjohighebigmnmame/options.html");
+        await settings.evaluate(async()=>{
+            const {restoreAcademyDock}=await import("./whiteboard-worker.mjs");
+            const [tab]=await chrome.tabs.query({url:"https://www.mathacademy.com/*"});
+            await chrome.tabs.sendMessage(tab.id,{board:"dispose"},{frameId:0});
+            await restoreAcademyDock(tab);
+            await restoreAcademyDock(tab);
+        });
+        await settings.close();
+        await page.bringToFront();
+        await dock.locator("#board").waitFor({timeout:8000});
+        await page.waitForFunction(()=>document.querySelectorAll("[data-annotation-board]").length===1);
+        assert.equal(await page.locator("body").getAttribute("data-preserved"),"learner");
+        await openFromDock();
         assert.deepEqual(errors,[]);
         console.log("Browser whiteboard passed: isolated frame, real pointer input, local restore, scrolling, teardown");
     } finally {await browser.close();}

@@ -59,7 +59,7 @@ export function edgeTray(tray, edge, label) {
         if (value) set(true);
         else timer = setTimeout(() => {
             const editing = tray.querySelector("textarea:focus, input:focus:not([type=color],[type=range]), select:focus");
-            if (!tray.matches(":hover") && !editing && !(keyboard && tray.matches(":focus-within"))) set(false);
+            if (!tab.matches(":hover") && !tray.matches(":hover") && !editing && !(keyboard && tray.matches(":focus-within"))) set(false);
         }, 180);
     }
     tab.addEventListener("pointerenter", e => { if (!e.buttons && e.pointerType !== "touch") near(true); });

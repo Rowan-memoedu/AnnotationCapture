@@ -1,7 +1,7 @@
 import { graspRoot, openPageAnnotation } from "./grasp-annotation.js";
 import { siteAdapter, siteMatches } from "./sites.mjs";
 import "./math-academy/task-path.js";
-import { installWhiteboard } from "./whiteboard-worker.mjs";
+import { installWhiteboard, restoreAcademyDock } from "./whiteboard-worker.mjs";
 import { desktopSync } from "./board-account.mjs";
 
 let port;
@@ -424,11 +424,7 @@ function installOpenTabFeatures() {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
     installInOpenTabs(siteMatches, installKeyboard);
     installInOpenTabs(taskMatches, installNextTopic);
-    const xp = chrome.runtime.getManifest().content_scripts.find(script =>
-        script.js.includes("math-academy/daily-xp.js"));
-    installInOpenTabs(xp.matches, tab => chrome.scripting.executeScript({
-        target: { tabId: tab.id }, files: xp.js,
-    }));
+    installInOpenTabs(siteMatches, restoreAcademyDock);
     wake();
 }
 chrome.runtime.onInstalled.addListener(installOpenTabFeatures);

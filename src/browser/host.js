@@ -100,7 +100,7 @@ async function mount() {
                 dock.host.setAttribute("data-tools","");
                 dockButton=action(dock.root,"白板",()=>{
                     dock.close();
-                    if(mode) close();
+                    if(!section.hidden) close();
                     else return open("paper");
                 });
                 dockButton.id="board";
@@ -389,6 +389,7 @@ async function mount() {
     function close() {
         strip.hide();
         tray.hide();
+        section.inert=false;
         generation++;operation++;binding=undefined;
         for(const board of boards.values()) {
             board.show(false);
@@ -403,7 +404,18 @@ async function mount() {
         if(mode===next && !section.hidden) {active()?.show(true,false);permanent=false;pass(false);return;}
         const request=++generation;
         operation++;
-        const [info,settings]=await Promise.all([rpc("context"),rpc("status")]);
+        const context=Promise.all([rpc("context"),rpc("status")]);
+        if(!mode) {
+            section.inert=true;
+            section.hidden=false;
+            dockState(true);
+            views.show(next);
+            message("正在恢复白板…");
+        }
+        const [info,settings]=await context.catch(error=>{
+            if(generation===request && !mode) close();
+            throw error;
+        });
         if(generation!==request || detached) return;
         const reset=page!==info.page;
         if(reset) {
@@ -429,6 +441,7 @@ async function mount() {
         try {
             await board.load(info.page,preferences);
             if(generation!==request) return;
+            section.inert=false;
             mode=next;page=info.page;
             formats.hidden=footer.hidden=panel.hidden=true;binding=undefined;permanent=passing=false;
             for(const item of boards.values()) item.show(item===board,false);
@@ -444,7 +457,19 @@ async function mount() {
             clearInterval(tracking);
             tracking=setInterval(check,900);
             position();
-        } catch(error) {close();message(error.message);throw error;}
+        } catch(error) {
+            if(generation===request) {
+                // A failed first handshake leaves a permanently rejected promise.
+                // Retry with a new frame only when no draft has been opened.
+                if(!board.page && boards.get(next)===board) {
+                    boards.delete(next);
+                    board.dispose();
+                }
+                close();
+                message(error.message);
+            }
+            throw error;
+        }
     }
     async function check() {
         if(!chrome.runtime?.id) return dispose();

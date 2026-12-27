@@ -14,7 +14,7 @@ export function createEditor(mode,container,host,events) {
     let id=0,page,active=false,selected=false;
     let ready,fail;
     const connected=new Promise((resolve,reject)=>{ready=resolve;fail=reject;});
-    const timeout=setTimeout(()=>fail(Error("白板未能启动，请检查页面权限或更新扩展")),7000);
+    const timeout=setTimeout(()=>fail(Error("白板未能启动，请检查页面权限或更新扩展")),20000);
     const call=(command,value)=>new Promise((resolve,reject)=>{
         const op=++id;
         const timer=setTimeout(()=>{pending.delete(op);reject(Error("编辑器超时，请先保留当前页面"));},10000);

@@ -16,16 +16,26 @@ export function captureResultSlot(
         parent.append(button);
         return button;
     }
-    const copyLabel = t("复制");
+    const labels: Array<() => void> = [];
     function copyAction(target: HTMLButtonElement, index?: number) {
-        const label =
-            parts.length > 1 && index === undefined ? t("复制全部") : copyLabel;
-        target.title = label;
+        const label = () =>
+            t(parts.length > 1 && index === undefined ? "复制全部" : "复制");
+        target.title = label();
+        labels.push(() => {
+            target.title =
+                target.dataset.copy === "success"
+                    ? t("已复制到剪贴板")
+                    : target.dataset.copy === "error"
+                      ? t("复制失败")
+                      : label();
+            if (index !== undefined)
+                target.textContent = `${t("复制")} ${index + 1}`;
+        });
         target.addEventListener("click", async (event) => {
             if (!event.isTrusted || target.disabled) return;
             target.disabled = true;
             target.dataset.copy = "";
-            target.title = label;
+            target.title = label();
             try {
                 await copy(index);
                 target.title = t("已复制到剪贴板");
@@ -42,6 +52,10 @@ export function captureResultSlot(
     if (fill) {
         const button = control(slot, "ac-primary ac-fill-result", t("填入"));
         button.title = t("填入答题框，不提交答案");
+        labels.push(() => {
+            button.textContent = t("填入");
+            button.title = t("填入答题框，不提交答案");
+        });
         button.addEventListener("click", (event) => {
             if (event.isTrusted) fill();
         });
@@ -55,10 +69,13 @@ export function captureResultSlot(
                 control(
                     actions,
                     "ac-copy-result-part",
-                    `${copyLabel} ${index + 1}`,
+                    `${t("复制")} ${index + 1}`,
                 ),
                 index,
             );
         });
     }
+    return () => {
+        for (const refresh of labels) refresh();
+    };
 }
