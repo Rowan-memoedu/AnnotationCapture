@@ -90,12 +90,25 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 const choices = root.querySelectorAll(".questionWidget-choicesTable .questionWidget-choiceLetterCircle");
                 if (choices.length && Object.hasOwn(source, "selectedChoice")) {
                     const value = source.selectedChoice;
-                    if (value == null || value === "") return {selectedChoice: null};
                     const marked = [...choices].filter(element => element.matches(
                         '[aria-checked="true"],[aria-selected="true"],.selected,.questionWidget-choiceLetterCircleSelected'));
                     const letter = element => element.id.split("-").pop().toLowerCase();
                     if (marked.length === 1) return {selectedChoice: letter(marked[0])};
                     if (marked.length > 1) throw Error("网页返回多项选中状态，请检查选项");
+                    // Some reviews leave selectedChoice null, but apply a
+                    // persistent inline foreground/background pair to the
+                    // selected circle. A CSS hover alone is never an answer.
+                    if (value == null || value === "") {
+                        const styled = [...choices].filter(element =>
+                            element.style.backgroundColor && element.style.color);
+                        const enabled = !source.submitButton.disabled &&
+                            !source.submitButton.matches("[disabled],[aria-disabled=true]");
+                        if (styled.length === 1 && enabled && visible(styled[0]) &&
+                            [...choices].every(el => el === styled[0] || (!el.style.backgroundColor && !el.style.color)))
+                            return {selectedChoice: letter(styled[0])};
+                        if (styled.length || enabled) throw loading("网页选择状态尚不明确，请核对选项");
+                        return {selectedChoice: null};
+                    }
                     if (Number.isInteger(value) && value >= 1 && value <= choices.length)
                         return {selectedChoice: String.fromCharCode(96 + value)};
                     return {selectedChoice: value};

@@ -722,6 +722,26 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.deepEqual((await fillAll(["c"])).conflicts,["s1"]);
         await review.evaluate(() => {
             const w=window.bundleActivity.step.bundleWidget;
+            w.selectedChoice=null;
+            w.submitButton.disabled=true;
+            for(const el of w.element.querySelectorAll(".questionWidget-choiceLetterCircle")) {
+                el.onclick=()=>{
+                    el.style.background="navy";
+                    el.style.color="white";
+                    w.submitButton.disabled=false;
+                };
+            }
+        });
+        assert.deepEqual((await fillAll(["b"])).readback,[{id:"s1",value:"b"}]);
+        assert.deepEqual((await fillAll(["e"])).conflicts,["s1"]);
+        await review.evaluate(() => {
+            const first=document.querySelector(".questionWidget-choiceLetterCircle");
+            first.style.background="teal";
+            first.style.color="white";
+        });
+        assert.equal((await bind()).snapshot,undefined);
+        await review.evaluate(() => {
+            const w=window.bundleActivity.step.bundleWidget;
             w.submitButton.disabled=true;
             const field=document.createElement("input");
             field.oninput=()=>{w.submitButton.disabled=!field.value;};
