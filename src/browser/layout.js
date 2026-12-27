@@ -28,8 +28,10 @@ export function layout(isAcademy,root,host) {
         root.style.setProperty("--width",width+"px");
         if(!isAcademy) return;
         const wrap=document.querySelector("#wrap");
-        const content=document.querySelector("#content");
-        if(!content || !wrap || w<900) return;
+        // Reviews center their question directly inside #wrap > #stepsFrame.
+        // Lessons have a separate #content with a navigation column.
+        const content=wrap?.querySelector("#content") || wrap?.querySelector(":scope > #stepsFrame");
+        if(!content || w<900) return;
         const available=w-width-12;
         // MA's generated column IDs vary between topics. Match the column by
         // ownership of the topic navigation, never by width or generated ID.

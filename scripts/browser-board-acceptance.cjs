@@ -19,7 +19,7 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const errors=[];
         page.on("pageerror",error=>errors.push(error.message));
         page.on("console",item=>{if(item.type()==="error") console.warn(item.text().slice(0,160));});
-        await browser.route("https://**/*",route=>route.fulfill({contentType:"text/html",
+        await page.route("https://www.mathacademy.com/learn",route=>route.fulfill({contentType:"text/html",
             body:'<!doctype html><style>#wrap{width:1120px;margin:auto}p{height:180px}</style><div id="wrap"><main id="content">'+
                 '<div id="random"><div class="sidebarFrame"><span id="topicName">Topic</span></div></div><div><div class="exampleQuestion">'+
                 Array.from({length:20},(_,i)=>'<p id="para'+i+'">Question '+i+'</p>').join("")+'</div></div></main></div>'}));
@@ -55,6 +55,8 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         });
         let paper=await open("paper");
         assert.equal(await page.locator("#random").isVisible(),false,"collapse the MA directory only");
+        assert.ok(await page.locator(".exampleQuestion").evaluate(el=>el.getBoundingClientRect().right)
+            <= (await paper.boundingBox()).x,"lesson is clear of the paper");
         await draw(paper);
         assert.ok(await ink(paper)>10,"paper writes");
         await page.reload();
@@ -77,6 +79,21 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.keyboard.press("Escape");
         await page.waitForTimeout(180);
         assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"");
+        await page.route("**/review",route=>route.fulfill({contentType:"text/html",
+            body:'<!doctype html><style>body{margin:0}#stepsFrame{margin:0 20px}#group{width:732px;margin:auto}</style>'+
+                '<div id="wrap" style="margin-left:0px"><div id="stepsFrame"><div id="group">'+
+                '<div class="step questionWidget">Question</div></div></div></div>'}));
+        await page.goto("https://www.mathacademy.com/tasks/1/topics/2/review");
+        await page.locator("[data-annotation-board]").waitFor({state:"attached"});
+        const edge=()=>page.locator(".questionWidget").evaluate(el=>el.getBoundingClientRect().right);
+        const before=await edge();
+        paper=await open("paper");
+        const start=(await paper.boundingBox()).x;
+        assert.ok(before>start && await edge()<=start,"review without #content moves clear of the paper");
+        await open("page");
+        assert.equal(await edge(),before,"review centers again in full-page mode");
+        assert.equal(await page.locator("#wrap").evaluate(el=>el.style.marginLeft),"0px");
+        await page.keyboard.press("Escape");
         assert.deepEqual(errors,[]);
         console.log("Browser whiteboard passed: isolated frame, real pointer input, local restore, scrolling, teardown");
     } finally {await browser.close();}
