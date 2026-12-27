@@ -466,6 +466,26 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((status, result["status"]), (200, "clarify"))
         self.assertNotIn("answers", result)
 
+    def test_dropdown_ink_matches_styled_basis_and_words_only_when_unambiguous(self):
+        token = self.login()
+        fields = [{"id": f"s{i}", "format": "dropdown", "current": "", "options": ["o1", "o2"],
+                   "optionLabels": labels} for i, labels in enumerate([
+                       [r"$\mathbf{i}$", r"$\mathbf{k}$"], ["toward", "away"],
+                       [r"$3\mathbf{j}$", r"$-3\,\mathbf{j}$"]], 1)]
+        payload = {"png": png(), "context": {"question": "[[s1]] [[s2]] [[s3]]", "fields": fields}}
+        reading = handwritten(candidates=[{"text": value, "rows": []}
+                                          for value in (r"\text{Away}", "−3 j", "i")])
+        self.upstream.replies = iter([json.dumps(reading)] * 3)
+        self.assertEqual(self.request("/answer-fields", payload, token, timeout=15),
+                         (200, {"status": "ready", "answers": [
+                             {"id": "s1", "value": "o1"}, {"id": "s2", "value": "o2"},
+                             {"id": "s3", "value": "o2"}]}))
+        for other in (["i", r"$\mathbf{i}$"], ["I", r"$\mathbf{k}$"]):
+            fields[0]["optionLabels"] = other
+            status, result = self.request("/answer-fields", payload, token, timeout=15)
+            self.assertEqual((status, result["status"]), (200, "clarify"))
+            self.assertNotIn("answers", result)
+
     def test_dropdowns_match_unlocated_equivalent_entries_only_if_assignment_is_unique(self):
         token = self.login()
         fields = [

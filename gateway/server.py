@@ -2401,8 +2401,24 @@ def dropdown_label(text):
     return re.sub(r"\s+", " ", normalize_latex(text).replace("−", "-")).strip()
 
 
+def dropdown_ink_key(label):
+    # OCR usually omits the typeface of a handwritten unit basis vector.
+    # Limit this equivalence to basis letters, preserving sign and coefficient.
+    vector = re.fullmatch(
+        r"([+-]?)\s*(\d+(?:\.\d+)?)?\s*(?:\\[,;!]\s*)?"
+        r"(?:\\(?:mathbf|boldsymbol|vec|hat|mathrm)\s*\{\s*([ijk])\s*\}|([ijk]))", label)
+    if vector:
+        sign, number, styled, plain = vector.groups()
+        return ("basis", sign, number, styled or plain)
+    word = re.fullmatch(r"\\(?:text|mathrm|operatorname)\s*\{\s*([a-zA-Z -]+?)\s*\}", label)
+    text = word[1] if word else label
+    if re.fullmatch(r"[a-zA-Z]{3,}(?:[ -][a-zA-Z]+)*", text):
+        return ("word", text.casefold())
+    return ("literal", label)
+
+
 def same_dropdown_label(left, right):
-    if left == right:
+    if left == right or dropdown_ink_key(left) == dropdown_ink_key(right):
         return True
     decimal = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
     return bool(re.fullmatch(decimal, left) and re.fullmatch(decimal, right) and Fraction(left) == Fraction(right))
