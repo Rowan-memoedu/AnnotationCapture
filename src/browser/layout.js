@@ -26,6 +26,23 @@ export function layout(isAcademy,root,host) {
         else if(!host.isConnected) parent.append(host);
     }
     function show(mode) {
+        // Reflow can move an active question by many screens. Keep the same
+        // question on the native scroll surface, even across a mode change.
+        const narrow=isAcademy && (host.hasAttribute("data-ma-narrow") ||
+            (mode==="paper" && document.documentElement.clientWidth<760));
+        const top=node=>node.getBoundingClientRect().top;
+        const anchor=narrow && Array.from(document.querySelectorAll(
+            "#wrap .questionWidget,#wrap .exampleQuestion,#wrap .stepContent"
+        )).find(node=>top(node)<innerHeight && node.getBoundingClientRect().bottom>56);
+        const y=anchor && top(anchor);
+        arrange(mode);
+        if(anchor?.isConnected) {
+            const limit=host.hasAttribute("data-ma-narrow") ? innerHeight*.54-96 : innerHeight;
+            const delta=top(anchor)-Math.min(y,Math.max(56,limit));
+            if(Math.abs(delta)>1) window.scrollBy({top:delta,behavior:"instant"});
+        }
+    }
+    function arrange(mode) {
         reset();
         view=mode;
         root.classList.toggle("left",left);
@@ -42,23 +59,7 @@ export function layout(isAcademy,root,host) {
         const width=Math.min(w,Math.floor(max),Math.max(300,Math.round(manual || w*(isAcademy ? .39 : .34))));
         root.style.setProperty("--width",width+"px");
         if(!content) return;
-        if(w<760) {
-            host.setAttribute("data-ma-narrow","");
-            set(wrap,"box-sizing","border-box");
-            set(wrap,"width","100%");
-            set(wrap,"min-width","0px");
-            set(wrap,"height","54dvh");
-            set(wrap,"overflow","auto");
-            set(content,"max-width","100%");
-            set(content,"min-width","0px");
-            set(content,"box-sizing","border-box");
-            for(const block of content.querySelectorAll(":scope > :has(.questionWidget),.questionWidget,.stepContent")) {
-                set(block,"max-width","100%");
-                set(block,"box-sizing","border-box");
-            }
-            return;
-        }
-        const available=w-width;
+        const available=w<760?w:w-width;
         const header=wrap.querySelector(":scope > #header") || document.getElementById("progressBar")?.closest("header");
         const fixed=header && getComputedStyle(header).position==="fixed";
         const measure=()=>host.style.setProperty("--ink-header",Math.max(0,Math.round(header?.getBoundingClientRect().height||0))+"px");
@@ -86,6 +87,27 @@ export function layout(isAcademy,root,host) {
             for(const menu of content.querySelectorAll("#lessonMenu,#topicMenu,#stepsMenu,#tableOfContents,#lessonNavigation,#lessonOutline,#stepList,#topicNavigation,.lessonMenu,.tableOfContents,.topicMenu")) {
                 if(!menu.querySelector(".questionWidget")) set(menu,"display","none");
             }
+        }
+        if(w<760) {
+            host.setAttribute("data-ma-narrow","");
+            // Reserve space after the last exercise for the fixed bottom
+            // canvas. A nested scroll container would jump to its own top.
+            set(document.documentElement,"scroll-padding-bottom","46dvh");
+            set(document.body,"padding-bottom","calc(46dvh + "+getComputedStyle(document.body).paddingBottom+")");
+            set(document.body,"min-width","0px");
+            set(wrap,"width","100%");
+            set(wrap,"margin-inline","0");
+            for(const block of [wrap,content,...content.querySelectorAll(
+                ":scope > :has(.questionWidget),.questionWidget,.exampleQuestion,.stepContent,.lessonContent,#lessonFrame,#topicFrame"
+            )]) {
+                set(block,"min-width","0px");
+                set(block,"max-width","100%");
+                set(block,"box-sizing","border-box");
+            }
+            for(const block of content.querySelectorAll(".questionWidget,.exampleQuestion")) {
+                if(block.scrollWidth>block.clientWidth+1) set(block,"overflow-x","auto");
+            }
+            return;
         }
         if(embedded) {
             // Keep the site's real progress controls above both columns. Only the

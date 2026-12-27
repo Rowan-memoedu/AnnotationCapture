@@ -33,8 +33,13 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
                 return chrome.tabs.sendMessage(tab.id,{board:"open",mode},{frameId:0});
             },mode);
             assert.equal(ok,true,"Open "+mode);
-            const frame=page.frames().find(child=>child.url().includes("whiteboard.html") && child.name()===mode) ||
-                page.frames().filter(child=>child.url().includes("whiteboard.html")).at(-1);
+            // The editor reuses both frames. The last-created frame can be
+            // hidden after switching back to the first drawing surface.
+            const candidates=page.frames().filter(child=>child.url().includes("whiteboard.html"));
+            const shown=await Promise.all(candidates.map(async child=>
+                (await child.frameElement()).evaluate((node,name)=>!node.hidden && node.classList.contains(name),mode)));
+            const frame=candidates[shown.indexOf(true)];
+            assert.ok(frame,"visible editor for "+mode);
             const canvas=frame.locator("#board");
             await canvas.waitFor({timeout:5000});
             return canvas;
@@ -230,6 +235,25 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.locator("[data-ma-narrow]").waitFor({state:"attached",timeout:3000});
         assert.ok((await page.locator("#wrap").boundingBox()).height <= (await paper.boundingBox()).y+1);
         assert.ok(await edge()<=718);
+        await page.evaluate(()=>{
+            const question=document.querySelector(".questionWidget");
+            const previous=document.createElement("div"),after=document.createElement("div");
+            previous.style.height="3800px";after.style.height="1100px";
+            question.before(previous);question.after(after);
+            document.querySelector("#group").style.minWidth="732px";
+            scrollTo(0,scrollY+question.getBoundingClientRect().top-86);
+        });
+        await page.setViewportSize({width:515,height:697});
+        await page.waitForFunction(()=>document.querySelector("#group").clientWidth<515);
+        const visibleQuestion=()=>page.locator(".questionWidget").evaluate(el=>{
+            const rect=el.getBoundingClientRect();
+            return {y:Math.round(rect.y),native:scrollY>3000,width:document.documentElement.scrollWidth};
+        });
+        assert.deepEqual(await visibleQuestion(),{y:86,native:true,width:515});
+        await open("page");
+        assert.equal((await visibleQuestion()).y,86);
+        paper=await open("paper");
+        assert.deepEqual(await visibleQuestion(),{y:86,native:true,width:515});
         await page.setViewportSize({width:1440,height:890});
         await page.locator("[data-ma-column]").waitFor({state:"attached",timeout:3000});
         await open("page");
