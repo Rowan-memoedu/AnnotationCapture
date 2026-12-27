@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require("./acceptance-chromium.cjs");
+const { openTestBoard } = require("./acceptance-whiteboard.cjs");
 
 const extension = path.resolve(process.env.ANNOTATION_EXTENSION_SOURCE || "browser");
 const evidence = process.env.ANNOTATION_EVIDENCE;
@@ -36,11 +36,8 @@ async function main() {
     assert.ok(evidence && path.isAbsolute(evidence));
     fs.mkdirSync(evidence, { recursive: true });
     const profile = fs.mkdtempSync(path.join(evidence, "daily-xp-"));
-    const context = await chromium.launchPersistentContext(profile, {
-        channel: process.env.ANNOTATION_BROWSER_CHANNEL || "msedge",
-        executablePath: process.env.ANNOTATION_TEST_BROWSER || undefined,
-        headless: true,
-        args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
+    const { browser: context, dispose } = await openTestBoard(undefined, {
+        profile, source: extension, channel: process.env.ANNOTATION_BROWSER_CHANNEL || "msedge",
     });
     try {
         const page = context.pages()[0];
@@ -351,7 +348,7 @@ async function main() {
         assert.deepEqual(errors, []);
         console.log("Daily XP, Brush Up and return passed: tab reuse, new tabs, preserved input and scroll, history, sign-out and XP requests.");
     } finally {
-        await context.close();
+        await dispose();
     }
 }
 

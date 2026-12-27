@@ -304,9 +304,13 @@ async function rememberTask(sender) {
 
 async function clearTasks(tab) {
     const key = taskKey(tab);
-    const entries = await chrome.storage.session.get(null);
-    await chrome.storage.session.remove(Object.keys(entries).filter(id => id.startsWith(key + ".")));
-    await taskStorage(tab).remove(tab.incognito ? key : [key, "academyDailyXP"]);
+    // A sign-out redirect may already be loading the next Topic. Queue
+    // removal of the visible state before looking up per-tab history.
+    await Promise.all([
+        taskStorage(tab).remove(tab.incognito ? key : [key, "academyDailyXP"]),
+        chrome.storage.session.get(null).then(entries =>
+            chrome.storage.session.remove(Object.keys(entries).filter(id => id.startsWith(key + ".")))),
+    ]);
 }
 
 async function lastTask(tab) {
@@ -400,8 +404,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
-    if (change.url && siteAdapter(change.url) && academyTaskPath(new URL(change.url).pathname))
-        void chrome.storage.session.remove(originKey(tab));
+    if (change.url && siteAdapter(change.url)) {
+        const path = new URL(change.url).pathname;
+        if (academyTaskPath(path)) void chrome.storage.session.remove(originKey(tab));
+        if (/^\/(?:login|logout)\/?$/.test(path)) void clearTasks(tab).catch(() => {});
+    }
     if (change.url || change.status === "complete") {
         wake();
         void installKeyboard(tab).catch(() => {});
