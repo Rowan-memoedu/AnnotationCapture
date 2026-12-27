@@ -1,0 +1,3229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="annotation-whiteboard-overlay" content="2">
+  <meta name="annotation-whiteboard-viewport" content="1">
+  <meta name="annotation-whiteboard-selection-actions" content="1">
+  <meta name="annotation-whiteboard-images" content="1">
+  <meta name="annotation-whiteboard-responsive-paper" content="1">
+  <meta name="annotation-whiteboard-edge-tools" content="1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/4xdbhrUXebqH2biyZQWt2Q7UQlFOcgprHjCrMkWots='; style-src 'sha256-QaVGjOSW6OsBmi4NxFynx8uT9+3tPKQqYOlRrTTdL24='; img-src data: blob:">
+  <title>AnnotationCapture 白板</title>
+  <script type="module">(function(){const e=document.createElement("link").relList;if(e&&e.supports&&e.supports("modulepreload"))return;for(const o of document.querySelectorAll('link[rel="modulepreload"]'))s(o);new MutationObserver(o=>{for(const i of o)if(i.type==="childList")for(const a of i.addedNodes)a.tagName==="LINK"&&a.rel==="modulepreload"&&s(a)}).observe(document,{childList:!0,subtree:!0});function t(o){const i={};return o.integrity&&(i.integrity=o.integrity),o.referrerPolicy&&(i.referrerPolicy=o.referrerPolicy),o.crossOrigin==="use-credentials"?i.credentials="include":o.crossOrigin==="anonymous"?i.credentials="omit":i.credentials="same-origin",i}function s(o){if(o.ep)return;o.ep=!0;const i=t(o);fetch(o.href,i)}})();function Ke(n,e,t){const s=document.createElement("button");s.type="button",s.className="inkEdgeTab",s.title=t,s.setAttribute("aria-label",t),n.classList.add("inkEdgeTray"),s.dataset.edge=n.dataset.edge=e,n.before(s);const o=document.createElement("div");o.className="inkHoverLabel",o.hidden=!0,o.setAttribute("aria-hidden","true"),n.after(o);let i,a,r;function p(){clearTimeout(i),a&&!a.title&&r&&(a.title=r),a=void 0,o.hidden=!0}function d(f){const u=f.target.closest?.("button.inkTool");!u||u===a||f.pointerType==="touch"||(p(),a=u,r=u.title,u.removeAttribute("title"),i=setTimeout(()=>{if(!u.getClientRects().length||!n.hasAttribute("data-revealed")||!u.matches(":hover,:focus-visible"))return p();const b=u.getBoundingClientRect(),x=n.getBoundingClientRect();o.textContent=r||u.getAttribute("aria-label"),o.hidden=!1;const _=o.offsetWidth,E=o.offsetHeight;o.style.left=Math.max(5,Math.min(innerWidth-_-5,b.left+(b.width-_)/2))+"px",o.style.top=Math.max(4,Math.min(innerHeight-E-4,e==="top"?x.bottom+6:Math.min(x.top,b.top,n.querySelector(".inkShelf:not([hidden]),.whiteboardShapeOptions:not([hidden])")?.getBoundingClientRect().top??1/0)-E-6))+"px"},f.type==="focusin"?0:320))}n.addEventListener("pointerover",d),n.addEventListener("focusin",d),n.addEventListener("pointerout",f=>{(!(f.relatedTarget instanceof Node)||!a?.contains(f.relatedTarget))&&p()}),n.addEventListener("focusout",p),n.addEventListener("pointerdown",p);let c,h=!1;function l(f){clearTimeout(c),f||p(),n.toggleAttribute("data-revealed",f),s.setAttribute("aria-expanded",String(f))}function w(f){clearTimeout(c),f?l(!0):c=setTimeout(()=>{const u=n.querySelector("textarea:focus, input:focus:not([type=color],[type=range]), select:focus");!s.matches(":hover")&&!n.matches(":hover")&&!u&&!(h&&n.matches(":focus-within"))&&l(!1)},180)}return s.addEventListener("pointerenter",f=>{!f.buttons&&f.pointerType!=="touch"&&w(!0)}),s.addEventListener("pointerleave",()=>w(!1)),s.addEventListener("click",()=>{l(!0),n.querySelector("button:enabled")?.focus({preventScroll:!0})}),n.addEventListener("pointerenter",()=>w(!0)),n.addEventListener("pointerleave",()=>w(!1)),n.addEventListener("pointerdown",()=>{h=!1}),n.addEventListener("keydown",()=>{h=!0}),n.addEventListener("focusin",f=>{h=f.target.matches(":focus-visible"),w(!0)}),n.addEventListener("focusout",()=>w(!1)),l(!1),{near:w,hide:()=>l(!1)}}function Wt(n,e){let t;const s=i=>{if(i.buttons||i.pointerType==="touch")return;const a=i.clientY,r=a<=32?"top":a>=innerHeight-32?"bottom":"";r!==t&&(t=r,n.near(r==="bottom"),e(r==="top"))},o=()=>{t=void 0,n.near(!1),e(!1)};document.addEventListener("pointermove",s,!0),document.documentElement.addEventListener("pointerleave",o),window.addEventListener("blur",o)}const Vt=500,ze=10,qt=12,Xt=.11,Yt=.05,$t=3,Gt=3;function Zt(){return ze*ze}function Jt(n){const e=n[n.length-1];let t=n.length-1;for(;t>0&&e;){const a=n[t-1];if(Math.hypot(e.x-a.x,e.y-a.y)>ze)break;t--}const s=t>0?n.slice(0,t+1):n;let o=0,i=0;for(let a=1;a<s.length;a++){const r=s[a].pressure;if(r==null)continue;const p=Math.hypot(s[a].x-s[a-1].x,s[a].y-s[a-1].y);p>0&&(o+=r*p,i+=p)}return i>0?o/i:e?.pressure??n[0]?.pressure}function Qt(n){if(n.length<2)return 0;const e=n[0],t=n[n.length-1],s=t.x-e.x,o=t.y-e.y,i=Math.hypot(s,o);if(!(i>0))return 0;let a=0;for(let r=1;r<n.length-1;r++){const p=n[r],d=Math.abs((p.x-e.x)*o-(p.y-e.y)*s)/i;d>a&&(a=d)}return a}const Fn=32,ni=.6;function ei(n,e){if(n.length<4)return 0;const t=n[0],s=n[n.length-1],o=s.x-t.x,i=s.y-t.y,a=o*o+i*i,r=Math.sqrt(a);if(!(r>0))return 0;const p=Array.from({length:Fn},()=>0),d=Array.from({length:Fn},()=>0),c=Array.from({length:Fn},()=>0);for(let f=1;f<n.length-1;f++){const u=n[f],b=((u.x-t.x)*o+(u.y-t.y)*i)/a,x=Math.min(Fn-1,Math.max(0,Math.floor(b*Fn)));p[x]+=u.x,d[x]+=u.y,c[x]++}const h=e*ni;let l=0,w=!1;for(let f=0;f<Fn;f++){if(!c[f])continue;const u=p[f]/c[f],b=d[f]/c[f],x=Math.abs((u-t.x)*i-(b-t.y)*o)/r;!w&&x>e?(l++,w=!0):w&&x<h&&(w=!1)}return l}function ti(n){if(n.length<2)return null;const e=n[0],t=n[n.length-1],s=Math.hypot(t.x-e.x,t.y-e.y);if(s<qt)return null;const o=Math.max(Gt,s*Xt);if(Qt(n)>o)return null;const i=Math.max($t,s*Yt);if(ei(n,i)>1)return null;const a=Jt(n)??t.pressure??e.pressure;return[{x:e.x,y:e.y,pressure:a},{x:t.x,y:t.y,pressure:a}]}const Cn=(n,e)=>Math.hypot(n.x-e.x,n.y-e.y);function Ee(n,e,t){const s=t.x-e.x,o=t.y-e.y,i=s*s+o*o;if(!i)return Cn(n,e);const a=Math.max(0,Math.min(1,((n.x-e.x)*s+(n.y-e.y)*o)/i));return Math.hypot(n.x-e.x-a*s,n.y-e.y-a*o)}function ii(n,e){let t=0;for(let p=1;p<n.length;p++)Cn(n[0],n[p])>Cn(n[0],n[t])&&(t=p);const s=[...n.slice(t),...n.slice(0,t+1)],o=new Set([0]),i=[[0,s.length-1]];for(;i.length;){const[p,d]=i.pop();let c=e,h=-1;for(let l=p+1;l<d;l++){const w=Ee(s[l],s[p],s[d]);w>c&&(c=w,h=l)}h!==-1&&(o.add(h),i.push([p,h],[h,d]))}const a=s.filter((p,d)=>o.has(d)),r=a.filter((p,d)=>{const c=a[(d+a.length-1)%a.length],h=a[(d+1)%a.length];return Ee(p,c,h)>e});if(r.length>3){const p=r.findIndex((d,c)=>Cn(d,r[(c+1)%r.length])<e*4);if(p!==-1){const d=(p+1)%r.length;r[p]={x:(r[p].x+r[d].x)/2,y:(r[p].y+r[d].y)/2},r.splice(d,1)}}return r}function si(n,e){if(n.length!==3&&n.length!==4)return;const t=n.map((i,a)=>{const r=n[(a+1)%n.length];return{x:r.x-i.x,y:r.y-i.y}}),s=t.map(({x:i,y:a})=>Math.hypot(i,a));if(Math.min(...s)<e*.24)return;const o=t.map((i,a)=>{const r=t[(a+1)%t.length];return Math.atan2(i.x*r.y-i.y*r.x,i.x*r.x+i.y*r.y)});if(!(Math.abs(o.reduce((i,a)=>i+a,0))<6)){if(n.length===3)return o.every(i=>Math.abs(i)<2.8)?"triangle":void 0;if(o.every(i=>Math.abs(Math.abs(i)-Math.PI/2)<.43)&&Math.min(...s)>=Math.max(...s)*.72)return"square"}}function oi(n){const e=n.reduce((p,d)=>p+d.x,0)/4,t=n.reduce((p,d)=>p+d.y,0)/4;let s=0,o=0,i=0;for(let p=0;p<4;p++){const d=n[p],c=n[(p+1)%4],h=Cn(d,c),l=Math.atan2(c.y-d.y,c.x-d.x);s+=h*Math.cos(l*4),o+=h*Math.sin(l*4),i+=h}const a=Math.atan2(o,s)/4-Math.PI/4,r=i/(4*Math.SQRT2);return Array.from({length:4},(p,d)=>({x:e+r*Math.cos(a+d*Math.PI/2),y:t+r*Math.sin(a+d*Math.PI/2)}))}function ai(n,e){if(n.length<2||!Number.isFinite(e)||e<=0)return;const t=n.map(([m,I,z])=>({x:m/e,y:I/e,pressure:z})),s=ti(t),o=({x:m,y:I},z=.5)=>[m*e,I*e,z];if(s)return{kind:"line",points:s.map(m=>o(m,m.pressure))};const i=t[0],a=t.at(-1);let r=i.x,p=i.x,d=i.y,c=i.y;for(const m of t)r=Math.min(r,m.x),p=Math.max(p,m.x),d=Math.min(d,m.y),c=Math.max(c,m.y);const h=p-r,l=c-d,w=Math.hypot(h,l);if(Math.min(h,l)<14||Cn(i,a)>Math.max(5,w*.16))return;const f=[{x:(i.x+a.x)/2,y:(i.y+a.y)/2},...t.slice(1,-1)],u=ii(f,Math.max(2,w*.045)),b=si(u,w);if(b){const m=b==="square"?oi(u):u,I=m.map((z,W)=>[z,m[(W+1)%m.length]]);if(f.every(z=>Math.min(...I.map(([W,G])=>Ee(z,W,G)))<w*.105))return{kind:b,points:[...m,m[0]].map(z=>o(z))}}if(Math.min(h,l)<Math.max(h,l)*.73)return;const x={x:(r+p)/2,y:(d+c)/2},_=(h+l)/4;if(f.some(m=>Math.abs(Cn(m,x)-_)>_*.19))return;const E=f.map(m=>Math.atan2(m.y-x.y,m.x-x.x)),B=E.map((m,I)=>{const z=E[(I+1)%E.length]-m;return Math.atan2(Math.sin(z),Math.cos(z))});if(!(B.some(m=>Math.abs(m)>Math.PI/2)||Math.abs(B.reduce((m,I)=>m+I,0))<6||B.reduce((m,I)=>m+Math.abs(I),0)>7.6))return{kind:"circle",points:Array.from({length:65},(m,I)=>{const z=E[0]+I%64*Math.PI/32;return o({x:x.x+_*Math.cos(z),y:x.y+_*Math.sin(z)})})}}function ri(n){let e,t;function s(){clearTimeout(e),e=void 0,t=void 0}return{move({clientX:o,clientY:i}){return t&&(o-t.x)**2+(i-t.y)**2<Zt()?!1:(s(),t={x:o,y:i},e=setTimeout(n,Vt),!0)},clear:s}}const rn=1e-7,me=(n,e)=>n.x*e.y-n.y*e.x,qn=(n,e)=>({x:n.x-e.x,y:n.y-e.y});function On(n,e,t){const s=qn(t,e),o=s.x*s.x+s.y*s.y,i=o?Math.max(0,Math.min(1,((n.x-e.x)*s.x+(n.y-e.y)*s.y)/o)):0;return Math.hypot(n.x-e.x-i*s.x,n.y-e.y-i*s.y)}function xe(n,e){let t=!1;for(let s=0,o=e.length-1;s<e.length;o=s++){const i=e[s],a=e[o];if(n.x>=Math.min(i.x,a.x)-rn&&n.x<=Math.max(i.x,a.x)+rn&&n.y>=Math.min(i.y,a.y)-rn&&n.y<=Math.max(i.y,a.y)+rn&&On(n,i,a)<rn)return!0;i.y>n.y!=a.y>n.y&&n.x<(a.x-i.x)*(n.y-i.y)/(a.y-i.y)+i.x&&(t=!t)}return t}function xn(n){let e=1/0,t=1/0,s=-1/0,o=-1/0;for(const{x:i,y:a}of n)e=Math.min(e,i),t=Math.min(t,a),s=Math.max(s,i),o=Math.max(o,a);return{left:e,top:t,right:s,bottom:o}}function ae(n,e,t=0){const s=t+rn;return n.left<=e.right+s&&n.right>=e.left-s&&n.top<=e.bottom+s&&n.bottom>=e.top-s}function Be(n,e,t,s=0){if(!n.length||e.length<3||!ae(xn(n),xn(e),s))return!1;const o=e.map((a,r)=>{const p=e[(r+1)%e.length];return{a,b:p,bounds:xn([a,p])}}),i=a=>xe(a,e)&&(!s||o.every(({a:r,b:p})=>On(a,r,p)+rn>=s));if(t==="contain"&&!n.every(i))return!1;if(t==="intersect"&&n.some(a=>xe(a,e)))return!0;for(let a=0;a<n.length;a++){const r=n[a],p=n[a+1]??r,d=qn(p,r),c=[0,1],h=xn([r,p]);for(const{a:l,b:w,bounds:f}of o){if(!ae(h,f,s))continue;const u=qn(w,l),b=me(d,u),x=me(qn(l,r),u)/b,_=me(qn(l,r),d)/b,E=Math.abs(b)>rn&&x>=0&&x<=1&&_>=0&&_<=1;if(t==="intersect"||s){const B=E?0:Math.min(On(r,l,w),On(p,l,w),On(l,r,p),On(w,r,p));if(t==="intersect"&&B<=s+rn)return!0;if(t==="contain"&&B+rn<s)return!1}E&&c.push(x)}if(t==="contain"){c.sort((l,w)=>l-w);for(let l=1;l<c.length;l++){const w=(c[l-1]+c[l])/2;if(!xe({x:r.x+w*d.x,y:r.y+w*d.y},e))return!1}}}return t==="contain"}const{PI:pi}=Math,$n=pi+1e-4,We=.5,Ve=[1,1];function qe(n,e,t,s=o=>o){return n*s(.5-e*(.5-t))}const{min:ve}=Math;function gt(n,e,t){let s=ve(1,e/t);return ve(1,n+(ve(1,1-s)-n)*(s*.275))}function di(n){return[-n[0],-n[1]]}function cn(n,e){return[n[0]+e[0],n[1]+e[1]]}function Xe(n,e,t){return n[0]=e[0]+t[0],n[1]=e[1]+t[1],n}function _n(n,e){return[n[0]-e[0],n[1]-e[1]]}function Ie(n,e,t){return n[0]=e[0]-t[0],n[1]=e[1]-t[1],n}function vn(n,e){return[n[0]*e,n[1]*e]}function be(n,e,t){return n[0]=e[0]*t,n[1]=e[1]*t,n}function ci(n,e){return[n[0]/e,n[1]/e]}function ft(n){return[n[1],-n[0]]}function _e(n,e){let t=e[0];return n[0]=e[1],n[1]=-t,n}function Ye(n,e){return n[0]*e[0]+n[1]*e[1]}function li(n,e){return n[0]===e[0]&&n[1]===e[1]}function hi(n){return Math.hypot(n[0],n[1])}function $e(n,e){let t=n[0]-e[0],s=n[1]-e[1];return t*t+s*s}function ut(n){return ci(n,hi(n))}function wi(n,e){return Math.hypot(n[1]-e[1],n[0]-e[0])}function Re(n,e,t){let s=Math.sin(t),o=Math.cos(t),i=n[0]-e[0],a=n[1]-e[1],r=i*o-a*s,p=i*s+a*o;return[r+e[0],p+e[1]]}function Ge(n,e,t,s){let o=Math.sin(s),i=Math.cos(s),a=e[0]-t[0],r=e[1]-t[1],p=a*i-r*o,d=a*o+r*i;return n[0]=p+t[0],n[1]=d+t[1],n}function Ze(n,e,t){return cn(n,vn(_n(e,n),t))}function gi(n,e,t,s){let o=t[0]-e[0],i=t[1]-e[1];return n[0]=e[0]+o*s,n[1]=e[1]+i*s,n}function kt(n,e,t){return cn(n,vn(e,t))}const N=[0,0],yn=[0,0],mn=[0,0];function fi(n,e){let t=kt(n,ut(ft(_n(n,cn(n,[1,1])))),-e),s=[],o=1/13;for(let i=o;i<=1;i+=o)s.push(Re(t,n,$n*2*i));return s}function ui(n,e,t){let s=[],o=1/t;for(let i=o;i<=1;i+=o)s.push(Re(e,n,$n*i));return s}function ki(n,e,t){let s=_n(e,t),o=vn(s,.5),i=vn(s,.51);return[_n(n,o),_n(n,i),cn(n,i),cn(n,o)]}function yi(n,e,t,s){let o=[],i=kt(n,e,t),a=1/s;for(let r=a;r<1;r+=a)o.push(Re(i,n,$n*3*r));return o}function mi(n,e,t){return[cn(n,vn(e,t)),cn(n,vn(e,t*.99)),_n(n,vn(e,t*.99)),_n(n,vn(e,t))]}function Je(n,e,t){return n===!1||n===void 0?0:n===!0?Math.max(e,t):n}function xi(n,e,t){return n.slice(0,10).reduce((s,o)=>{let i=o.pressure;return e&&(i=gt(s,o.distance,t)),(s+i)/2},n[0].pressure)}function vi(n,e={}){let{size:t=16,smoothing:s=.5,thinning:o=.5,simulatePressure:i=!0,easing:a=C=>C,start:r={},end:p={},last:d=!1}=e,{cap:c=!0,easing:h=C=>C*(2-C)}=r,{cap:l=!0,easing:w=C=>--C*C*C+1}=p;if(n.length===0||t<=0)return[];let f=n[n.length-1].runningLength,u=Je(r.taper,t,f),b=Je(p.taper,t,f),x=(t*s)**2,_=[],E=[],B=xi(n,i,t),m=qe(t,o,n[n.length-1].pressure,a),I,z=n[0].vector,W=n[0].point,G=W,A=W,an=G,Sn=!1;for(let C=0;C<n.length;C++){let{pressure:g}=n[C],{point:S,vector:O,distance:Tn,runningLength:kn}=n[C],Ln=C===n.length-1;if(!Ln&&f-kn<3)continue;o?(i&&(g=gt(B,Tn,t)),m=qe(t,o,g,a)):m=t/2,I===void 0&&(I=m);let ee=kn<u?h(kn/u):1,te=f-kn<b?w((f-kn)/b):1;m=Math.max(.01,m*Math.min(ee,te));let Wn=(Ln?n[C]:n[C+1]).vector,Pn=Ln?1:Ye(O,Wn),ie=Ye(O,z)<0&&!Sn,se=Pn!==null&&Pn<0;if(ie||se){_e(N,z),be(N,N,m);for(let oe=0;oe<=1;oe+=.07692307692307693)Ie(yn,S,N),Ge(yn,yn,S,$n*oe),A=[yn[0],yn[1]],_.push(A),Xe(mn,S,N),Ge(mn,mn,S,$n*-oe),an=[mn[0],mn[1]],E.push(an);W=A,G=an,se&&(Sn=!0);continue}if(Sn=!1,Ln){_e(N,O),be(N,N,m),_.push(_n(S,N)),E.push(cn(S,N));continue}gi(N,Wn,O,Pn),_e(N,N),be(N,N,m),Ie(yn,S,N),A=[yn[0],yn[1]],(C<=1||$e(W,A)>x)&&(_.push(A),W=A),Xe(mn,S,N),an=[mn[0],mn[1]],(C<=1||$e(G,an)>x)&&(E.push(an),G=an),B=g,z=O}let Bn=[n[0].point[0],n[0].point[1]],ln=n.length>1?[n[n.length-1].point[0],n[n.length-1].point[1]]:cn(n[0].point,[1,1]),Rn=[],un=[];if(n.length===1){if(!(u||b)||d)return fi(Bn,I||m)}else{u||b&&n.length===1||(c?Rn.push(...ui(Bn,E[0],13)):Rn.push(...ki(Bn,_[0],E[0])));let C=ft(di(n[n.length-1].vector));b||u&&n.length===1?un.push(ln):l?un.push(...yi(ln,C,m,29)):un.push(...mi(ln,C,m))}return _.concat(un,E.reverse(),Rn)}const Qe=[0,0];function nt(n){return n!=null&&n>=0}function bi(n,e={}){let{streamline:t=.5,size:s=16,last:o=!1}=e;if(n.length===0)return[];let i=.15+(1-t)*.85,a=Array.isArray(n[0])?n:n.map(({x:l,y:w,pressure:f=We})=>[l,w,f]);if(a.length===2){let l=a[1];a=a.slice(0,-1);for(let w=1;w<5;w++)a.push(Ze(a[0],l,w/4))}a.length===1&&(a=[...a,[...cn(a[0],Ve),...a[0].slice(2)]]);let r=[{point:[a[0][0],a[0][1]],pressure:nt(a[0][2])?a[0][2]:.25,vector:[...Ve],distance:0,runningLength:0}],p=!1,d=0,c=r[0],h=a.length-1;for(let l=1;l<a.length;l++){let w=o&&l===h?[a[l][0],a[l][1]]:Ze(c.point,a[l],i);if(li(c.point,w))continue;let f=wi(w,c.point);if(d+=f,l<h&&!p){if(d<s)continue;p=!0}Ie(Qe,c.point,w),c={point:w,pressure:nt(a[l][2])?a[l][2]:We,vector:ut(Qe),distance:f,runningLength:d},r.push(c)}return r[0].vector=r[1]?.vector||[0,0],r}function _i(n,e={}){return vi(bi(n,e),e)}function Mi(n){return _i(n.points,{size:n.width,thinning:n.sensitivity/100*.9,simulatePressure:!1,streamline:0,smoothing:.5,last:!0})}function zi(n){const e=Mi(n),t=new Path2D;if(e.length){t.moveTo(e[0][0],e[0][1]);for(let s=1;s<e.length;s++)t.lineTo(e[s][0],e[s][1]);t.closePath()}return t}const et=3,Ei=4,Ii=135,Si=.75,Ti=.3,Li=.5,Ci=.5,Di=.03,ji=.25,Ai=800;function Ri(n,e){const t=Pi(n,e);return!t||t.size<e.minSize||t.reversals<Ei||t.hairpins<Si*t.reversals||t.overlap<Li||t.looping>Ci?null:t}function Pi(n,e){const t=Oi(n);if(t.length<8)return null;let s=0;for(let g=2;g<t.length;g+=2)s+=Math.hypot(t[g]-t[g-2],t[g+1]-t[g-1]);const o=Math.max(e.minSize/16,s/Ai,.001),i=Ni(t,o),a=i.length/2;if(a<8)return null;const r=Ui(i),p=Math.max(r.maxX-r.minX,r.maxY-r.minY);let d=0,c=0,h=0;for(let g=1;g<a;g++){const S=i[2*g]-i[2*g-2],O=i[2*g+1]-i[2*g-1];d+=S*S,c+=S*O,h+=O*O}const l=.5*Math.atan2(2*c,d-h),w=Math.cos(l),f=Math.sin(l),u=new Array(a),b=new Array(a);let x=0,_=0;for(let g=0;g<a;g++)u[g]=i[2*g]*w+i[2*g+1]*f,b[g]=-i[2*g]*f+i[2*g+1]*w,x+=u[g]/a,_+=b[g]/a;let E=0,B=0;for(let g=0;g<a;g++)E+=(u[g]-x)*(b[g]-_),B+=(b[g]-_)**2;const m=B>0?E/B:0;let I=1/0,z=-1/0;for(let g=0;g<a;g++)u[g]-=m*(b[g]-_),I=Math.min(I,u[g]),z=Math.max(z,u[g]);const W=z-I;if(!(W>0))return null;const G=Fi(u,Ti*W),A=[0,...G,a-1];let an=0;for(let g=0;g<G.length;g++){const S=G[g],O=Math.min(A[g+1]-A[g],A[g+2]-A[g+1]),Tn=Math.max(2,Math.floor(ji*O)),kn=Math.max(0,S-Tn),Ln=Math.min(a-1,S+Tn),ee=i[2*S]-i[2*kn],te=i[2*S+1]-i[2*kn+1],Wn=i[2*Ln]-i[2*S],Pn=i[2*Ln+1]-i[2*S+1],ie=Math.hypot(ee,te)*Math.hypot(Wn,Pn);if(!(ie>0))continue;const se=Math.max(-1,Math.min(1,(ee*Wn+te*Pn)/ie));Math.acos(se)*180/Math.PI>=Ii&&an++}const Sn=[];for(let g=1;g+1<A.length-1;g++)Sn.push(Math.abs(u[A[g+1]]-u[A[g]]));const Bn=Sn.length>0?Hi(Sn)/W:0,ln=[];for(let g=0;g+1<A.length;g++){let S=0;for(let O=A[g];O<=A[g+1];O++)S+=b[O];ln.push(S/(A[g+1]-A[g]+1))}let Rn=0,un=Di*Math.max(0,G.length-1);for(let g=0;g+1<G.length;g++){const S=(ln[g+1]-ln[g])/W,O=(ln[g+2]-ln[g+1])/W,Tn=Math.min(Math.abs(S),Math.abs(O));un+=Tn,S*O<0&&(Rn+=Tn)}const C=un>0?Rn/un:0;return{reversals:G.length,hairpins:an,overlap:Bn,size:p,looping:C}}function Fi(n,e){const t=[];let s=0,o=0,i=0,a=0;for(let r=1;r<n.length;r++){if(s===0){n[r]>n[a]&&(a=r),n[r]<n[i]&&(i=r),n[a]-n[i]>=e&&(s=a>i?1:-1,o=a>i?a:i);continue}s>0?n[r]>=n[o]?o=r:n[o]-n[r]>=e&&(t.push(o),s=-1,o=r):n[r]<=n[o]?o=r:n[r]-n[o]>=e&&(t.push(o),s=1,o=r)}return t}function Oi(n){const e=n.length-n.length%et,t=[];for(let s=0;s<e;s+=et){const o=n[s],i=n[s+1];if(!Number.isFinite(o)||!Number.isFinite(i))continue;const a=t.length;a>0&&t[a-2]===o&&t[a-1]===i||t.push(o,i)}return t}function Ni(n,e){const t=[n[0],n[1]];let s=0;for(let a=2;a<n.length;a+=2){const r=n[a-2],p=n[a-1],d=Math.hypot(n[a]-r,n[a+1]-p);if(d===0)continue;let c=e-s;for(;c<=d;)t.push(r+(n[a]-r)*c/d,p+(n[a+1]-p)*c/d),c+=e;s=(s+d)%e}const o=n[n.length-2],i=n[n.length-1];return(t[t.length-2]!==o||t[t.length-1]!==i)&&t.push(o,i),t}function Ui(n){let e=1/0,t=1/0,s=-1/0,o=-1/0;for(let i=0;i+1<n.length;i+=2)e=Math.min(e,n[i]),s=Math.max(s,n[i]),t=Math.min(t,n[i+1]),o=Math.max(o,n[i+1]);return{minX:e,minY:t,maxX:s,maxY:o}}function Hi(n){const e=[...n].sort((s,o)=>s-o),t=e.length>>1;return e.length%2?e[t]:(e[t-1]+e[t])/2}function Ki(n,e,t=0){return!Number.isFinite(e)||e<=0||t>1500?null:Ri(n.flat(),{minSize:9*e})}function tt(n,e){const t=document.createElement("canvas");return t.width=n,t.height=e,t.getContext("2d",{willReadFrequently:!0})}function Bi(n,e,t){const s=new Set,{x:o,y:i,width:a,height:r}=n.bounds;if(![o,i,a,r].every(Number.isFinite)||a<=0||r<=0)return s;const p=Math.min(4/t,2048/Math.max(a,r)),d=Math.ceil(a*p),c=Math.ceil(r*p),h=tt(d,c);h.setTransform(p,0,0,p,-o*p,-i*p),n.draw(h);const l=h.getImageData(0,0,d,c).data,w=tt(d,c);for(const f of e){const u=f.bounds,b=Math.max(0,Math.floor((u.x-o)*p)),x=Math.max(0,Math.floor((u.y-i)*p)),_=Math.min(d,Math.ceil((u.x+u.width-o)*p)),E=Math.min(c,Math.ceil((u.y+u.height-i)*p));if(b>=_||x>=E)continue;w.save(),w.beginPath(),w.rect(b,x,_-b,E-x),w.clip(),w.setTransform(p,0,0,p,-o*p,-i*p),f.draw(w),w.restore();const B=w.getImageData(b,x,_-b,E-x).data;w.clearRect(b,x,_-b,E-x);let m=3;for(let I=x;I<E&&!s.has(f.id);I++)for(let z=b;z<_;z++,m+=4)if(B[m]>128&&l[(I*d+z)*4+3]>128){s.add(f.id);break}}return s}function Wi(n){if(!(n.ctrlKey||n.metaKey)||n.altKey||n.shiftKey||n.isComposing||n.target instanceof Element&&n.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))return;const e=n.key.toLowerCase();if(e==="x"||e==="c"||e==="v")return e}function Vi(n){let e;const t=s=>{e=s};for(const s of["pointerover","pointerdown","pointermove","pointerup"])n.addEventListener(s,t,{capture:!0,passive:!0});return()=>{if(e&&document.elementFromPoint(e.clientX,e.clientY)===n)return e}}function yt(n,e,t){const s=Math.max(t.left,Math.min(e.x,t.right-(n.right-n.left))),o=Math.max(t.top,Math.min(e.y,t.bottom-(n.bottom-n.top)));return{x:s-n.left,y:o-n.top}}function qi(n){const e=t=>t instanceof Element&&t.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])");document.addEventListener("keydown",t=>{const s=Wi(t);if(s){if(t.stopImmediatePropagation(),t.repeat){t.preventDefault();return}t.ctrlKey&&/Mac/.test(navigator.platform)&&n(t,s)&&t.preventDefault()}},!0);for(const t of["copy","cut","paste"])document.addEventListener(t,s=>{if(s.defaultPrevented||e(s.target))return;const o=s.clipboardData,i=t==="paste"?"v":t==="cut"?"x":"c",a=i==="v"&&o?Array.from(o.files).find(r=>r.type.startsWith("image/")):void 0;n(s,i,a)&&(i!=="v"&&o?.setData("application/x-annotation-selection","1"),s.preventDefault())},!0)}async function Xi(n){if(!/^image\/(png|jpeg|webp|bmp)$/i.test(n.type)||n.size>64e6)throw Error("Unsupported or oversized image");const e=await createImageBitmap(n),t=document.createElement("canvas");try{const s=Math.min(1,2560/Math.max(e.width,e.height));t.width=Math.max(1,Math.round(e.width*s)),t.height=Math.max(1,Math.round(e.height*s)),t.getContext("2d").drawImage(e,0,0,t.width,t.height)}finally{e.close()}return t}function Yi(n,e){return Math.min(1,(e.right-e.left)*.8/n.width,(e.bottom-e.top)*.8/n.height)}const Pe={line:["直线","Line"],arrow:["箭头","Arrow"],rect:["矩形","Rectangle"],circle:["圆","Circle"],ellipse:["椭圆","Ellipse"],diamond:["菱形","Diamond"],polyline:["折线","Polyline"],polygon:["多边形","Polygon"]};function $i(n,e,t,s){return[{x:n+t/2,y:e},{x:n+t,y:e+s/2},{x:n+t/2,y:e+s},{x:n,y:e+s/2}]}function Gi(n,e,t,s){const o=e.x-n.x,i=e.y-n.y,a=Math.hypot(o,i);if(!a)return[];const r=o/a,p=i/a,d=Math.min(Math.max(1,t),a*.65),c=s*d/(2*Math.max(1,t)),h=e.x-r*d,l=e.y-p*d;return[{x:h-p*c,y:l+r*c},e,{x:h+p*c,y:l-r*c}]}function mt(n,e,t){let s;n.addEventListener("mouseenter",()=>{s=setTimeout(e,100)}),n.addEventListener("pointerleave",()=>{clearTimeout(s),t()}),n.addEventListener("click",()=>clearTimeout(s))}const Zi=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="ai_check.svg"
+   version="1.1"
+   inkscape:version="1.4 (e7c3feb100, 2024-10-09)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="3.2417535"
+     inkscape:cx="125.54933"
+     inkscape:cy="95.627257"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="M 40,160 80,200 200,80"
+       id="path1" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="m 80,40 c 0,0 -5,15 -15,25 -10,10 -25.353553,14.646447 -25.353553,14.646447 0,0 16.766068,6.766068 25.353553,15.353553 10,10 15,25 15,25 0,0 5,-15 15,-25 10,-10 25,-15 25,-15 0,0 -15,-5 -25,-15 C 85,55 80,40 80,40 Z"
+       id="path2"
+       sodipodi:nodetypes="cscscscsc" />
+  </g>
+</svg>
+`,Ji=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="arrow.svg"
+   version="1.1"
+   inkscape:version="1.2 (dc2aedaf03, 2022-05-15)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.8599697"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="M 40,200 200,40"
+       id="path195" />
+    <path
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="m 120,60 80,-20 -20,80"
+       id="path197" />
+  </g>
+</svg>
+`,Qi=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="3.1257797"
+     inkscape:cx="195.47123"
+     inkscape:cy="155.00133"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <circle
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none"
+       id="path1"
+       cx="120"
+       cy="120"
+       r="80" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="m 50,80 140,0.352863"
+       id="path2"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="M 40,120 H 200"
+       id="path3"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="M 50,160 H 190"
+       id="path4"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="M 120,40 V 200"
+       id="path5"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="m 120,40 c 0,0 -40,30 -40,80 0,50 40,80 40,80"
+       id="path6"
+       sodipodi:nodetypes="czc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="m 120,40 c 0,0 40,30 40,80 0,50 -40,80 -40,80"
+       id="path7"
+       sodipodi:nodetypes="czc" />
+  </g>
+</svg>
+`,ns=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <circle
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="path1"
+       cx="120"
+       cy="120"
+       r="80" />
+  </g>
+</svg>
+`,es=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="8.8396171"
+     inkscape:cx="176.3651"
+     inkscape:cy="95.422685"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="M 40,70 H 200"
+       id="path1"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="M 70,70 V 200 H 170 V 70"
+       id="path2"
+       sodipodi:nodetypes="cccc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="m 80,40 h 80"
+       id="path3" />
+  </g>
+</svg>
+`,ts=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-dasharray:none"
+       d="M 40,40 200,200"
+       id="path1" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-dasharray:none"
+       d="M 200,40 40,200"
+       id="path2"
+       sodipodi:nodetypes="cc" />
+  </g>
+</svg>
+`,is=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="M 80,160 H 40 V 40 h 120 v 40"
+       id="path1"
+       sodipodi:nodetypes="ccccc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="m 80,80 v 120 h 60 l 60,-60 V 80 H 80"
+       id="path2"
+       sodipodi:nodetypes="cccccc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="m 140,200 v -60 h 58.28557"
+       id="path3"
+       sodipodi:nodetypes="ccc" />
+  </g>
+</svg>
+`,ss=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="delete.svg"
+   version="1.1"
+   inkscape:version="1.1.2 (0a00cf5339, 2022-02-04, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="10.112789"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="M 40,120 100,60 H 200 V 180 H 100 L 40,120"
+       id="path857"
+       sodipodi:nodetypes="cccccc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 110,90 60,60"
+       id="path859"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="M 110,150 170,90"
+       id="path861"
+       sodipodi:nodetypes="cc" />
+  </g>
+</svg>
+`,os=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="2.4125923"
+     inkscape:cx="31.915877"
+     inkscape:cy="72.328839"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="M 120,200 V 100"
+       id="path1" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="M 90,40 70,100 H 170 L 150,40 Z"
+       id="path2"
+       sodipodi:nodetypes="ccccc" />
+  </g>
+</svg>
+`,as=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="m 40,120 80,80 80,-80"
+       id="path1" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="M 120,40 V 200"
+       id="path2" />
+  </g>
+</svg>
+`,rs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="M 40,200 60,140 160,40 200,80 100,180 40,200"
+       id="path1"
+       sodipodi:nodetypes="cccccc" />
+  </g>
+</svg>
+`,ps=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="rect1"
+       width="120"
+       height="160"
+       x="60"
+       y="40"
+       ry="40" />
+    <rect
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="rect2"
+       width="120"
+       height="120"
+       x="60"
+       y="80" />
+  </g>
+</svg>
+`,ds=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="file.svg"
+   version="1.1"
+   inkscape:version="1.2.1 (9c6d41e410, 2022-07-14)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.8599697"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:butt;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="M 40,40 V 180 H 200 V 80 H 140 L 100,40 H 40"
+       id="path245"
+       sodipodi:nodetypes="ccccccc" />
+  </g>
+</svg>
+`,cs=`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 5c-3-1-4 1-4.5 4l-1 9c-.3 2-1.5 2.5-3 2M4 10h8M15 11l5 7m0-7-5 7"/>
+</svg>
+`,ls=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="free_select.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1032"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-dasharray:15, 30;stroke-dashoffset:0;stroke-opacity:1"
+       d="M 48.485992,120 C 100,40 101.0766,120 150,60 c 42.39188,-51.9896983 50,20 50,80 0,60 10,90 -100,50 C -10,150 50,120 50,120"
+       id="path1"
+       sodipodi:nodetypes="csssc" />
+  </g>
+</svg>
+`,hs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="help.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="3.9553874"
+     inkscape:cx="127.92679"
+     inkscape:cy="94.048942"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 80,80 c 0,0 0,-40 40,-40 40,0 40,40 40,40 0,20 -10,30 -20,40 -15.81139,15.81139 -20,40 -20,40"
+       id="path857"
+       sodipodi:nodetypes="csssc" />
+    <circle
+       style="fill:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="path881"
+       cx="120"
+       cy="190"
+       r="7.5" />
+  </g>
+</svg>
+`,ws=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.4 (e7c3feb100, 2024-10-09)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="2.7964566"
+     inkscape:cx="77.5982"
+     inkscape:cy="105.49064"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-dasharray:none"
+       d="m 160,40 -80,80 80,80"
+       id="path1" />
+  </g>
+</svg>
+`,gs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_shapes_line.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,200 200,40"
+       id="path890" />
+  </g>
+</svg>
+`,fs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="next.svg"
+   version="1.1"
+   inkscape:version="1.4 (e7c3feb100, 2024-10-09)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="2.7964566"
+     inkscape:cx="77.240605"
+     inkscape:cy="105.49064"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+       d="m 80,40 80,80 -80,80"
+       id="path1"
+       sodipodi:nodetypes="ccc" />
+  </g>
+</svg>
+`,us=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="number.svg"
+   version="1.1"
+   inkscape:version="1.2 (dc2aedaf03, 2022-05-15)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.8599697"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <circle
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="path184"
+       cx="120"
+       cy="120"
+       r="80" />
+    <path
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="M 120,70 V 170"
+       id="path249"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="m 100,170 h 40"
+       id="path251"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+       d="M 120,70 100,80"
+       id="path253"
+       sodipodi:nodetypes="cc" />
+  </g>
+</svg>
+`,ks=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="tool_ocr.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,80 V 40 h 160 v 40"
+       id="path857" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="m 200,160 v 40 H 40 v -40"
+       id="path859" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="m 80,80 h 80"
+       id="path861" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 120,160 V 80"
+       id="path863" />
+  </g>
+</svg>
+`,ys=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="tool_open.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 80,120 H 40 v 80 h 160 v -80 h -40"
+       id="path857" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 120,160 V 40"
+       id="path859" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="m 80,80 40,-40 40,40"
+       id="path861" />
+  </g>
+</svg>
+`,ms=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="main_paste.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:none;fill-opacity:0.991158;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="rect846"
+       width="120"
+       height="130"
+       x="60"
+       y="70" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="m 90,40 h 60"
+       id="path881" />
+  </g>
+</svg>
+`,xs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_shapes_polygon.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       sodipodi:type="star"
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="path850"
+       inkscape:flatsided="true"
+       sodipodi:sides="5"
+       sodipodi:cx="120"
+       sodipodi:cy="120"
+       sodipodi:r1="80"
+       sodipodi:r2="64.721359"
+       sodipodi:arg1="3.1415927"
+       sodipodi:arg2="3.7699112"
+       inkscape:rounded="0"
+       inkscape:randomized="0"
+       d="m 40,120 55.278644,-76.084522 89.442716,29.061705 0,94.045637 -89.442723,29.0617 z"
+       inkscape:transform-center-x="7.6393202" />
+  </g>
+</svg>
+`,vs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_shapes_polyline.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="M 40,200 160,160 80,80 200,40"
+       id="path857"
+       sodipodi:nodetypes="cccc" />
+  </g>
+</svg>
+`,bs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_position.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="18.96148"
+     inkscape:cy="112.50478"
+     inkscape:window-width="1497"
+     inkscape:window-height="784"
+     inkscape:window-x="37"
+     inkscape:window-y="160"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 60,40 H 180"
+       id="path857" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,80 H 200"
+       id="path859" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 60,120 H 180"
+       id="path861" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="m 80,160 h 80"
+       id="path863" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,200 H 200"
+       id="path865" />
+  </g>
+</svg>
+`,_s=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_shapes_rect.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="rect846"
+       width="160"
+       height="120"
+       x="40"
+       y="60" />
+  </g>
+</svg>
+`,Ms=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="rect_select.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="102.64481"
+     inkscape:cy="190.37326"
+     inkscape:window-width="1920"
+     inkscape:window-height="1032"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:15, 30;stroke-dashoffset:0;stroke-opacity:1"
+       id="rect1"
+       width="160"
+       height="160"
+       x="40"
+       y="40"
+       ry="0" />
+  </g>
+</svg>
+`,zs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="1temple.svg"
+   version="1.1"
+   inkscape:version="1.3.2 (091e20ef0f, 2023-11-25, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.57246"
+     inkscape:window-width="1920"
+     inkscape:window-height="1020"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4"
+       originx="0"
+       originy="0"
+       units="px"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:#000000;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;fill-opacity:1"
+       id="rect1"
+       width="60"
+       height="60"
+       x="40"
+       y="140" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-dasharray:none"
+       d="m 160,40 v 80"
+       id="path1" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-dasharray:none"
+       d="m 130,60 60,40"
+       id="path2" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:miter;stroke-opacity:1;stroke-dasharray:none"
+       d="m 190,60 -60,40"
+       id="path3" />
+  </g>
+</svg>
+`,Es=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="tool_save.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="39.692699"
+     inkscape:cy="139.80931"
+     inkscape:window-width="1497"
+     inkscape:window-height="784"
+     inkscape:window-x="124"
+     inkscape:window-y="92"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,40 V 200 H 200 V 80 L 160,40 Z"
+       id="path857" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 70,40 v 40 h 60 V 40"
+       id="path859"
+       sodipodi:nodetypes="cccc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 70,200 v -40 h 100 v 40"
+       id="path861"
+       sodipodi:nodetypes="cccc" />
+  </g>
+</svg>
+`,Is=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="tool_QR.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,80 V 40 h 160 v 40"
+       id="path857" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="m 200,160 v 40 H 40 v -40"
+       id="path859" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 40,120 H 200"
+       id="path861" />
+  </g>
+</svg>
+`,Ss=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="screen.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:none;fill-opacity:0.991158;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       id="rect846"
+       width="160"
+       height="100"
+       x="40"
+       y="40" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 120,140 v 60"
+       id="path881"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 60,200 H 180"
+       id="path883"
+       sodipodi:nodetypes="cc" />
+  </g>
+</svg>
+`,Ts=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="setting.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 120,40 50,80 v 80 l 70,40 70,-40 V 80 L 120,40"
+       id="path857"
+       sodipodi:nodetypes="ccccccc" />
+  </g>
+</svg>
+`,Ls=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_shape.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <rect
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="rect846"
+       width="120"
+       height="100"
+       x="80"
+       y="100" />
+    <circle
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="path1184"
+       cx="100"
+       cy="100"
+       r="60" />
+  </g>
+</svg>
+`,Cs=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="ding_size.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 40,40 c 0,0 0,160 0,160 h 160"
+       id="path857" />
+    <rect
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round"
+       id="rect881"
+       width="120"
+       height="120"
+       x="80"
+       y="40" />
+  </g>
+</svg>
+`,Ds=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="draw_shapes_text.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="1.9776937"
+     inkscape:cx="9.60715"
+     inkscape:cy="118.31964"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 200,40 H 40"
+       id="path857" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:1;stroke-miterlimit:4;stroke-dasharray:none"
+       d="M 120,40 V 200"
+       id="path859" />
+  </g>
+</svg>
+`,js=`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="240"
+   height="240"
+   id="svg5"
+   sodipodi:docname="main_translate.svg"
+   version="1.1"
+   inkscape:version="1.1.1 (3bf5ae0d25, 2021-09-20, custom)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview7"
+     pagecolor="#ffffff"
+     bordercolor="#111111"
+     borderopacity="1"
+     inkscape:pageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:document-units="px"
+     showgrid="true"
+     units="px"
+     width="512px"
+     inkscape:zoom="2.7968813"
+     inkscape:cx="30.748534"
+     inkscape:cy="51.843459"
+     inkscape:window-width="1920"
+     inkscape:window-height="1031"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1"
+     inkscape:showpageshadow="false"
+     showborder="true">
+    <inkscape:grid
+       type="xygrid"
+       id="grid907"
+       spacingx="10"
+       spacingy="10"
+       empspacing="4" />
+  </sodipodi:namedview>
+  <defs
+     id="defs2">
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect1133"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+    <inkscape:path-effect
+       effect="bspline"
+       id="path-effect857"
+       is_visible="true"
+       lpeversion="1"
+       weight="33.333333"
+       steps="2"
+       helper_size="0"
+       apply_no_weight="true"
+       apply_with_weight="true"
+       only_selected="false" />
+  </defs>
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 40,60 h 90"
+       id="path857"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 80,40 5,10"
+       id="path859"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 120,60 c -10,40 -80,80 -80,80"
+       id="path861"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 50,60 c 10,40 80,80 80,80"
+       id="path863"
+       sodipodi:nodetypes="cc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 130,200 30,-70 30,70"
+       id="path865"
+       sodipodi:nodetypes="ccc" />
+    <path
+       style="fill:none;stroke:#000000;stroke-width:15;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       d="m 140,180 h 40"
+       id="path867"
+       sodipodi:nodetypes="cc" />
+  </g>
+</svg>
+`,As={arrow:Ji,circle:ns,line:gs,polyline:vs,polygon:xs,rect:_s,translate:js,scan:Is,text:Ds,file:ds,size:Cs,paste:ms,ding:os,open:ys,help:hs,regex:zs,draw:rs,shapes:Ls,free_select:ls,eraser:ps,last:ws,next:fs,clear:es,delete:ss,setting:Ts,rect_select:Ms,ai_check:Zi,ocr:ks,number:us,close:ts,screen:Ss,browser:Qi,down:as,copy:is,formula:cs,save:Es,position:bs};function U(n,e){const t=n.textContent||n.title;if(!t)return;n.setAttribute("aria-label",t),n.title.includes(t)||(n.title=t);const s=document.createElement("span");s.className="inkIcon",s.setAttribute("aria-hidden","true");const o=As[e];s.style.maskImage=`url("data:image/svg+xml,${encodeURIComponent(o)}")`,n.classList.add("inkTool","inkCompact"),n.replaceChildren(s)}function Rs(n){let e,t;const s=()=>e?(e.hidden=!0,t?.setAttribute("aria-expanded","false"),e=t=void 0,!0):!1;function o(i,a,r=!1){a.hidden=!0,a.classList.add("inkShelf"),i.setAttribute("aria-expanded","false");const p=()=>{i.disabled||i.hidden||e===a||(s(),e=a,t=i,i.setAttribute("aria-expanded","true"),a.hidden=!1)};return mt(i,p,()=>{}),i.addEventListener("keydown",d=>{d.key!=="ArrowRight"&&d.key!=="ArrowDown"||(d.preventDefault(),p(),a.querySelector("button:enabled,select:enabled,input:enabled")?.focus({preventScroll:!0}))}),r?i.addEventListener("click",p):i.addEventListener("pointerdown",d=>{d.pointerType!=="touch"||e===a||(p(),i.addEventListener("click",c=>{c.preventDefault(),c.stopImmediatePropagation()},{once:!0,capture:!0}))}),p}return n.addEventListener("keydown",i=>{if(i.key!=="Escape"||!e||i.isComposing)return;i.stopPropagation(),i.preventDefault();const a=t;s(),a?.focus({preventScroll:!0})}),n.addEventListener("pointerleave",()=>{(!e?.matches(":focus-within")||!e.querySelector("input:focus,select:focus,textarea:focus,:focus-visible"))&&s()}),n.addEventListener("focusout",i=>{e&&!n.contains(i.relatedTarget)&&!n.matches(":hover")&&s()}),{extend:o,hide:s}}const le=new WeakMap,k=document.querySelector("#board"),Y=document.querySelector("#tools"),T=k.getContext("2d"),v={width:k.width,height:k.height},it=k.height,st=8192,ot=4e6,Ps=Vi(k),tn=new Map,wn=[],Dn=[];let y=[],at,M=new Set,Hn=0,jn,hn=!1,Un=0,xt=!0,vt=50,bt={},Se="intersect",J;const Gn=new WeakMap;let he=new Map,Xn;function _t(n){he=n,y=y.map(zt),[...M].some(e=>we(y[e]))&&sn()}let Te=new Set;function Mt(n){let e=Gn.get(n);return e||(e={key:crypto.randomUUID(),source:n},Gn.set(n,e)),e}function we(n){const e=Gn.get(n);return!!e&&!!he.get(e.key)?.hidden}function zt(n){const e=Mt(n),t=he.get(e.key);if(!t||t.hidden)return e.source;const s=t.scale===1?e.source:ke(e.source,{anchor:{x:0,y:0},factor:t.scale}),o=ue(s,t);return Gn.set(o,e),o}function Et(){if(Un++,!hn)return;const n=y.map(Mt),e=n.map(o=>o.key),t=v.width/Math.max(1,k.getBoundingClientRect().width),s=n.filter(o=>!Te.has(o.key)).map(({key:o,source:i})=>({key:o,item:i,bounds:An(i).bounds}));Te=new Set(e),jn?.postMessage({change:{revision:Un,keys:e,added:s,scale:t}})}let Q,H=!1,re,Vn=[],rt,L="pen",R=!1,bn=!0,pn=!0,Mn,F,It=0,D,V=[],en=[],nn,X,Z,Me=0;const pe=ri(()=>{if(!pn||D?.kind!=="pen")return;const n=ai(D.points,v.width/k.getBoundingClientRect().width);n&&(Mn={kind:"pen",color:D.color,width:D.width,points:n.points},j())});let P=document.documentElement.lang==="en"||new URL(location.href).searchParams.get("lang")==="en";const St=new Map;function K(n,e,t,s=Y){const o=document.createElement("button");return o.type="button",St.set(o,[n,e]),o.textContent=P?e:n,o.addEventListener("click",()=>{R||t()}),s.append(o),o}const gn=document.createElement("div");gn.className="whiteboardShapeGroup";const In=document.createElement("div");In.className="whiteboardShapeOptions";function on(n){n&&R||(In.hidden=!n,Zn.setAttribute("aria-expanded",String(n)))}tn.set("pen",K("画笔","Pen",()=>En("pen")));const Zn=K("形状","Shapes",()=>on(!0),gn);on(!1);gn.append(In);Y.append(gn);mt(gn,()=>on(!0),()=>{In.contains(document.activeElement)||on(!1)});gn.addEventListener("focusout",n=>{gn.contains(n.relatedTarget)||on(!1)});gn.addEventListener("keydown",n=>{n.key==="Escape"&&(on(!1),Zn.focus())});for(const[n,[e,t]]of Object.entries(Pe)){const s=n;tn.set(s,K(e,t,()=>{En(s),on(!1),k.focus({preventScroll:!0})},In))}tn.set("lasso",K("套索","Lasso",()=>En("lasso")));tn.set("erase",K("橡皮","Eraser",()=>En("erase")));const Tt=K("撤销","Undo",()=>de(wn,Dn)),Lt=K("重做","Redo",()=>de(Dn,wn)),Jn=K("涂抹删除","Scribble to erase",()=>{bn=!bn,ge({scribbleEnabled:bn}),Jn.setAttribute("aria-pressed",String(bn))});Jn.setAttribute("aria-pressed",String(bn));const Qn=K("长按规整形状","Hold to snap shapes",()=>{pn=!pn,ge({holdShapeEnabled:pn}),Qn.setAttribute("aria-pressed",String(pn))});Qn.setAttribute("aria-pressed",String(pn));const Ct=K("删除所选","Delete selection",()=>ne(M)),pt=K("清屏","Clear",()=>{y.length&&dn([])}),q=document.createElement("input");q.type="color";q.value="#c32631";q.setAttribute("aria-label",P?"Ink color":"笔色");const $=document.createElement("input");$.type="range";$.min="1";$.max="50";$.value="3";$.setAttribute("aria-label",P?"Stroke width":"笔宽");Y.append(q,$);function ge(n){hn&&jn?.postMessage({preferences:n})}q.addEventListener("change",()=>ge({penColor:q.value}));$.addEventListener("change",()=>ge({penWidth:Number($.value)}));function Fs(n){n.drawingStyles&&typeof n.drawingStyles=="object"&&(bt=n.drawingStyles),typeof n.penColor=="string"&&/^#[0-9a-f]{6}$/i.test(n.penColor)&&(q.value=n.penColor),typeof n.penWidth=="number"&&($.value=String(n.penWidth)),typeof n.scribbleEnabled=="boolean"&&(bn=n.scribbleEnabled),typeof n.holdShapeEnabled=="boolean"&&(pn=n.holdShapeEnabled),typeof n.pressureEnabled=="boolean"&&(xt=n.pressureEnabled),typeof n.pressureSensitivity=="number"&&(vt=Math.max(0,Math.min(100,n.pressureSensitivity))),(n.lassoRule==="intersect"||n.lassoRule==="contain")&&(Se=n.lassoRule),Jn.setAttribute("aria-pressed",String(bn)),Qn.setAttribute("aria-pressed",String(pn))}if(window.parent===window){const n=document.createElement("input");n.type="text",n.maxLength=1e3,n.setAttribute("aria-label",P?"Text":"文字"),Y.append(n),K("添加文字","Add text",()=>{n.value.trim()&&(Ut(n.value),n.value="")})}function En(n){L=n,V=[],sn();for(const[e,t]of tn)t.setAttribute("aria-pressed",String(e===n));Zn.setAttribute("aria-pressed",String(Object.hasOwn(Pe,n))),j()}const fn=document.createElement("div");fn.className="whiteboardSelectionActions";fn.hidden=!0;const Dt=K("提交","Submit",()=>Fe("submit"),fn),jt=K("计算","Calculate",()=>Fe("calculate"),fn),Yn=document.createElement("output"),Le=K("复制到白板","Copy to whiteboard",()=>Fe("copy"),fn);Yn.setAttribute("role","status");fn.append(Yn);Y.append(fn);function Fe(n){M.size&&Q?.[n]&&!Q.busy&&jn?.postMessage({selectionAction:{action:n,id:Hn}})}function Oe(){fn.hidden=!H||!Q||!M.size,Le.hidden=!Q?.copy,Le.disabled=R||!!Q?.busy,Dt.disabled=R||!Q?.submit||Q.busy,jt.disabled=R||!Q?.calculate||Q.busy,Yn.textContent=Q?.id===Hn&&Q.message||"",Yn.hidden=!Yn.textContent}function sn(n=new Set){!M.size&&!n.size||(M=n,re=void 0,jn?.postMessage({selection:{id:++Hn,count:n.size}}),Oe())}function dn(n,e){wn.push(y),wn.length>80&&wn.shift(),Dn.length=0,y=n,sn(e),Et(),j()}function de(n,e){const t=n.pop();t&&(e.push(y),y=hn&&H?t.map(zt):t,sn(),Et(),j())}function ne(n){n.size&&dn(y.filter((e,t)=>!n.has(t)))}function Os(n){if(n.pressure)return zi({points:n.points,width:n.width,sensitivity:n.sensitivity??50});const e=new Path2D,[t]=n.points,s=Ue(n);e.moveTo(s[0].x,s[0].y),s.length===1&&e.lineTo(t[0]+.01,t[1]);for(const o of s.slice(1))e.lineTo(o.x,o.y);return e}function dt(n){let e=1/0,t=1/0,s=-1/0,o=-1/0;for(const[a,r]of n.points)e=Math.min(e,a),t=Math.min(t,r),s=Math.max(s,a),o=Math.max(o,r);const i=n.width;return{bounds:{x:e-i,y:t-i,width:s-e+2*i,height:o-t+2*i},draw:a=>Nn(n,!1,a)}}const Ce=new WeakMap,At=n=>(n.fontSize??25)/25;async function Rt(n,e){if(Ce.has(n))return;if(typeof n.svg!="string"||!n.svg.startsWith("<svg ")||n.svg.length>2e5||![n.width,n.height].every(o=>Number.isFinite(o)&&o>=1&&o<=1600))throw Error("Invalid formula");const t=new Image,s=URL.createObjectURL(new Blob([n.svg.replaceAll("currentColor",e)],{type:"image/svg+xml"}));try{t.src=s,await t.decode(),Ce.set(n,t)}finally{URL.revokeObjectURL(s)}}const ct=new WeakMap;function Nn(n,e=!1,t=T){if(t.fillStyle=t.strokeStyle=e?"#2e67cf":n.color,n.kind==="image")t.drawImage(le.get(n.raster),n.x,n.y,n.width,n.height);else if(n.kind==="text"){if(n.formula){const s=Ce.get(n.formula);if(s){const o=At(n),i=n.formula.height*o;t.drawImage(s,n.x,n.y-i,n.formula.width*o,i);return}}t.font=`${n.fontSize??25}px Cambria Math, serif`,t.fillText(n.text,n.x,n.y,v.width-Math.max(n.x,20))}else{t.lineWidth=n.width,t.lineCap=t.lineJoin="round";let s=ct.get(n);s||(s=Os(n),n!==D&&ct.set(n,s)),t.save(),n.shadow&&(t.shadowColor=n.color,t.shadowBlur=n.shadow),n.fill&&!n.pressure&&(t.fillStyle=n.fill,t.fill(s)),n.pressure?t.fill(s):t.stroke(s),t.restore()}}function Ne(n=!0){if(H&&T.setTransform(k.width/v.width,0,0,k.height/v.height,0,0),H&&n?T.clearRect(0,0,v.width,v.height):(T.fillStyle="white",T.fillRect(0,0,v.width,v.height)),y.forEach((t,s)=>{if(we(t))return;if(hn&&H){const{left:i,right:a,top:r,bottom:p}=An(t).bounds;if(i>v.width+16||r>v.height+16||a<-16||p<-16)return}const o=n&&M.has(s);T.save(),o&&X&&T.translate(X.x,X.y),Nn(o&&Z?ke(t,Z):t,o),T.restore()}),!n)return;if(J){const t=yt(J.bounds,J.at,{left:0,top:0,right:v.width,bottom:v.height});T.save(),T.globalAlpha=.55;for(const s of J.content)Nn(ue(s,t),!0);T.restore()}M.size&&!en.length&&Ns(),V.length&&(L==="polyline"||L==="polygon")&&Nn({kind:L,color:q.value,width:Number($.value),points:V});const e=Mn??D;if(e&&Nn(e),!!en.length){T.beginPath();for(const t of en)T.lineTo(t.x,t.y);T.closePath(),T.setLineDash([8,6]),T.lineWidth=2,T.strokeStyle="#2e67cf",T.stroke(),T.setLineDash([])}}function j(){Tt.disabled=R||!wn.length,Lt.disabled=R||!Dn.length,Ct.disabled=R||!M.size,Oe(),Me||(Me=requestAnimationFrame(()=>{Me=0,fe(),Ne()}))}function fe(){if(H)return;if(at!==y){let t=it;for(const s of y){const o=s.kind==="image"||s.kind==="text"?0:s.width;t=Math.max(t,An(s).bounds.bottom+o)}k.style.setProperty("--paper-aspect",String(v.width/Math.min(st,t))),at=y}const{width:n,height:e}=k.getBoundingClientRect();!n||!e||(v.height=Math.min(st,Math.max(it,Math.round(e*v.width/n))),k.height!==v.height&&(k.height=v.height))}function zn(n){const e=k.getBoundingClientRect();return[(n.clientX-e.left)*v.width/e.width,(n.clientY-e.top)*v.height/e.height,n.pressure]}function Ue(n){if(n.kind==="image"){const{x:a,y:r,width:p,height:d}=n;return[{x:a,y:r},{x:a+p,y:r},{x:a+p,y:r+d},{x:a,y:r+d},{x:a,y:r}]}if(n.kind==="text"&&n.formula){const a=At(n),r=n.x,p=r+n.formula.width*a,d=n.y,c=d-n.formula.height*a;return[{x:r,y:c},{x:p,y:c},{x:p,y:d},{x:r,y:d},{x:r,y:c}]}if(n.kind==="text")return[{x:n.x,y:n.y-(n.fontSize??25)},{x:n.x+Math.min(n.text.length*(n.fontSize??25)*.54,v.width-n.x),y:n.y+(n.fontSize??25)/5}];const[e,t]=n.points[0],[s,o]=n.points.at(-1)??n.points[0];if(n.kind==="rect")return[{x:e,y:t},{x:s,y:t},{x:s,y:o},{x:e,y:o},{x:e,y:t}];if(n.kind==="ellipse"||n.kind==="circle"){const a=Math.max(Math.abs(s-e),Math.abs(o-t)),r=(n.kind==="circle"?a:Math.abs(s-e))/2,p=(n.kind==="circle"?a:Math.abs(o-t))/2,d=Math.min(e,s)+r,c=Math.min(t,o)+p;return Array.from({length:65},(h,l)=>{const w=l*Math.PI/32;return{x:d+r*Math.cos(w),y:c+p*Math.sin(w)}})}if(n.kind==="diamond"){const a=$i(Math.min(e,s),Math.min(t,o),Math.abs(e-s),Math.abs(t-o));return[...a,a[0]]}if(n.kind==="arrow"){const a={x:e,y:t},r={x:s,y:o};return[a,r,...Gi(a,r,n.width*6,n.width*5)]}const i=n.points.map(([a,r])=>({x:a,y:r}));return n.kind==="polygon"&&i.length>2?[...i,i[0]]:i}const lt=new WeakMap;function An(n){let e=lt.get(n);if(!e){const t=Ue(n);e={points:t,bounds:xn(t)},lt.set(n,e)}return e}function De(n,e=y.keys()){const t=xn(n),s=new Set;for(const o of e){if(we(y[o]))continue;const i=An(y[o]);ae(t,i.bounds)&&(Be(i.points,n,L==="lasso"?Se:"intersect")||y[o].kind==="image"&&(L!=="lasso"||Se==="intersect")&&Be(n,i.points,"intersect"))&&s.add(o)}return s}function ue(n,{x:e,y:t}){return n.kind==="text"||n.kind==="image"?{...n,x:n.x+e,y:n.y+t}:{...n,points:n.points.map(([s,o,i])=>[s+e,o+t,i])}}function ke(n,{anchor:e,factor:t}){const s=i=>e.x+(i-e.x)*t,o=i=>e.y+(i-e.y)*t;return n.kind==="image"?{...n,x:s(n.x),y:o(n.y),width:n.width*t,height:n.height*t}:n.kind==="text"?{...n,x:s(n.x),y:o(n.y),fontSize:Math.max(5,Math.min(160,(n.fontSize??25)*t))}:{...n,width:Math.max(1,Math.min(50,n.width*t)),points:n.points.map(([i,a,r])=>[s(i),o(a),r])}}function Pt(){const n=8*v.width/k.getBoundingClientRect().width;let e=1/0,t=1/0,s=-1/0,o=-1/0;for(const d of M){const c=y[d];for(const h of Ue(Z?ke(c,Z):c)){const l=h.x+(X?.x??0),w=h.y+(X?.y??0);e=Math.min(e,l),t=Math.min(t,w),s=Math.max(s,l),o=Math.max(o,w)}}const i=Math.max(2,t-n),a=Math.min(v.height-2,o+n),r=Math.max(2,e-n),p=Math.min(v.width-2,s+n);return[{x:r,y:i},{x:p,y:i},{x:p,y:a},{x:r,y:a}]}function Ns(){const n=Pt(),e=v.width/k.getBoundingClientRect().width;T.strokeStyle="#2e67cf",T.lineWidth=e,T.strokeRect(n[0].x,n[0].y,n[2].x-n[0].x,n[2].y-n[0].y);for(const{x:t,y:s}of n){const o=4*e;T.fillStyle="white",T.fillRect(t-o,s-o,o*2,o*2),T.strokeRect(t-o,s-o,o*2,o*2)}}k.addEventListener("pointerdown",n=>{if(R||F!==void 0||n.button!==0)return;if(k.focus({preventScroll:!0}),J){const[t,s]=zn(n),{content:o,bounds:i}=J;J=void 0,He(o,i,{x:t,y:s}),jn?.postMessage({placed:!0});return}if(L==="polyline"||L==="polygon"){V.length<128&&n.detail<=1&&V.push(zn(n)),j();return}F=n.pointerId,It=n.timeStamp,k.setPointerCapture(F);const e=zn(n);if(nn={x:e[0],y:e[1]},L==="lasso"&&M.size){const{x:t,y:s}=nn,o=Pt(),i=12*v.width/k.getBoundingClientRect().width,a=o.findIndex(p=>Math.hypot(p.x-t,p.y-s)<=i);if(a!==-1){Z={anchor:o[(a+2)%4],handle:o[a],factor:1};return}if(De([{x:t-20,y:s-20},{x:t+20,y:s-20},{x:t+20,y:s+20},{x:t-20,y:s+20}],M).size){X={x:0,y:0};return}}if(L==="lasso"||L==="erase")en=[nn];else{const t=L==="pen"?void 0:bt[L];D={kind:L,width:t?.width??Number($.value),color:t?.color?.slice(0,7)??q.value,fill:t?.fill,shadow:t?.shadow,points:[e],...L==="pen"&&xt&&n.pointerType==="pen"&&{pressure:!0,sensitivity:vt}}}L==="pen"&&pn&&!n.shiftKey&&(n.pointerType==="pen"||n.pointerType==="mouse")&&pe.move(n),j()});k.addEventListener("pointermove",n=>{if(n.pointerId!==F||!nn)return;const e=zn(n);if(Z){const{anchor:t,handle:s}=Z,o=s.x-t.x,i=s.y-t.y,a=((e[0]-nn.x)*o+(e[1]-nn.y)*i)/Math.max(1,o*o+i*i);Z.factor=Math.min(5,Math.max(.2,1+a))}else if(X)X={x:e[0]-nn.x,y:e[1]-nn.y};else if(D?.kind==="pen"){const t=pn&&!n.shiftKey&&(n.pointerType==="pen"||n.pointerType==="mouse"),s=t&&pe.move(n);if(t||pe.clear(),Mn&&t&&!s||(Mn=void 0,D.points.length>=6e3))return;const o=n.getCoalescedEvents?.();D.points.push(...(o?.length?o:[n]).slice(0,6e3-D.points.length).map(zn))}else if(D)D.points[1]=e;else if(en.length<512&&en.length){const t=en.at(-1);Math.hypot(t.x-e[0],t.y-e[1])>=3&&en.push({x:e[0],y:e[1]})}j()});function Kn(n,e){if(pe.clear(),F=void 0,n&&D){const t=v.width/k.getBoundingClientRect().width,o=(!Mn&&e!==void 0&&bn&&D.kind==="pen"?Ki(D.points,t,e):null)&&Bi(dt(D),y.flatMap((i,a)=>i.kind==="pen"?[{id:a,...dt(i)}]:[]),t);o?.size?ne(o):y.length<1e3&&dn([...y,Mn??D])}else if(n&&Z&&Math.abs(Z.factor-1)>.01){const t=Z,s=new Set(M);dn(y.map((o,i)=>M.has(i)?ke(o,t):o)),sn(s)}else if(n&&X&&(X.x||X.y)){const t=X;dn(y.map((s,o)=>M.has(o)?ue(s,t):s),new Set(M))}else if(n&&nn&&L==="erase"){const t=new Set;for(const{x:s,y:o}of en)for(const i of De([{x:s-12,y:o-12},{x:s+12,y:o-12},{x:s+12,y:o+12},{x:s-12,y:o+12}]))t.add(i);ne(t)}else if(n&&en.length>2)sn(De(en));else if(n&&nn&&L==="lasso"&&!X&&!Z){const{x:t,y:s}=nn,o=y.findLastIndex(i=>i.kind==="image"&&ae(An(i).bounds,{left:t,right:t,top:s,bottom:s}));sn(o<0?new Set:new Set([o]))}X=D=nn=void 0,Mn=void 0,Z=void 0,en=[],Xn&&(_t(Xn),Xn=void 0),j()}k.addEventListener("pointerup",n=>{if(n.pointerId===F){if(D?.kind==="pen"&&!Mn&&D.points.length<6e3){const[e,t]=zn(n),s=D.points.at(-1);(e!==s[0]||t!==s[1])&&D.points.push([e,t,s[2]])}Kn(!0,n.shiftKey?void 0:n.timeStamp-It)}});k.addEventListener("lostpointercapture",()=>{F!==void 0&&Kn(!1)});k.addEventListener("pointercancel",n=>{n.pointerId===F&&Kn(!1)});window.addEventListener("blur",()=>{F!==void 0&&Kn(!0)});k.addEventListener("pointermove",n=>{if(!J)return;const[e,t]=zn(n);J.at={x:e,y:t},j()});function ye(){R||L!=="polyline"&&L!=="polygon"||(V.length>=(L==="polygon"?3:2)&&y.length<1e3&&dn([...y,{kind:L,width:Number($.value),color:q.value,points:V}]),V=[],j())}k.addEventListener("dblclick",ye);function Ft(n){let e=0,t=0;for(const s of n){if(s.kind!=="image")continue;e+=s.raster.data.length;const o=le.get(s.raster);t+=o.width*o.height}return e<=1e7&&t<=32e6}const je=document.createElement("output");Y.append(je);function Ot(){je.textContent=P?"Cannot paste image. Try a smaller screenshot.":"图片无法粘贴，请尝试较小的截图。",setTimeout(()=>{je.textContent=""},4e3)}function He(n,e,t){const s=yt(e,t,{left:0,top:0,right:v.width,bottom:v.height}),o=n.map(r=>ue(r,s)),i=[...y,...o];if(!Ft(i))return Ot();L!=="lasso"&&En("lasso");const a=y.length;dn(i,new Set(o.map((r,p)=>a+p)))}let ce=0;async function Us(n,e){const t=ce,s=await Xi(n);if(t!==ce||R||F!==void 0||V.length||y.length>=1e3)return;const o={left:0,top:0,right:v.width,bottom:v.height},i=Yi(s,o),a=s.width*i,r=s.height*i,p={data:s.toDataURL("image/png")};p.data.length>3e6&&(p.data=s.toDataURL("image/webp",.95)),le.set(p,s),He([{kind:"image",raster:p,width:a,height:r,x:0,y:0,color:q.value}],{...o,right:a,bottom:r},e??{x:(o.right-a)/2,y:(o.bottom-r)/2})}qi((n,e,t)=>{if(R||F!==void 0)return!1;if(e==="v"){if(V.length||y.length>=1e3)return!1;const s=Ps(),o=s&&zn(s),i=o&&{x:o[0],y:o[1]};if(t)Us(t,i).catch(Ot);else if(i&&Vn.length&&y.length+Vn.length<=1e3)He(Vn,rt,i);else return!1}else{if(L!=="lasso"||!M.size)return!1;Vn=y.filter((s,o)=>M.has(o)),rt=xn(Vn.flatMap(s=>{const{left:o,top:i,right:a,bottom:r}=An(s).bounds;return[{x:o,y:i},{x:a,y:r}]})),e==="x"&&ne(M)}return k.focus({preventScroll:!0}),!0});k.addEventListener("keydown",n=>{if(!R){if(n.key==="Delete")ne(M);else if(n.key==="Enter"&&V.length)ye();else if(n.key==="Escape"&&(M.size||V.length))V=[],sn(),j();else if((n.ctrlKey||n.metaKey)&&n.key.toLowerCase()==="a")En("lasso"),sn(new Set(y.keys())),j();else if(n.key.toLowerCase()==="d")En(L==="lasso"?"pen":"lasso");else if((n.ctrlKey||n.metaKey)&&n.key.toLowerCase()==="z")n.shiftKey?de(Dn,wn):de(wn,Dn);else return;n.preventDefault()}});function Nt(){return Math.max(10,...y.map(n=>n.kind==="text"?n.y:n.kind==="image"?n.y+n.height:n.points.reduce((e,[,t])=>Math.max(e,t),0)))}async function Hs(n){if(R||F!==void 0||y.length>=1e3||typeof n?.text!="string"||!n.text.trim()||n.text.length>4e3||!n.formula)throw Error("Cannot write formula");const e=q.value;if(await Rt(n.formula,e),R||F!==void 0||y.length>=1e3)throw Error("Cannot write formula");const{width:t,height:s}=n.formula,o=Math.min(1,(v.width-48)/t,(v.height-40)/s),i={kind:"text",text:n.text,formula:n.formula,color:e,fontSize:25*o,x:24,y:Math.min(Nt()+14+s*o,v.height-12)};dn([...y,i])}function Ut(n){const e=n.trim().split(/\r?\n/).filter(Boolean).slice(0,30),t=Math.min(Nt()+34,v.height-28*e.length),s=e.map((o,i)=>({kind:"text",text:o.slice(0,1e3),x:24,y:t+i*28,color:q.value}));y.length+s.length<=1e3&&s.length&&dn([...y,...s])}async function ht(n,e=!1){if(n?.version!==1||!Array.isArray(n.items)||n.items.length>1e3)throw Error("Invalid whiteboard scene");ce++;let t=0,s=0,o=0;for(const i of n.items){if(!i||!/^#[\da-f]{6}$/i.test(i.color))throw Error("Invalid ink");if(i.kind==="image"){const a=i.raster?.data;if(typeof a!="string"||(t+=a.length,![i.x,i.y,i.width,i.height].every(Number.isFinite)||i.width<=0||i.height<=0||t>1e7||!/^data:image\/(png|webp);base64,[A-Za-z0-9+/]+=*$/.test(a)))throw Error("Invalid image");const r=new Image;if(r.src=a,await r.decode(),s+=r.naturalWidth*r.naturalHeight,Math.max(r.naturalWidth,r.naturalHeight)>2560||s>32e6)throw Error("Image too large");le.set(i.raster,r)}else if(i.kind==="text"){if(!Number.isFinite(i.x)||!Number.isFinite(i.y)||typeof i.text!="string"||i.text.length>(i.formula?4e3:1e3)||i.fontSize!==void 0&&(!Number.isFinite(i.fontSize)||i.fontSize<5||i.fontSize>160))throw Error("Invalid text");if(i.formula){if(o+=typeof i.formula.svg=="string"?i.formula.svg.length:0,o>12e6)throw Error("Formula data too large");await Rt(i.formula,i.color)}}else if(i.kind!=="pen"&&!Object.hasOwn(Pe,i.kind)||!Number.isFinite(i.width)||i.width<1||i.width>50||i.sensitivity!==void 0&&!(Number.isInteger(i.sensitivity)&&i.sensitivity>=1&&i.sensitivity<=100)||i.fill!==void 0&&!/^#[\da-f]{6}([\da-f]{2})?$/i.test(i.fill)||i.shadow!==void 0&&!(Number.isInteger(i.shadow)&&i.shadow>=0&&i.shadow<=20)||!Array.isArray(i.points)||!i.points.length||i.points.length>6500||i.points.some(a=>!Array.isArray(a)||a.length!==3||!a.every(Number.isFinite)))throw Error("Invalid stroke")}if(e){if(!n.items.length||R||y.length+n.items.length>1e3||!Ft([...y,...n.items]))throw Error("Invalid selection");const i=xn(n.items.flatMap(a=>{const{left:r,top:p,right:d,bottom:c}=An(a).bounds;return[{x:r,y:p},{x:d,y:c}]}));J={content:n.items,bounds:i,at:{x:24,y:32}},k.focus({preventScroll:!0}),j();return}if(n.keys&&(n.keys.length!==n.items.length||new Set(n.keys).size!==n.keys.length||!n.keys.every(i=>typeof i=="string"&&i.length<=64)))throw Error("Invalid object keys");Xn=void 0,he.clear(),Te=new Set(n.keys),J=void 0,Un++,y=n.items,n.keys?.forEach((i,a)=>{Gn.set(y[a],{key:i,source:y[a]})}),sn(),wn.length=0,Dn.length=0,j()}function Ks(n){n&&ce++,n&&F!==void 0&&Kn(!0),n&&V.length&&ye(),R=n,n&&on(!1);for(const e of Y.querySelectorAll("button, input"))e.disabled=n;j()}function Ht(n,e=!H){const t=n.width*n.height;if(e&&t>ot){const o=Math.sqrt(ot/t),i=document.createElement("canvas");i.width=Math.floor(n.width*o),i.height=Math.floor(n.height*o),i.getContext("2d").drawImage(n,0,0,i.width,i.height),n=i}const s=n.toDataURL("image/png").split(",")[1];if(!s)throw Error("Image unavailable");return new Blob([Uint8Array.from(atob(s),o=>o.charCodeAt(0))],{type:"image/png"})}function Kt(){return{version:1,items:y}}function Bs(){fe(),Ne(!1);const n=Ht(k);return j(),{scene:Kt(),png:n,empty:!y.some(e=>!we(e)),geometry:k.getBoundingClientRect().toJSON(),revision:Un}}function Ws(){if(!M.size||F!==void 0)return null;fe();const n=Hn,e=document.createElement("canvas");e.width=v.width,e.height=v.height;const t=e.getContext("2d",{willReadFrequently:!0});for(const x of M)Nn(y[x],!1,t);const{data:s}=t.getImageData(0,0,e.width,e.height);let o=e.width,i=e.height,a=-1,r=-1;for(let x=0;x<e.height;x++)for(let _=0;_<e.width;_++)s[(x*e.width+_)*4+3]!==0&&(o=Math.min(o,_),i=Math.min(i,x),a=Math.max(a,_),r=Math.max(r,x));if(a<o)return null;const p=document.createElement("canvas"),d=20,c=a-o+1,h=r-i+1;p.width=Math.max(80,c+2*d),p.height=Math.max(62,h+2*d);const l=p.getContext("2d");l.fillStyle="white",l.fillRect(0,0,p.width,p.height),l.drawImage(e,o,i,c,h,d,d,c,h),re={x:o,y:Math.min(e.height-2,Math.max(24,r))};const[w]=M,f=M.size===1?y[w]:void 0,u=f?.kind==="text"?f.text.trim():void 0,b=u&&u.length<=64&&/^[\p{Script=Greek}a-z0-9_+*/^%.,()[\]=!<>×÷−≤≥≠√ \t-]+$/iu.test(u)&&!/[\p{L}\d][ \t]+[\p{L}\d]/u.test(u)&&(/^[\p{Script=Greek}a-z](?:_\d+)?$/iu.test(u)||/[0-9_+*/^%=<>×÷−≤≥≠√()-]/u.test(u))?u:void 0;return{id:n,scene:{version:1,items:y.filter((x,_)=>M.has(_))},png:Ht(p,!0),revision:Un,crop:{left:o-d,top:i-d,width:p.width,height:p.height,scale:v.width/Math.max(1,k.getBoundingClientRect().width)},...b?{expression:b}:{}}}function Vs(n){if(R||F!==void 0||!M.size||!re||n?.id!==Hn||typeof n.text!="string"||!n.text.trim()||n.text.length>64||/[\r\n]/.test(n.text))return!1;const e=Math.min(...M),t={kind:"text",...re,text:n.text,color:y[e].color};return dn(y.flatMap((s,o)=>o===e?[t]:M.has(o)?[]:[s])),!0}En("pen");new ResizeObserver(j).observe(k);function qs(n,e){const t=getComputedStyle(k.parentElement),s=Number.parseFloat(t.paddingInlineStart)+Number.parseFloat(t.paddingInlineEnd),o=typeof e=="number"&&Number.isFinite(e)?e-s:640,i=v.width/Math.max(64,o);hn&&n.postMessage({inkScale:i}),H=!0,document.documentElement.dataset.overlay="",Y.setAttribute("aria-label",P?"Annotation tools":"批注工具"),k.setAttribute("aria-label",P?"Page annotations":"全界面批注");const a=()=>{const{width:p,height:d}=k.getBoundingClientRect();if(p<1||d<1)return;v.width=Math.max(1,Math.round(p*i)),v.height=Math.max(1,Math.round(d*i));const c=Math.min(Math.max(i,window.devicePixelRatio),8192/Math.max(p,d),Math.sqrt(16777216/(p*d))),h=Math.max(1,Math.round(p*c)),l=Math.max(1,Math.round(d*c));k.width!==h&&(k.width=h),k.height!==l&&(k.height=l),j()};new ResizeObserver(a).observe(k),window.addEventListener("resize",a),a(),document.addEventListener("keydown",p=>{if(!(p.key!=="Escape"||p.isComposing)&&(p.preventDefault(),p.stopImmediatePropagation(),F!==void 0&&Kn(!0),!Ae())){if(!In.hidden){on(!1);return}if(M.size){sn(),j();return}V.length&&ye(),on(!1),n.postMessage({escape:!0})}},!0)}function Ae(){return J?(J=void 0,j(),jn?.postMessage({placed:!1}),!0):!1}function Xs(n,e){document.documentElement.dataset.edges="";const t=tn.get("pen"),s=tn.get("erase");U(t,"draw"),U(Zn,"shapes"),U(tn.get("lasso"),"free_select"),U(s,"eraser"),U(Tt,"last"),U(Lt,"next"),U(Ct,"delete"),U(pt,"clear"),U(Qn,"shapes"),U(Jn,"free_select"),U(Dt,"ai_check"),U(jt,"formula"),U(Le,"copy");for(const h of["line","arrow","rect","circle","polyline","polygon"])U(tn.get(h),h);const o=tn.get("ellipse"),i=tn.get("diamond");U(o,"circle"),U(i,"rect"),o.classList.add("inkEllipse"),i.classList.add("inkDiamond");const a=Rs(Y),r=document.createElement("div"),p=document.createElement("div");r.append(q,$,Qn),p.append(Jn,pt),Y.append(r,p),a.extend(t,r),a.extend(s,p),gn.addEventListener("pointerenter",a.hide),Zn.addEventListener("keydown",h=>{h.key!=="ArrowRight"&&h.key!=="ArrowUp"||(h.preventDefault(),a.hide(),on(!0),In.querySelector("button")?.focus())}),document.addEventListener("keydown",h=>{h.key==="Escape"&&a.hide()&&(h.preventDefault(),h.stopImmediatePropagation(),k.focus({preventScroll:!0}))},!0);const d=Ke(Y,"bottom",P?"Drawing tools":"展开绘图工具");let c=h=>n.postMessage({topEdge:h});if(e){const h=document.createElement("div");document.body.append(h),h.append(fn);const l=K("退出批注","Exit",()=>n.postMessage({escape:!0}),h);U(l,"close"),c=Ke(h,"top",P?"Annotation tools":"展开批注操作").near}Wt(d,c)}function wt(n){if(n!=="zh-CN"&&n!=="en")return;P=n==="en",document.documentElement.lang=n;for(const[t,[s,o]]of St){const i=P?o:s;t.classList.contains("inkTool")?(t.title=i,t.setAttribute("aria-label",i)):t.textContent=i}Y.setAttribute("aria-label",H?P?"Annotation tools":"批注工具":P?"Whiteboard tools":"白板工具"),k.setAttribute("aria-label",H?P?"Page annotations":"全界面批注":P?"Whiteboard canvas":"白板画布"),q.setAttribute("aria-label",P?"Ink color":"笔色"),$.setAttribute("aria-label",P?"Stroke width":"笔宽");const e=document.querySelector(".inkEdgeTab[data-edge=bottom]");e&&(e.title=P?"Drawing tools":"展开绘图工具",e.setAttribute("aria-label",e.title))}function Bt(n){if(window.parent===window||n.source!==window.parent||n.data?.type!=="annotation-whiteboard:v1"||location.protocol==="chrome-extension:"&&(!location.hash||n.data.ticket!==location.hash.slice(1))||!n.ports[0])return;window.removeEventListener("message",Bt);const e=n.ports[0];jn=e,hn=n.data.watch===!0;const t=hn&&!!n.data.edgeTools;t&&Xs(e,n.data.edgeTools==="self"),hn&&(document.addEventListener("keydown",r=>{if(!(r.isComposing||r.target instanceof HTMLInputElement||r.repeat)){if(t&&(r.ctrlKey||r.metaKey)&&r.shiftKey&&r.code==="Enter"){r.preventDefault(),r.stopImmediatePropagation(),e.postMessage({recognize:!0});return}r.key==="Escape"&&!H&&!Ae()&&!M.size&&In.hidden&&e.postMessage({escape:!0}),H&&r.code==="Space"&&!r.altKey&&!r.metaKey&&!r.ctrlKey&&(r.preventDefault(),e.postMessage({pass:!0}))}}),document.addEventListener("keyup",r=>{r.code==="Space"&&e.postMessage({pass:!1})}),n.data.overlay&&k.addEventListener("wheel",r=>{if(r.ctrlKey||r.metaKey||F!==void 0)return;r.preventDefault();const p=r.deltaMode===1?16:r.deltaMode===2?innerHeight:1;e.postMessage({wheel:{x:r.clientX,y:r.clientY,dx:r.deltaX*p,dy:r.deltaY*p}})},{passive:!1})),n.data.pageAnnotationShortcut===!0&&document.addEventListener("keydown",r=>{!r.altKey||r.ctrlKey||r.shiftKey||r.metaKey||r.isComposing||r.code!=="KeyW"||(r.preventDefault(),r.stopImmediatePropagation(),r.repeat||e.postMessage({annotatePage:!0}))},!0),n.data.overlay===!0&&qs(e,n.data.referenceViewportWidth),t&&wt(n.data.language||(P?"en":"zh-CN"));let s=!1,o=0;const i=()=>{const r=document.documentElement.clientWidth;if(!H&&r>0&&r!==o&&(o=r,e.postMessage({referenceViewportWidth:r})),!s)return;const p=k.getBoundingClientRect(),d=p.left+k.clientLeft,c=p.top+k.clientTop,h=k.clientWidth,l=k.clientHeight;e.postMessage({geometry:{left:d,top:c,width:h,height:l,visibleTop:Math.max(c,t?0:Y.getBoundingClientRect().bottom),visibleRight:Math.min(d+h,document.documentElement.clientWidth),visibleBottom:Math.min(c+l,window.innerHeight)}})},a=new ResizeObserver(i);a.observe(k),a.observe(Y),window.addEventListener("resize",i),window.addEventListener("scroll",i,!0),e.onmessage=async({data:r})=>{const{id:p,command:d,value:c}=r;try{let h;if(d==="lock")Ks(c===!0);else if(d==="preferences")Fs(c);else if(d==="language")wt(c);else if(d==="revision")h=Un;else if(d==="present")document.hidden||await new Promise(l=>{function w(){document.removeEventListener("visibilitychange",w),l()}document.addEventListener("visibilitychange",w),requestAnimationFrame(()=>requestAnimationFrame(w))}),fe(),Ne();else if(d==="place")await ht(c,!0);else if(d==="cancelPlace")h=Ae();else if(d==="viewport"&&H&&hn){const l=new Map(c);F!==void 0?Xn=l:(_t(l),j())}else if(d==="selectionActions"&&H)Q=c||void 0,Oe();else if(d==="focusCanvas"&&H)k.focus({preventScroll:!0});else if(d==="reportGeometry")s=c===!0,i();else if(d==="scene")h=Kt();else if(d==="snapshot")h=Bs();else if(d==="snapshotSelection"&&!R)h=Ws();else if(d==="replaceSelection")h=Vs(c);else if(d==="restore")await ht(c);else if(d==="insertFormula")await Hs(c);else if(d==="insert"&&!R&&typeof c=="string"&&c.length<=4e3)Ut(c);else throw Error("Invalid whiteboard command");e.postMessage({id:p,result:h})}catch{e.postMessage({id:p,failed:!0})}},e.postMessage({ready:1,capabilities:["place","preferences","viewport","revision","language"],selection:{id:Hn,count:M.size}})}window.addEventListener("message",Bt);
+</script>
+  <style>dialog.inkLanguage{position:fixed;inset:0;z-index:2147483647;width:min(300px,calc(100% - 34px));height:fit-content;max-height:calc(100dvh - 26px);margin:auto;box-sizing:border-box;padding:22px;background:#fff;color:#1e3b51;color-scheme:light;border:1px solid #cbdce8;border-radius:18px;box-shadow:0 16px 45px #132e4838;pointer-events:auto;font:14px/1.5 system-ui,sans-serif;text-align:left}dialog.inkLanguage::backdrop{background:#142d4642}dialog.inkLanguage h2{margin:0;font:600 20px/1.4 system-ui,sans-serif;color:#18344c}dialog.inkLanguage p{margin:2px 0 16px;font:14px/1.4 system-ui,sans-serif;color:#526e83}dialog.inkLanguage button{display:block;box-sizing:border-box;margin-top:7px;padding:10px 14px;width:100%;min-height:42px;border-radius:10px;border:1px solid #d6e1ea;background:#fff;color:#1e4565;font:500 15px/1.4 system-ui,sans-serif;cursor:pointer;text-align:left}dialog.inkLanguage button:is(:hover,:focus-visible,[aria-pressed=true]){background:#e9f5ff;color:#075c98;border-color:#7db7dd}.inkHoverLabel{position:fixed;z-index:12;max-width:min(290px,calc(100vw - 14px));box-sizing:border-box;border-radius:7px;padding:5px 10px;pointer-events:none;background:#20364a;color:#fff;font:12px/1.45 system-ui,sans-serif;text-align:center;box-shadow:0 2px 6px #0f2b4120}.inkHoverLabel[hidden]{display:none}.inkEllipse .inkIcon{transform:scaleY(.65)}.inkDiamond .inkIcon{transform:rotate(45deg) scale(.88)}.inkResults{position:absolute;inset:74px 12px auto auto;z-index:2;pointer-events:auto;display:grid;gap:7px;max-height:calc(100% - 160px);width:max-content;max-width:min(76%,420px);overflow:auto;overscroll-behavior:contain;padding:5px;scrollbar-width:thin}.inkResults:empty{display:none}.inkResults>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:3px;min-width:0;padding:4px;color:#253f54;background:#fffe;border-radius:12px;border:1px solid #cadce9;box-shadow:0 2px 5px #1a405620}.inkResults button{background:transparent;border:0;cursor:pointer;padding:5px 9px;border-radius:8px;min-width:0;min-height:30px;color:#19547d;font:13px/1.4 system-ui,sans-serif}.inkResults .ac-capture-result{color:#163347;font:16px/1.45 "Cambria Math",Consolas,system-ui;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}.inkResults :is(.ac-result-part-actions,.inkPinActions){grid-column:1/-1;display:flex;flex-wrap:wrap}.inkResults .inkPinActions{display:none;justify-content:flex-end}.inkResults>div:is(:hover,:focus-within) .inkPinActions{display:flex}.inkResults button:hover,.inkResults .ac-primary{background:#e7f3fc}.inkResults button[data-copy=success]{background:#def6ef}.inkResults button[data-copy=error]{background:#ffe5df}@media(pointer:coarse){.inkResults .inkPinActions{display:flex}}.inkEdgeTray,button.inkEdgeTab{position:absolute;left:50%;right:auto;z-index:3;box-sizing:border-box;color:#263c50;font:13px/1.4 system-ui,Microsoft YaHei,sans-serif;color-scheme:light}.inkEdgeTray{width:max-content;max-width:calc(100% - 20px);border:1px solid #1e476428;border-radius:15px;background:#fffffff7;box-shadow:0 2px 4px #18334d0a,0 6px 24px #18334d1f;transform:translate(-50%,var(--ink-shift, 0px));transition:opacity .13s ease,transform .16s ease-out}.inkEdgeTray[data-edge=top]{top:10px;bottom:auto;--ink-shift: -8px}.inkEdgeTray[data-edge=bottom]{bottom:10px;top:auto;--ink-shift: 8px}.inkEdgeTray[data-revealed]{opacity:1;pointer-events:auto;--ink-shift: 0px}.inkEdgeTray:not([data-revealed]){opacity:0}.inkEdgeTray:not([data-revealed]),.inkEdgeTray:not([data-revealed]) *{pointer-events:none!important}button.inkEdgeTab{background:transparent;border:0;border-radius:5px;box-shadow:none;padding:0;margin:0;height:18px;min-height:0;width:68px;transform:translate(-50%);pointer-events:auto;cursor:pointer}button.inkEdgeTab[data-edge=top]{top:0}button.inkEdgeTab[data-edge=bottom]{bottom:0}button.inkEdgeTab:after{content:"";display:block;width:38px;height:4px;background:#8196a8;margin:auto;border-radius:4px;box-shadow:0 0 0 1px #ffffffbf}button.inkEdgeTab:focus-visible{outline:2px solid #1173bb}button.inkEdgeTab[aria-expanded=true]{opacity:0}.inkEdgeTray :is(button,select,input,textarea):focus-visible{outline:2px solid #0d78c1;outline-offset:1px}@media(pointer:coarse){button.inkEdgeTab{height:28px;width:84px}.inkEdgeTray button{min-height:38px}}@media(prefers-reduced-motion:reduce){.inkEdgeTray{transition:none}}.inkEdgeTray .inkTool,#tools.inkEdgeTray .inkTool{display:inline-flex;gap:6px;align-items:center;justify-content:center;font:inherit;background:transparent;border:1px solid transparent;color:#354f66;padding:5px 9px;border-radius:10px;cursor:pointer;min-height:34px;white-space:nowrap;box-shadow:none}.inkIcon{display:inline-block;width:20px;height:20px;flex:none;background-color:currentColor;-webkit-mask:center / contain no-repeat;mask:center / contain no-repeat}.inkEdgeTray button.inkCompact,#tools.inkEdgeTray button.inkCompact{width:35px;padding:0}.inkEdgeTray .inkTool:hover:not(:disabled),#tools.inkEdgeTray .inkTool:hover:not(:disabled),.inkEdgeTray .inkTool[aria-expanded=true],#tools.inkEdgeTray .inkTool[aria-expanded=true]{color:#075d9b;background:#edf5fb}.inkEdgeTray .inkTool[aria-pressed=true],#tools.inkEdgeTray .inkTool[aria-pressed=true]{color:#0967aa;background:#dcefff}.inkEdgeTray .inkTool.primary:not(:disabled){color:#fff;background:#0a6eb4}.inkEdgeTray .inkTool.primary:hover:not(:disabled){color:#fff;background:#085993}.inkEdgeTray button:disabled{opacity:.46;cursor:default}.inkEdgeTray [hidden]{display:none!important}.inkEdgeTray .inkShelf{display:flex;gap:5px;align-items:center;justify-content:center;flex-wrap:wrap}.inkEdgeTray .inkShelf select{flex:1;min-width:108px;max-width:100%}.inkEdgeTray .inkShelf label{display:inline-flex;align-items:center;gap:4px}.inkEdgeTray .inkShelf label input[type=checkbox]{padding:0;margin:0;min-height:0;accent-color:#0969ad}.inkEdgeTray .inkShelf output:empty{display:none}.inkEdgeTray .ac-error{color:#ae2828}.inkEdgeTray[data-edge=top]{width:max-content;max-width:calc(100% - 12px);display:flex;flex-direction:column;padding:5px;align-items:center;max-height:calc(100% - 28px);overflow:auto;overscroll-behavior:contain}.inkEdgeTray[data-edge=top]>:is(.inkShelf,.inkDetail){width:min(390px,var(--board-available, calc(100vw - 34px) ));max-width:100%;box-sizing:border-box;padding:7px 3px 2px;margin-top:5px;border-top:1px solid #dbe6ed}.inkEdgeTray[data-edge=top] :is(button,input,select,textarea):not(.inkTool){color:#223f56;background:#fff;border-radius:8px;padding:5px 9px;border:1px solid #cbd9e4;font:inherit;min-height:32px;box-shadow:none}.inkEdgeTray[data-edge=top] button:not(.inkTool):hover:not(:disabled){background:#edf6fc}.inkEdgeTray[data-edge=top] button.primary:not(.inkTool){color:#fff;background:#0861a0}.inkCrop{position:fixed;inset:0;z-index:2147483647;pointer-events:auto;cursor:crosshair;touch-action:none;background:#17385c20}.inkCrop i{position:absolute;outline:2px solid #126abd;background:#fff2;box-shadow:0 0 0 9999px #15263835}html{color:#243047;color-scheme:light;font:14px system-ui,sans-serif;background:#f5f7fa}body{margin:0;display:flex;flex-direction:column;min-height:100dvh}#tools{position:sticky;inset-block-start:0;z-index:1;display:flex;flex-shrink:0;align-items:center;gap:5px;flex-wrap:wrap;padding:7px 8px;background:#f5f7fa;border-block-end:1px solid #d9e1ec}#tools :is(button,input){box-sizing:border-box;font:inherit;min-height:32px;color:inherit;background:#fff;border:1px solid #cdd7e6;border-radius:6px}#tools button{padding:4px 8px;cursor:pointer}#tools input{max-width:104px}#tools input[type=color]{width:35px;padding:3px}#tools button[aria-pressed=true]{background:#e3ecff;border-color:#527ac0}.whiteboardShapeGroup{position:relative}.whiteboardShapeOptions{position:absolute;inset:100% auto auto 0;display:grid;grid-template-columns:repeat(2,max-content);gap:4px;padding:5px;border:1px solid #d9e1ec;border-radius:6px;background:#f5f7fa;z-index:2}.whiteboardShapeOptions[hidden]{display:none}#tools button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid #365d9e;outline-offset:1px}#paper{display:flex;flex:1;flex-direction:column;overflow:auto;padding:8px 8px 0}#board{display:block;box-sizing:border-box;border:1px solid #d9e1ec;width:100%;height:auto;flex:1 0 auto;aspect-ratio:var(--paper-aspect, 1.25);touch-action:none;cursor:crosshair;background:#fff}html[data-overlay]{background:transparent;overflow:hidden;overscroll-behavior:none}[data-overlay] #paper{padding:0;overflow:hidden}[data-overlay] #board{border:0;height:100dvh;background:transparent;outline:none}[data-overlay] #tools{position:fixed;inset:auto 8px 8px;width:fit-content;border:1px solid #d9e1ec;border-radius:8px}[data-overlay] .whiteboardShapeOptions{inset:auto auto 100% 0}.whiteboardSelectionActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}.whiteboardSelectionActions[hidden],.whiteboardSelectionActions button[hidden],.whiteboardSelectionActions output[hidden]{display:none}.whiteboardSelectionActions output{max-width:min(40vw,420px);overflow-wrap:anywhere}[data-edges]:not([data-overlay]) #paper{padding:0}[data-edges]:not([data-overlay]) #board{border:none;background:radial-gradient(circle,#dce7ef .7px,transparent 1px) 10px 10px / 24px 24px,#fff;outline:none}[data-edges] :is(body>.inkEdgeTab,body>.inkEdgeTray){position:fixed}[data-edges] #tools.inkEdgeTray{position:fixed;inset:auto auto 10px 50%;padding:5px;gap:3px;width:max-content;max-width:calc(100% - 12px);justify-content:center;font-size:13px;z-index:3;border:1px solid #1e476428;border-radius:15px;background:#fffffff7}[data-edges] #tools .inkShelf,[data-edges] #tools .whiteboardShapeOptions{position:absolute;inset:auto auto 100% 50%;transform:translate(-50%);background:#fff;border-radius:13px;border:1px solid #1e476428;box-shadow:0 4px 18px #18334d1c;padding:6px;width:max-content;max-width:calc(100vw - 28px)}[data-edges] #tools .whiteboardShapeGroup{position:static;display:flex}[data-edges] #tools .whiteboardShapeOptions{grid-template-columns:repeat(4,auto)}[data-edges] #tools :is(.whiteboardShapeOptions,.inkShelf) button{font-size:13px;border-radius:8px;border-color:transparent}[data-edges] #tools :is(.whiteboardShapeOptions,.inkShelf) button:hover{background:#edf6fc}[data-edges] #tools button[aria-pressed=true]{color:#0a64a3;background:#dcefff}[data-edges] #tools input[type=range]{accent-color:#0a6eb4}[data-edges] #tools button[aria-label=删除所选]:disabled,[data-edges] #tools button[aria-label="Delete selection"]:disabled{display:none}@media(max-width:300px){[data-edges] #tools .whiteboardShapeOptions{grid-template-columns:repeat(2,auto)}}
+</style>
+</head>
+<body>
+  <div id="tools" role="toolbar" aria-label="白板工具"></div>
+  <div id="paper"><canvas id="board" width="1280" height="1024" aria-label="白板画布" tabindex="0"></canvas></div>
+</body>
+</html>
