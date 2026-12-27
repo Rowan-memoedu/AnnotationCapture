@@ -115,6 +115,12 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
             assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
             if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
                 await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
+            await page.mouse.move(b.x+b.width/2,b.y+300,{steps:12});
+            await page.waitForTimeout(410);
+            assert.equal((await shadow(".inkEdgeTray")).shown,false,"return from the shelf into the canvas");
+            assert.equal((await shadow('[aria-label="区域选择"]')).x,0,"close the shelf too");
+            await page.mouse.move(b.x+100,b.y+5,{steps:7});
+            await page.waitForTimeout(200);
             await touch("识别",true);
             assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
             await page.keyboard.press("Home");

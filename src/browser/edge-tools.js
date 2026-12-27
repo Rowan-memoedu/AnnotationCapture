@@ -50,22 +50,29 @@ export function edgeTray(tray, edge, label) {
     let timer, keyboard = false;
     function set(open) {
         clearTimeout(timer);
-        if(!open) clearHint();
+        if(!open) {
+            clearHint();
+            if(tray.hasAttribute("data-revealed")) tray.dispatchEvent(new Event("inktrayhide"));
+        }
         tray.toggleAttribute("data-revealed", open);
         tab.setAttribute("aria-expanded", String(open));
     }
-    function near(value) {
+    function near(value, inCanvas = false) {
         clearTimeout(timer);
         if (value) set(true);
         else timer = setTimeout(() => {
             const editing = tray.querySelector("textarea:focus, input:focus:not([type=color],[type=range]), select:focus");
-            if (!tab.matches(":hover") && !tray.matches(":hover") && !editing && !(keyboard && tray.matches(":focus-within"))) set(false);
+            // Chromium can keep :hover on a host shelf and omit pointerleave
+            // after the pointer has already moved inside a sandboxed frame.
+            const overTools = !inCanvas && (tab.matches(":hover") || tray.matches(":hover"));
+            if (!overTools && !editing && !(keyboard && tray.matches(":focus-within"))) set(false);
         }, 180);
     }
     tab.addEventListener("pointerenter", e => { if (!e.buttons && e.pointerType !== "touch") near(true); });
     tab.addEventListener("pointerleave", () => near(false));
     tab.addEventListener("click", () => { set(true); tray.querySelector("button:enabled")?.focus({preventScroll:true}); });
     tray.addEventListener("pointerenter", () => near(true));
+    tray.addEventListener("pointermove", () => clearTimeout(timer));
     tray.addEventListener("pointerleave", () => near(false));
     tray.addEventListener("pointerdown", () => { keyboard = false; });
     tray.addEventListener("keydown", () => { keyboard = true; });
@@ -88,7 +95,7 @@ export function watchInkEdges(bottom, top) {
         if (next === last) return;
         last = next;
         bottom.near(next === "bottom");
-        top(next === "top");
+        top(next === "top", true);
     };
     const leave = () => {
         last = undefined;
@@ -96,6 +103,7 @@ export function watchInkEdges(bottom, top) {
         top(false);
     };
     document.addEventListener("pointermove", move, true);
+    document.documentElement.addEventListener("pointerenter", () => { last = undefined; });
     document.documentElement.addEventListener("pointerleave", leave);
     window.addEventListener("blur", leave);
 }

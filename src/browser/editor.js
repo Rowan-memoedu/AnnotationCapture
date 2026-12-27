@@ -38,7 +38,7 @@ export function createEditor(mode,container,host,events) {
         if(data.change && page) journal.change(data.change);
         if(data.inkScale) journal.scale(data.inkScale);
         if(data.preferences) events.preferences(data.preferences);
-        if(typeof data.topEdge==="boolean" && !iframe.hidden) events.topEdge(data.topEdge);
+        if(typeof data.topEdge==="boolean" && !iframe.hidden) events.topEdge(data.topEdge,data.inCanvas===true);
         if(data.selection) {selected=!!data.selection.count;events.selection(mode,selected);}
         if(data.wheel) wheel(data.wheel,host);
         if(data.pass!==undefined) events.pass(data.pass);

@@ -1801,7 +1801,8 @@ function installEdges(port: MessagePort, self: boolean) {
         "bottom",
         english ? "Drawing tools" : "展开绘图工具",
     );
-    let top = (near: boolean) => port.postMessage({ topEdge: near });
+    let top = (near: boolean, inCanvas?: boolean) =>
+        port.postMessage({ topEdge: near, inCanvas });
     if (self) {
         const bar = document.createElement("div");
         document.body.append(bar);
@@ -1813,11 +1814,12 @@ function installEdges(port: MessagePort, self: boolean) {
             bar,
         );
         toolIcon(exit, "close");
-        top = edgeTray(
+        const actions = edgeTray(
             bar,
             "top",
             english ? "Annotation tools" : "展开批注操作",
-        ).near;
+        );
+        top = (near) => actions.near(near);
     }
     watchInkEdges(bottom, top);
 }
