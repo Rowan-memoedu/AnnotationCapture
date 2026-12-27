@@ -42,6 +42,67 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         if (!candidates.length && cursorBelongs && pending(cursor)) return cursor;
     }
 
+    // Some Lesson and Review bundles no longer publish the activity or widget
+    // under stable names. Match the task, topic, current step AND its own UI.
+    // Never call getters on the window or depend on the generated bundle names.
+    function boundActivity() {
+        const path = /^\/tasks\/(\d+)\/topics\/(\d+)\/(?:lesson|review)\/?$/.exec(location.pathname);
+        if (!path) return;
+        const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
+        const candidates = new Set();
+        for (const key of Object.keys(window)) {
+            try {
+                const value = data(window, key);
+                if (!value || typeof value !== "object" || String(data(value, "taskId")) !== path[1] ||
+                    String(data(value, "topicId")) !== path[2]) continue;
+                const step = data(value, "step");
+                const steps = data(value, "steps");
+                if (step && Array.isArray(steps) && steps.includes(step)) candidates.add(value);
+            } catch { /* Inaccessible cross-origin frame. */ }
+        }
+        if (candidates.size !== 1) return;
+        const [activity] = candidates;
+        const step = activity.step;
+        const root = stepRoot(step, false);
+        if (!visible(root) || !root.matches(".questionWidget") || root.closest("[inert]") ||
+            !step.question || step.unlocked !== true || activity.done) return;
+        const buttons = [...root.querySelectorAll(".questionWidget-submitButton")].filter(visible);
+        if (buttons.length !== 1) return;
+        const widgets = Object.values(step).filter(value => value && value.element === root &&
+            value.question === step.question && value.submitButton === buttons[0]);
+        if (widgets.length !== 1) return;
+        const source = widgets[0];
+        const widget = {
+            source, element: root, submitButton: buttons[0], body: source.body,
+            get answerSubmitted() {
+                return source.active !== true || source.body?.locked === true ||
+                    !!step.question.answer || source.answerSubmitted === true;
+            },
+            getStudentAnswer() {
+                if (typeof source.getStudentAnswer === "function") return source.getStudentAnswer();
+                const list = source.body?.selects;
+                if (Array.isArray(list) && list.length && list.length ===
+                    [...root.querySelectorAll(".selectListFrame")].filter(visible).length &&
+                    list.every(s => s.questionId === step.question.id && root.contains(s.element) &&
+                        s.element.contains(s.frame) && visible(s.frame))) {
+                    return {selectedOptions: list.map(selectedIndex).filter(i => i !== -1)};
+                }
+                return {};
+            },
+        };
+        return {activity, step, widget};
+    }
+
+    function selectedIndex(select) {
+        if (typeof select.getSelectedIndex === "function") return select.getSelectedIndex();
+        if (!Object.hasOwn(select, "selectedOption")) throw Error("网页下拉框未返回当前选项");
+        const item = select.selectedOption;
+        if (item == null) return -1;
+        if (!Number.isInteger(item.index) || select.options?.[item.index] !== item)
+            throw Error("网页下拉框与选项不一致");
+        return item.index;
+    }
+
     function currentQuestion() {
         const lessonPage =
             typeof studentLesson === "undefined"
@@ -58,16 +119,17 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const assessment = assessmentPage
             ? (typeof test === "undefined" ? window.test : test)
             : undefined;
-        const activity = multistep ?? (/\/review\/?$/.test(location.pathname)
+        const binding = !lessonPage && !reviewPage && !multistep && !assessmentPage ? boundActivity() : undefined;
+        const activity = multistep ?? binding?.activity ?? (/\/review\/?$/.test(location.pathname)
             ? reviewPage
             : lessonPage ?? reviewPage);
         const quiz = assessment?.question;
-        const step = assessmentPage ? quiz : answeringStep(activity, Boolean(multistep));
+        const step = assessmentPage ? quiz : binding?.step ?? answeringStep(activity, Boolean(multistep));
         const questionId = multistep ? step?.number : step?.id;
         const root = quiz ? document.getElementById("question-" + questionId) : stepRoot(step, Boolean(multistep));
         const part = multistep && step?.question;
         const quizParser = quiz?.freeResponseParser;
-        const nativeWidget = step?.questionWidget;
+        const nativeWidget = binding?.widget ?? step?.questionWidget;
         const editors = quizParser?.editors ?? nativeWidget?.freeResponseParser?.editors ??
             (!nativeWidget ? part?.freeResponseEditors : undefined);
         const widget = quiz
@@ -385,7 +447,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             const dynamic = Array.isArray(pending.inputAnswers);
             const byId = new Map(selects.map(select => [select.config?.id, select]));
             const active = dynamic ? pending.inputAnswers.map(entry => byId.get(entry.inputId)) : selects;
-            if (active.some(select => !select || typeof select.getSelectedIndex !== "function") ||
+            if (active.some(select => !select || (typeof select.getSelectedIndex !== "function" &&
+                    (!widget.source || !Object.hasOwn(select, "selectedOption")))) ||
                 new Set(active).size !== active.length)
                 throw Error("下拉框与网页答案无法对应");
             checkWidgetAnswers = () => {
@@ -394,8 +457,8 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 if (dynamic)
                     return Array.isArray(reported.inputAnswers) && reported.inputAnswers.length === active.length &&
                         reported.inputAnswers.every((entry, i) => entry.inputId === active[i].config.id &&
-                            entry.selectedIndex === active[i].getSelectedIndex());
-                const indexes = selects.map(select => select.getSelectedIndex()).filter(index => index !== -1);
+                            entry.selectedIndex === selectedIndex(active[i]));
+                const indexes = selects.map(selectedIndex).filter(index => index !== -1);
                 return Array.isArray(reported.selectedOptions) && reported.selectedOptions.length === indexes.length &&
                     reported.selectedOptions.every((index, i) => index === indexes[i]);
             };
@@ -413,7 +476,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     throw Error("网页下拉框尚未完整加载");
                 const ids = labels.map((_, i) => `o${i + 1}`);
                 add(element, "dropdown", () => {
-                    const index = select.getSelectedIndex();
+                    const index = selectedIndex(select);
                     if (index === -1) return "";
                     if (!ids[index]) throw Error("下拉框返回了未知的选项");
                     return ids[index];
@@ -499,11 +562,19 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 return ` $${tex}$ `;
             }
             if (el.localName === "mjx-container") {
-                const item =
-                    window.MathJax?.startup?.document?.getMathItemsWithin?.([
-                        el,
-                    ])?.[0];
-                const tex = item?.math || el.getAttribute("aria-label");
+                const items = window.MathJax?.startup?.document?.getMathItemsWithin?.([el]) ?? [];
+                const item = items.find(entry => entry.typesetRoot === el) ?? (items.length === 1 ? items[0] : null);
+                let tex = item?.math || el.getAttribute("aria-label");
+                // MathJax can contain whole interactive controls, including the
+                // math of their menu options. Expose only the outer template.
+                const embedded = [...el.querySelectorAll(".selectList,.mq-editable-field,input,textarea")]
+                    .filter(node => marks.has(node)).map(node => marks.get(node));
+                if (embedded.length) {
+                    let index = 0;
+                    const replaced = tex?.replace(/\\left\\\{\\left\([\s\S]*?\\right\)_\{\([A-Z]\d+\)\}\\right\\\}/g,
+                        () => embedded[index++] ?? "");
+                    tex = index === embedded.length ? replaced : embedded.join(" ");
+                }
                 const mathml = el.querySelector("math");
                 if (!tex && !mathml)
                     throw loading("网页公式尚未加载完成，请稍后重试");
@@ -669,6 +740,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             return current.step === step && current.root === root && !widget.answerSubmitted &&
                 (quiz ? current.assessment === assessment && assessment.questionDiv === root
                     : current.activity === activity && step.questionWidget === boundWidget &&
+                        current.widget?.source === widget.source &&
                         widgetOwned(root, current.widget, part) && (!part || current.part === part && visible(root)));
         };
         try {

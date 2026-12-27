@@ -123,3 +123,10 @@ export function mathAcademyResults(sources: readonly string[]) {
     const parts = sources.map(mathAcademyOutput);
     return { parts, text: parts.join(", ") };
 }
+
+/** The transcription service can return several separately delimited expressions. */
+export function mathAcademyRecognition(source: string) {
+    const value = normalizeLatex(source);
+    const parts = value.split(/\\\]\s*\\\[|\\\)\s*\\\(/);
+    return mathAcademyResults(parts).text;
+}

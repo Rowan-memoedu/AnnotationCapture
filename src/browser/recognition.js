@@ -1,6 +1,6 @@
 import {selectWebAnswerFields,positionedWebAnswerField,formatWebAnswers,calculateWebAnswers} from "../main/webAnswerFormats";
 import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
-import {mathAcademyOutput} from "../main/mathAcademy";
+import {mathAcademyRecognition} from "../main/mathAcademy";
 import {rpc} from "./editor";
 
 export async function asPng(blob) {
@@ -30,7 +30,7 @@ export async function readInk({page,image,mode,action,target,preferences}) {
         const value=await rpc("read",{ticket,png,options:{outputFormat,formulaMode:"shared",provider:preferences.ocrProvider}});
         if(!value.latex) throw Error("未识别到可用的公式");
         if(format==="mathAcademy") {
-            try {return {text:mathAcademyOutput(value.latex)};}
+            try {return {text:mathAcademyRecognition(value.latex)};}
             catch {return {text:value.latex,warning:"MA 格式不兼容，已保留原始 LaTeX"};}
         }
         if(format==="calculatorCas" || format==="calculatorDecimal")
