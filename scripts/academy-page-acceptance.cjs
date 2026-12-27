@@ -1,6 +1,6 @@
 // Browser regression for the public DOM and the lesson's pending-answer interface.
 const assert = require("node:assert/strict");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 
 (async () => {
     const { academyQuestion } = await import(

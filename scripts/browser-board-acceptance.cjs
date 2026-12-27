@@ -1,4 +1,4 @@
-const {chromium}=require("playwright");
+const { chromium } = require("./acceptance-chromium.cjs");
 const assert=require("node:assert/strict");
 const path=require("node:path");
 const extension=path.join(require("./artifacts.cjs"),"browser");
