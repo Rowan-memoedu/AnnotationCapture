@@ -155,8 +155,16 @@ export function installWhiteboard(writeQuestion,nativePort) {
             const body={png,...options,operationId:msg.ticket};
             const fields=!!op.snapshot;
             if(fields) {
-                const {targetIds}=options;
+                const {targetIds,layout}=options;
                 body.context={...op.snapshot.context,...(targetIds?{targetIds}:{})};
+                // Keep the original snapshot unchanged for write-time validation.
+                // The layout suffix is also needed for ink written on blank paper.
+                if(layout) {
+                    if(typeof layout!=="string" || !layout.startsWith("\nVisible empty control centers ") ||
+                       body.context.question.length+layout.length>16000) throw Error("答题框位置无效");
+                    body.context.question+=layout;
+                }
+                delete body.layout;
                 delete body.targetIds;
             }
             const data=await recognize(fields?"answer-fields":"recognize",body,op.account);

@@ -56,7 +56,8 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     if(preferred && !context.fields.some(f=>f.id===preferred)) throw Error("请重新选择答题框");
     const selection=selectWebAnswerFields(spec,guides,preferred);
     const includeCalculation=action==="computeFill";
-    const options={targetIds:selection.context.targetIds,fieldBoxes:selection.guides,includeCalculation};
+    const options={targetIds:selection.context.targetIds,fieldBoxes:selection.guides,includeCalculation,
+        layout:selection.context.question.slice(context.question.length)};
     if(includeCalculation && preferences.decimal) options.decimalPlaces=preferences.calculatorDecimalPlaces;
     const data=await rpc("read",{ticket,png,options});
     if(data.status!=="ready" || !data.answers?.length) throw Error(data.message || "请选中独立答案或指定答题框");

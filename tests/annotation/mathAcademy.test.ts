@@ -10,6 +10,17 @@ describe("Math Academy paste output", () => {
             mathAcademyRecognition("\\[5\\]\n\\[x^2\\]\n\\[\\dfrac{1}{7}\\]"),
         ).toBe("5, x^2, \\frac{1}{7}");
         expect(mathAcademyRecognition("a\\] \\[b")).toBe("a, b");
+        expect(
+            mathAcademyRecognition("\\begin{gathered}2x\\\\3y\\end{gathered}"),
+        ).toBe("2x, 3y");
+        expect(
+            mathAcademyRecognition(
+                "\\begin{aligned}p&=x\\\\[4pt]q&=z\\end{aligned}",
+            ),
+        ).toBe("p=x, q=z");
+        expect(() =>
+            mathAcademyRecognition("\\begin{gathered}x\\\\\\end{gathered}"),
+        ).toThrow();
         expect(() => mathAcademyRecognition("a\\]\\[\\]\\[b")).toThrow();
     });
     it.each([

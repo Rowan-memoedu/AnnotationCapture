@@ -34,7 +34,9 @@ if (!$plan.desktop) {
 if ($source -cnotmatch '^[a-f0-9]{40}$' -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Mac candidate.' }
 # Prepare the package at its source commit, then install it with the maintenance code from main.
 $mode = if ($plan.publicMac) { 'public' } else { 'local' }
-$prepare = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; test -z "$(git status --porcelain)"; git fetch origin main; git merge --ff-only origin/main; git merge-base --is-ancestor {0} HEAD; if test "$(git rev-parse HEAD)" != {0}; then git switch --detach {0}; trap ''git switch main'' EXIT; fi; ANNOTATION_MAC_DISTRIBUTION={2} sh scripts/sync-mac-candidate.sh {0} {1} prepare-only' -f $source,$version,$mode
+# Respect an existing main checkout even if the maintenance directory is detached.
+$checkout = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; root=$(git for-each-ref --format="%(worktreepath)" refs/heads/main); test -n "$root"; cd "$root"; test "$(git branch --show-current)" = main; test -z "$(git status --porcelain)"; '
+$prepare = $checkout + 'git fetch origin main; git merge --ff-only origin/main; git merge-base --is-ancestor {0} HEAD; if test "$(git rev-parse HEAD)" != {0}; then git switch --detach {0}; trap ''git switch main'' EXIT; fi; ANNOTATION_MAC_DISTRIBUTION={2} sh scripts/sync-mac-candidate.sh {0} {1} prepare-only' -f $source,$version,$mode
 ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost $prepare
 if ($plan.desktop -and $plan.publicMac) {
     $staged = Join-Path 'D:/Artifacts/AnnotationCapture/mac-public' $source
@@ -45,5 +47,5 @@ if ($plan.desktop -and $plan.publicMac) {
     python scripts/publish_candidate.py $version $source $staged --stage-signed-mac
     gh workflow run product-release.yml -R Rowan-memoedu/AnnotationCapture --ref main -f "source=$source"
 }
-$install = 'set -eu; cd "$HOME/Agent/Projects/AnnotationCapture"; test "$(git branch --show-current)" = main; release="$HOME/Agent/Artifacts/AnnotationCapture/release"; python3 scripts/install-mac-local.py "$release/AnnotationCapture-{0}-macos-arm64.zip" "$release/mac-local-receipt.json" {1}' -f $version,$source
+$install = $checkout + 'release="$HOME/Agent/Artifacts/AnnotationCapture/release"; python3 scripts/install-mac-local.py "$release/AnnotationCapture-{0}-macos-arm64.zip" "$release/mac-local-receipt.json" {1}' -f $version,$source
 ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes $macHost $install
