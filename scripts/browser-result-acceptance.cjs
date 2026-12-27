@@ -98,8 +98,65 @@ async function check(browser) {
     await page.close();
 }
 
+async function checkRepeatedFill(browser) {
+    const page = await browser.newPage();
+    const url = "https://www.mathacademy.com/tasks/1/topics/2/lesson";
+    await page.route(url, route => route.fulfill({contentType:"text/html",body:`<!doctype html>
+        <div id="step-current">A <input> B <input> C <input><button>Submit</button></div><main></main>
+        <script>
+        const inputs = [...document.querySelectorAll("input")];
+        const submitButton = document.querySelector("button");
+        window.graded = 0;
+        submitButton.onclick = () => window.graded++;
+        window.studentLesson = {taskId:1, topicId:2, step:{id:"current",questionWidget:{
+            submitButton, answerSubmitted:false,
+            getStudentAnswer() {
+                const values = inputs.map(i => i.value);
+                while (values.at(-1) === "") values.pop();
+                return {freeResponseAnswers:values};
+            }
+        }}};
+        </script>`}));
+    await page.goto(url);
+    await page.bringToFront();
+    const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent("serviceworker");
+    await worker.evaluate(async url => {
+        const [tab] = await chrome.tabs.query({url});
+        await chrome.scripting.executeScript({target:{tabId:tab.id},files:["check-pins.js"]});
+    },url);
+    const panel = page.locator("main");
+    await page.waitForSelector("main[data-result], main .ac-result-row",{state:"attached"});
+    assert.equal(await panel.getAttribute("data-result"), null);
+    const click = async index => {
+        await panel.evaluate(el => delete el.dataset.result);
+        const card = panel.locator(".inkResults > div");
+        await (index === undefined ? card.locator(":scope > .ac-fill-result") :
+            card.locator(".ac-result-row .ac-fill-result").nth(index)).click();
+        await page.waitForSelector("main[data-result]");
+        return panel.getAttribute("data-result");
+    };
+    const values = () => page.locator("#step-current input").evaluateAll(nodes=>nodes.map(n=>n.value));
+    assert.equal(await click(1), "filled-1");
+    assert.deepEqual(await values(), ["", "5", ""]);
+    assert.equal(await click(0), "filled-1");
+    assert.deepEqual(await values(), ["7", "5", ""]);
+    assert.equal(await click(), "filled-3");
+    assert.deepEqual(await values(), ["7", "5", "9"]);
+    await page.locator("#step-current input").first().fill("manual");
+    assert.match(await click(2), /题目或原有答案已更改/);
+    assert.deepEqual(await values(), ["manual", "5", "9"]);
+    assert.equal(await page.evaluate(()=>window.graded), 0);
+}
+
 (async()=>{
-    const {browser,dispose}=await openTestBoard({width:1040,height:680});
-    try { await check(browser);console.log("PASS structured formula rendering, copy, fill and fallback"); }
-    finally { await dispose(); }
+    const esbuild=require(require.resolve("esbuild",{paths:[require.resolve("vite")]}));
+    const probe=(await esbuild.build({entryPoints:[path.join(__dirname,"academy-pins-fixture.mjs")],
+        bundle:true,format:"iife",loader:{".svg":"text"},write:false,
+        plugins:[require("./browser-calculator.cjs")]})).outputFiles[0].contents;
+    const {browser,dispose}=await openTestBoard({width:1040,height:680},{probe});
+    try {
+        await check(browser);
+        await checkRepeatedFill(browser);
+        console.log("PASS structured rendering, copy, repeated and grouped MA fills, manual edit protection and fallback");
+    } finally { await dispose(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

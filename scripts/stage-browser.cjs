@@ -31,9 +31,7 @@ async function stage() {
 await bundle("src/renderer/annotation/whiteboardEditor.ts", "editor.js");
 await bundle("src/browser/host.js", "host.js", {
     loader: {".css":"text", ".svg":"text"},
-    plugins: [{name:"browser-calculator",setup(build) {
-        build.onResolve({filter:/^\.\/calculatorEngine$/}, () => ({path:source("src/browser/engine.js")}));
-    }}],
+    plugins: [require("./browser-calculator.cjs")],
 });
 require("./mathjax-assets.cjs")(path.join(out, "mathjax"));
 const html = read("src/renderer/whiteboard.html")
