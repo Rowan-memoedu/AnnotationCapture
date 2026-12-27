@@ -1,10 +1,9 @@
 // Use the packaged extension renderer and the exact portable result module.
-const {chromium}=require("./acceptance-chromium.cjs");
+const {openTestBoard}=require("./acceptance-whiteboard.cjs");
 const {execFileSync}=require("node:child_process");
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
-const extension=path.join(require("./artifacts.cjs"),"browser");
 
 async function check(browser) {
     const page=await browser.newPage();
@@ -100,9 +99,7 @@ async function check(browser) {
 }
 
 (async()=>{
-    const browser=await chromium.launchPersistentContext("",{headless:true,channel:"chromium",
-        executablePath:process.env.ANNOTATION_TEST_BROWSER || undefined,viewport:{width:1040,height:680},
-        args:["--disable-extensions-except="+extension,"--load-extension="+extension]});
+    const {browser,dispose}=await openTestBoard({width:1040,height:680});
     try { await check(browser);console.log("PASS structured formula rendering, copy, fill and fallback"); }
-    finally { await browser.close(); }
+    finally { await dispose(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

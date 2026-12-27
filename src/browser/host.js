@@ -422,9 +422,9 @@ async function mount() {
         section.hidden=true;dockState(false);
         clearInterval(tracking);
     }
-    async function open(next) {
+    async function open(next,linking=false) {
         if(!validLanguage(language) && !await pick()) return;
-        if(mode===next && !section.hidden) {active()?.show(true,false);permanent=false;pass(false);return;}
+        if(mode===next && !section.hidden && !linking) {active()?.show(true,false);permanent=false;pass(false);return;}
         const request=++generation;
         operation++;
         const context=Promise.all([rpc("context"),rpc("status")]);
@@ -457,8 +457,13 @@ async function mount() {
             missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent=english()?`Recover ${n} objects`:"定位 "+n+" 个未匹配对象";},
         }));
         const board=boards.get(next);
-        strip.hide();tray.hide();dockState(true);section.hidden=false;
-        views.show(next);
+        // Linking must flush and load the account's own journal, but the
+        // pointer can already be over an action on the same question.
+        const keepTools=linking && mode===next && info.guestPage===page;
+        if(!keepTools) {
+            strip.hide();tray.hide();dockState(true);section.hidden=false;
+            views.show(next);
+        }
         labels.apply(root,english());
         message("正在恢复白板…");
         try {
@@ -501,9 +506,13 @@ async function mount() {
         try {
             const info=await rpc("context");
             if(info.page!==page && mode) {
-                const previous=mode;
-                close();
-                await open(previous);
+                if(info.guestPage===page) {
+                    if(!busy) await open(mode,true);
+                } else {
+                    const previous=mode;
+                    close();
+                    await open(previous);
+                }
             }
         } catch(error) {message(error.message);}
         finally {checking=false;}

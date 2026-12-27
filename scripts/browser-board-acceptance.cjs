@@ -1,12 +1,8 @@
-const { chromium } = require("./acceptance-chromium.cjs");
+const {openTestBoard}=require("./acceptance-whiteboard.cjs");
 const assert=require("node:assert/strict");
 const path=require("node:path");
-const extension=path.join(require("./artifacts.cjs"),"browser");
 (async()=>{
-    const browser=await chromium.launchPersistentContext("",{headless:true,channel:"chromium",
-        executablePath:process.env.ANNOTATION_TEST_BROWSER || undefined,
-        viewport:{width:1440,height:890},
-        args:["--disable-extensions-except="+extension,"--load-extension="+extension]});
+    const {browser,dispose}=await openTestBoard({width:1440,height:890});
     try {
         const worker=browser.serviceWorkers()[0] || await browser.waitForEvent("serviceworker",{timeout:10000});
         assert.match(worker.url(),/gdejildelbenfhefjohighebigmnmame/);
@@ -125,6 +121,20 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
                 console.log("missed hint",await shadow(".inkEdgeTray"),await shadow('[aria-label="提交"]'),await shadow(".inkTool:hover"));
             }
             assert.ok(hint?.x>0,"hovering the icon should display its label");
+            if(canvas===paper) {
+                // Exercise a guest becoming linked while the pointer rests on
+                // Submit. Wait for the real journal switch, not a fixed delay.
+                await options.evaluate(async()=>{
+                    const {record}=await import("./board-store.mjs");
+                    chrome.runtime.onMessage.addListener(msg=>{
+                        if(msg?.scope==="whiteboard" && msg.action==="load") window.linkedLoad=true;
+                    });
+                    await record("accounts","current",()=>({accountId:"offline-fixture",source:"desktop"}));
+                });
+                await options.waitForFunction(()=>window.linkedLoad,null,{timeout:5000});
+                assert.equal((await shadow(".inkEdgeTray")).shown,true,"linking must not close the toolbar");
+                assert.ok(await shadow(".inkHoverLabel:not([hidden])"),"linking must preserve the hover label");
+            }
             assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
             if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
                 await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
@@ -270,20 +280,42 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.keyboard.press("Escape");
         await page.evaluate(()=>{
             window.scrollTo(0,0);
+            const content=document.querySelector("#stepsFrame");
+            content.id="content";
+            content.style.paddingTop="90px";
+            content.innerHTML='<div style="width:1000px"><div id="course" style="width:350px;float:left">'+
+                '<div class="sidebarFrame"><a id="courseName">Course</a></div></div>'+
+                '<div id="taskAnswersFrame" hidden></div>'+
+                '<div style="width:750px;margin-left:390px"><button id="task-1">Start</button></div>'+
+                '<div style="width:750px;margin-left:390px"><a id="task-2" href="#older">History</a></div></div>';
+            document.querySelector("#task-1").onclick=e=>{e.target.dataset.visited="true";};
             for(const [height,parent] of [[51,document.body],[46,document.getElementById("wrap")]]) {
                 const layer=document.createElement("div");
                 layer.style.cssText="position:fixed;left:0;top:0;z-index:10;width:100%;height:"+height+"px";
                 parent.prepend(layer);
             }
         });
+        const task=page.locator("#task-1");
+        const originalX=(await task.boundingBox()).x;
         const dashboard=await open("paper");
         const bounds=await dashboard.boundingBox();
         assert.equal(bounds.y,51,"navigation background must not cover the top tools");
+        assert.equal(await page.locator("#course").isVisible(),false);
+        for(const selector of ["#task-1","#task-2"]) {
+            const box=await page.locator(selector).boundingBox();
+            assert.ok(box && box.x<originalX && box.x+box.width<bounds.x,"keep current and historical tasks on the left");
+        }
+        await task.click({timeout:2500});
+        assert.equal(await task.getAttribute("data-visited"),"true");
         await page.mouse.move(bounds.x+125,bounds.y+100);
         await page.mouse.move(bounds.x+125,bounds.y+6,{steps:8});
         await page.waitForTimeout(250);
         assert.equal((await shadow(".inkEdgeTray")).shown,true);
+        await dashboard.focus();
         await page.keyboard.press("Escape");
+        await page.waitForFunction(()=>!document.querySelector("[data-ma-column]"),null,{timeout:3000});
+        assert.equal((await task.boundingBox()).x,originalX);
+        assert.equal(await page.locator("#course").isVisible(),true);
         await page.evaluate(()=>{document.body.dataset.preserved="learner";});
         // An unpacked command-line-only install disappears on runtime.reload.
         // Exercise the actual install hook on a live tab without its host.
@@ -304,5 +336,5 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await openFromDock();
         assert.deepEqual(errors,[]);
         console.log("Browser whiteboard passed: isolated frame, real pointer input, local restore, scrolling, teardown");
-    } finally {await browser.close();}
+    } finally {await dispose();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

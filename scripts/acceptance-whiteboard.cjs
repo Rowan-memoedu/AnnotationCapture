@@ -1,0 +1,29 @@
+const fs=require("node:fs");
+const os=require("node:os");
+const path=require("node:path");
+const {chromium}=require("./acceptance-chromium.cjs");
+
+// A fresh Chromium profile can still discover a real system native host.
+// Keep the production ID and built assets, but don't connect UI fixtures
+// to a learner's desktop account.
+exports.openTestBoard=async viewport=>{
+    const root=fs.realpathSync(os.tmpdir());
+    const folder=fs.mkdtempSync(path.join(root,"ac-board-"));
+    const extension=path.join(folder,"browser");
+    const cleanup=()=>{
+        if(fs.realpathSync(folder)!==folder || path.dirname(folder)!==root || !path.basename(folder).startsWith("ac-board-"))
+            throw Error("Unexpected fixture path");
+        fs.rmSync(folder,{recursive:true,maxRetries:3});
+    };
+    try {
+        fs.cpSync(path.join(require("./artifacts.cjs"),"browser"),extension,{recursive:true});
+        const file=path.join(extension,"manifest.json");
+        const manifest=JSON.parse(fs.readFileSync(file,"utf8"));
+        manifest.permissions=manifest.permissions.filter(permission=>permission!=="nativeMessaging");
+        fs.writeFileSync(file,JSON.stringify(manifest));
+        const browser=await chromium.launchPersistentContext("",{headless:true,channel:"chromium",
+            executablePath:process.env.ANNOTATION_TEST_BROWSER || undefined,viewport,
+            args:["--disable-extensions-except="+extension,"--load-extension="+extension]});
+        return {browser,dispose:async()=>{await browser.close();cleanup();}};
+    } catch(error) {cleanup();throw error;}
+};

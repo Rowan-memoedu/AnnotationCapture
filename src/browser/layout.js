@@ -78,24 +78,36 @@ export function layout(isAcademy,root,host) {
             headerSize=new ResizeObserver(measure);
             for(const el of new Set([header,...banners])) if(el) headerSize.observe(el);
         }
-        // MA's generated column IDs vary between topics. Match the column by
-        // ownership of the topic navigation, never by width or generated ID.
-        const directory=Array.from(content.children).find(column=>
-            column.querySelector(".sidebarFrame #topicName, .sidebarFrame #courseName") &&
-            !column.querySelector(".questionWidget,.exampleQuestion,[id^='step-']"));
-        const reading=Array.from(content.children).find(column=>column!==directory &&
-            column.matches(":has(.exampleQuestion),:has(.questionWidget),:has([id^='step-'])"));
-        if(!expand && available < wrap.scrollWidth) {
-            if(directory) {
-                set(directory,"display","none");
-                if(reading) {
-                    set(reading,"margin-left","0px");
-                    set(reading,"width","100%");
-                    set(reading,"max-width","100%");
+        // Each page owns its columns. In a lesson they sit directly under
+        // #content. On the dashboard both the task list and sidebar live
+        // inside ONE child of #content. Only fold a verified sibling of work.
+        const work=".questionWidget,.exampleQuestion,[id^='step-'],[id^='task-'],#taskAnswersFrame";
+        const ownsWork=el=>el.matches(work) || el.querySelector(work);
+        const sidebar=content.querySelector(".sidebarFrame #topicName, .sidebarFrame #courseName");
+        let directory=sidebar?.closest(".sidebarFrame")?.parentElement;
+        while(directory && directory!==content && !ownsWork(directory)) {
+            const row=directory.parentElement;
+            const main=Array.from(row.children).filter(el=>el!==directory && ownsWork(el));
+            if(main.length) {
+                if(row!==content) {
+                    set(row,"max-width","100%");
+                    set(row,"box-sizing","border-box");
                 }
+                if(!expand && available<wrap.scrollWidth) {
+                    set(directory,"display","none");
+                    for(const block of main) {
+                        set(block,"margin-left","0px");
+                        set(block,"max-width","100%");
+                        set(block,"box-sizing","border-box");
+                    }
+                }
+                break;
             }
+            directory=row;
+        }
+        if(!expand && available<wrap.scrollWidth) {
             for(const menu of content.querySelectorAll("#lessonMenu,#topicMenu,#stepsMenu,#tableOfContents,#lessonNavigation,#lessonOutline,#stepList,#topicNavigation,.lessonMenu,.tableOfContents,.topicMenu")) {
-                if(!menu.querySelector(".questionWidget")) set(menu,"display","none");
+                if(!ownsWork(menu)) set(menu,"display","none");
             }
         }
         if(w<760) {
