@@ -203,7 +203,15 @@ export function installWhiteboard(writeQuestion,nativePort) {
                 const result=await writeQuestion(bound,site,{answers:msg.answers,detailed:true,overwriteIds:msg.overwriteIds,until:Date.now()+5000});
                 if(result.filled) {
                     active.delete(doc);
-                    await record("receipts",op.ticket,()=>({filled:result.filled,at:Date.now()}));
+                    // Advance only through the values that the field adapter
+                    // verified. A later DOM snapshot could include a manual edit.
+                    const confirmed=new Map(result.readback.map(({id,value})=>[id,value]));
+                    const next=structuredClone(op.snapshot);
+                    for(const field of next.context.fields)
+                        if(confirmed.has(field.id)) field.current=confirmed.get(field.id);
+                    const nextIdentity=await fingerprint(next);
+                    result.nextIdentity=nextIdentity;
+                    await record("receipts",op.ticket,()=>({filled:result.filled,nextIdentity,at:Date.now()}));
                 }
                 return result;
             } finally {op.writing=false;}

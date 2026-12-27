@@ -6,7 +6,7 @@ const {chromium}=require("./acceptance-chromium.cjs");
 // A fresh Chromium profile can still discover a real system native host.
 // Keep the production ID and built assets, but don't connect UI fixtures
 // to a learner's desktop account.
-exports.openTestBoard=async (viewport,{profile="",channel="chromium",source=path.join(require("./artifacts.cjs"),"browser")}={})=>{
+exports.openTestBoard=async (viewport,{profile="",channel="chromium",probe,source=path.join(require("./artifacts.cjs"),"browser")}={})=>{
     const root=fs.realpathSync(os.tmpdir());
     const folder=fs.mkdtempSync(path.join(root,"ac-board-"));
     const extension=path.join(folder,"browser");
@@ -17,6 +17,7 @@ exports.openTestBoard=async (viewport,{profile="",channel="chromium",source=path
     };
     try {
         fs.cpSync(source,extension,{recursive:true});
+        if(probe) fs.writeFileSync(path.join(extension,"check-pins.js"),probe);
         const file=path.join(extension,"manifest.json");
         const manifest=JSON.parse(fs.readFileSync(file,"utf8"));
         manifest.permissions=manifest.permissions.filter(permission=>permission!=="nativeMessaging");

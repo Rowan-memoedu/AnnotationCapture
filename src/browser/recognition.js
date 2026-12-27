@@ -76,9 +76,13 @@ export async function pinnedAnswers(page,card,preferredId,index) {
     const answers=card.answers?(single?[card.answers[index]]:card.answers):
         await resolveCaptureResultAnswers({siteId:"math-academy",context,partial:true},
             {latex:card.text,displayParts:single?[entries[index]]:entries},{preferredId:preferredId||undefined});
-    return {ticket,answers,text:answers.map(a=>a.value).join("\n")};
+    return {ticket,answers,card,text:answers.map(a=>a.value).join("\n")};
 }
-export async function writeAnswers({ticket,answers},text,overwrite,english=false) {
+export async function writeAnswers({ticket,answers,card},text,overwrite,english=false) {
+    const accept=receipt=>{
+        if(card && receipt.nextIdentity) card.identity=receipt.nextIdentity;
+        return receipt.filled;
+    };
     const values=text===answers.map(a=>a.value).join("\n") ? answers.map(a=>a.value) : text.trim().split(/\r?\n/);
     if(values.length!==answers.length || values.some(v=>!v.trim())) throw Error("请按原顺序每空填写一行");
     const message={ticket,answers:answers.map(({id},i)=>({id,value:values[i].trim()}))};
@@ -90,10 +94,10 @@ export async function writeAnswers({ticket,answers},text,overwrite,english=false
             result=await rpc("write",{...message,overwriteIds:result.conflicts});
         }
         if(!result.filled) throw Error("请检查原题答案");
-        return result.filled;
+        return accept(result);
     } catch(error) {
         const receipt=await rpc("receipt",{ticket}).catch(()=>null);
-        if(receipt?.filled) return receipt.filled;
+        if(receipt?.filled) return accept(receipt);
         throw error;
     }
 }
