@@ -30,6 +30,8 @@ type Stroke = {
     points: PressurePoint[];
     pressure?: true;
     sensitivity?: number;
+    fill?: string;
+    shadow?: number;
 };
 type Label = {
     kind: "text";
@@ -74,6 +76,10 @@ let watch = false;
 let revision = 0;
 let pressureEnabled = true;
 let pressureSensitivity = 50;
+let styles: Record<
+    string,
+    { color?: string; fill?: string; width?: number; shadow?: number }
+> = {};
 let lassoRule: "intersect" | "contain" = "intersect";
 let preview: { content: Item[]; bounds: Bounds; at: Position } | undefined;
 // Keep original points immutable while the host scrolls or reflows. Undo entries
@@ -130,6 +136,7 @@ let selectionActions:
     | {
           submit: boolean;
           calculate: boolean;
+          copy?: boolean;
           busy: boolean;
           message?: string;
           id?: number;
@@ -278,7 +285,7 @@ color.setAttribute("aria-label", english ? "Ink color" : "笔色");
 const width = document.createElement("input");
 width.type = "range";
 width.min = "1";
-width.max = "16";
+width.max = "50";
 width.value = "3";
 width.setAttribute("aria-label", english ? "Stroke width" : "笔宽");
 tools.append(color, width);
@@ -292,6 +299,8 @@ width.addEventListener("change", () =>
     preferencesChanged({ penWidth: Number(width.value) }),
 );
 function configure(prefs: Record<string, unknown>) {
+    if (prefs.drawingStyles && typeof prefs.drawingStyles === "object")
+        styles = prefs.drawingStyles as typeof styles;
     if (
         typeof prefs.penColor === "string" &&
         /^#[0-9a-f]{6}$/i.test(prefs.penColor)
@@ -358,11 +367,17 @@ const actionCalculate = button(
     actionGroup,
 );
 const actionMessage = document.createElement("output");
+const actionCopy = button(
+    "复制到白板",
+    "Copy to whiteboard",
+    () => requestSelectionAction("copy"),
+    actionGroup,
+);
 actionMessage.setAttribute("role", "status");
 actionGroup.append(actionMessage);
 tools.append(actionGroup);
 
-function requestSelectionAction(action: "submit" | "calculate") {
+function requestSelectionAction(action: "submit" | "calculate" | "copy") {
     if (selected.size && selectionActions?.[action] && !selectionActions.busy) {
         selectionPort?.postMessage({
             selectionAction: { action, id: selectionId },
@@ -372,6 +387,8 @@ function requestSelectionAction(action: "submit" | "calculate") {
 
 function refreshSelectionActions() {
     actionGroup.hidden = !overlay || !selectionActions || !selected.size;
+    actionCopy.hidden = !selectionActions?.copy;
+    actionCopy.disabled = locked || !!selectionActions?.busy;
     actionSubmit.disabled =
         locked || !selectionActions?.submit || selectionActions.busy;
     actionCalculate.disabled =
@@ -532,8 +549,18 @@ function draw(item: Item, highlighted = false, surface = context) {
             path = itemPath(item);
             if (item !== stroke) committedPaths.set(item, path);
         }
+        surface.save();
+        if (item.shadow) {
+            surface.shadowColor = item.color;
+            surface.shadowBlur = item.shadow;
+        }
+        if (item.fill && !item.pressure) {
+            surface.fillStyle = item.fill;
+            surface.fill(path);
+        }
         if (item.pressure) surface.fill(path);
         else surface.stroke(path);
+        surface.restore();
     }
 }
 
@@ -830,7 +857,7 @@ function scaled(
     }
     return {
         ...item,
-        width: Math.max(1, Math.min(16, item.width * factor)),
+        width: Math.max(1, Math.min(50, item.width * factor)),
         points: item.points.map(([px, py, pressure]) => [
             x(px),
             y(py),
@@ -940,11 +967,14 @@ board.addEventListener("pointerdown", (event) => {
         }
     }
     if (tool === "lasso" || tool === "erase") polygon = [start];
-    else
+    else {
+        const style = tool === "pen" ? undefined : styles[tool];
         stroke = {
             kind: tool,
-            width: Number(width.value),
-            color: color.value,
+            width: style?.width ?? Number(width.value),
+            color: style?.color?.slice(0, 7) ?? color.value,
+            fill: style?.fill,
+            shadow: style?.shadow,
             points: [p],
             ...(tool === "pen" &&
                 pressureEnabled &&
@@ -953,6 +983,7 @@ board.addEventListener("pointerdown", (event) => {
                     sensitivity: pressureSensitivity,
                 }),
         };
+    }
     if (
         tool === "pen" &&
         holdShapeEnabled &&
@@ -1389,7 +1420,21 @@ async function restore(
             (item.kind !== "pen" && !Object.hasOwn(shapeTitles, item.kind)) ||
             !Number.isFinite(item.width) ||
             item.width < 1 ||
-            item.width > 16 ||
+            item.width > 50 ||
+            (item.sensitivity !== undefined &&
+                !(
+                    Number.isInteger(item.sensitivity) &&
+                    item.sensitivity >= 1 &&
+                    item.sensitivity <= 100
+                )) ||
+            (item.fill !== undefined &&
+                !/^#[\da-f]{6}([\da-f]{2})?$/i.test(item.fill)) ||
+            (item.shadow !== undefined &&
+                !(
+                    Number.isInteger(item.shadow) &&
+                    item.shadow >= 0 &&
+                    item.shadow <= 20
+                )) ||
             !Array.isArray(item.points) ||
             !item.points.length ||
             item.points.length > 6500 ||
@@ -1615,6 +1660,7 @@ function enableOverlay(port: MessagePort, referenceViewportWidth: unknown) {
             ? referenceViewportWidth - paperPadding
             : 640;
     const inkScale = sceneSize.width / Math.max(64, referenceWidth);
+    if (watch) port.postMessage({ inkScale });
     overlay = true;
     document.documentElement.dataset.overlay = "";
     tools.setAttribute("aria-label", english ? "Annotation tools" : "批注工具");

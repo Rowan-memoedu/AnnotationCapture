@@ -61,6 +61,7 @@ type StoredConfig = {
     archiveRetentionDays: number;
     diagnosticConsent?: DiagnosticConsent;
     encryptedSession?: string;
+    blockBoardLink?: boolean;
 };
 
 export class AnnotationConfig {
@@ -409,15 +410,22 @@ export class AnnotationConfig {
             throw new Error("系统凭据加密不可用，无法保存登录状态");
         this.persist({
             ...this.config,
+            blockBoardLink: false,
             encryptedSession: safeStorage
                 .encryptString(JSON.stringify(session))
                 .toString("base64"),
         });
     }
     clearSession() {
-        const next = { ...this.config };
+        const next = { ...this.config, blockBoardLink: true };
         delete next.encryptedSession;
         this.persist(next);
+    }
+    boardLinkBlocked() {
+        return !!this.config.blockBoardLink;
+    }
+    requestBoardLink() {
+        this.persist({ ...this.config, blockBoardLink: false });
     }
     private persist(next: StoredConfig) {
         mkdirSync(dirname(this.file), { recursive: true });

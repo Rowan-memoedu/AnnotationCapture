@@ -1,5 +1,6 @@
 import {selectWebAnswerFields,positionedWebAnswerField,formatWebAnswers,calculateWebAnswers} from "../main/webAnswerFormats";
 import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
+import {mathAcademyOutput} from "../main/mathAcademy";
 import {rpc} from "./editor";
 
 export async function asPng(blob) {
@@ -23,9 +24,17 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     if (!fill) {
         const calc=action==="calculate";
         if (calc && image.expression) return {text:image.expression};
-        const outputFormat=calc?"calculator":action==="readText"?"auto":"latex";
-        const value=await rpc("read",{ticket,png,options:{outputFormat,formulaMode:"shared"}});
+        const format=calc?"calculator":action==="readText"?"auto":action==="preferred"?preferences.outputFormat || "latex":
+            action==="academy"?"mathAcademy":"latex";
+        const outputFormat=format.startsWith("calculator")?"calculator":format==="mathAcademy"?"latex":format;
+        const value=await rpc("read",{ticket,png,options:{outputFormat,formulaMode:"shared",provider:preferences.ocrProvider}});
         if(!value.latex) throw Error("未识别到可用的公式");
+        if(format==="mathAcademy") {
+            try {return {text:mathAcademyOutput(value.latex)};}
+            catch {return {text:value.latex,warning:"MA 格式不兼容，已保留原始 LaTeX"};}
+        }
+        if(format==="calculatorCas" || format==="calculatorDecimal")
+            return {text:await calculate(value.latex,format==="calculatorDecimal"?preferences.calculatorDecimalPlaces??6:undefined)};
         return {text:value.latex};
     }
     const spec={context,fieldBoxes,siteId:"math-academy",partial:true};

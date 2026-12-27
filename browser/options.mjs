@@ -9,6 +9,12 @@ async function request(action,props={}) {
 const info=message=>{elem("notice").textContent=message;};
 const showError=error=>info(error.message);
 elem("version").textContent="v"+chrome.runtime.getManifest().version;
+const website=document.querySelector('a[href*="whiteboard=connect"]');
+website.onclick=async event=>{
+    event.preventDefault();
+    await chrome.storage.session.set({linkUntil:Date.now()+300000});
+    await chrome.tabs.create({url:website.href});
+};
 const site=new URL(location.href).searchParams.get("site");
 if(site && /^https?:\/\/[^/*?#@]+\/\*$/.test(site)) {
     elem("site").hidden=false;
@@ -23,12 +29,15 @@ if(site && /^https?:\/\/[^/*?#@]+\/\*$/.test(site)) {
     elem("forget").onclick=()=>request("host",{pattern:site,enabled:false}).then(()=>info("已取消常驻"),showError);
 }
 const schema=[
-    ["penColor","笔色","color","#c32631"],["penWidth","笔宽","number",3,1,16],
+    ["penColor","笔色","color","#c32631"],["penWidth","笔宽","number",3,1,50],
     ["pressureEnabled","数位笔压感","checkbox",true],["pressureSensitivity","压感灵敏度","number",50,1,100],
     ["scribbleEnabled","涂抹删除","checkbox",true],["holdShapeEnabled","停笔成形","checkbox",true],
     ["lassoRule","套索范围",{intersect:"相交",contain:"完全包含"},"intersect"],
     ["cas","符号计算","checkbox",true],["calculatorDecimalPlaces","小数位数","number",6,0,14],
     ["decimal","计算填答使用小数","checkbox",false],["overwriteWebAnswers","填写时允许替换已有答案","checkbox",false],
+    ["formulaFont","公式字体",{stix2:"STIX Two",newcm:"New Computer Modern"},"stix2"],
+    ["outputFormat","默认识别格式",{latex:"LaTeX",inlineMath:"行内公式",markdown:"Markdown 公式",mathAcademy:"Math Academy",calculator:"计算器",calculatorCas:"符号计算",calculatorDecimal:"小数",auto:"自动",text:"纯文本",markdownText:"Markdown",mermaid:"Mermaid"},"latex"],
+    ["ocrProvider","图文识别服务",{deepseek:"DeepSeek",openai:"OpenAI"},"deepseek"],
 ];
 function display(state) {
     elem("identity").textContent=(state.label||"未登录 · 可离线书写和计算")+(state.pending && state.account?" · 偏好待同步":"");
@@ -73,9 +82,20 @@ elem("invitation").onchange=async event=>{
 };
 elem("logout").onclick=()=>request("logout").then(state=>{display(state);info("已退出，暂停自动登录");},showError);
 request("status").then(display,showError);
+async function desktopStatus() {
+    const {boardDesktop}=await chrome.storage.session.get("boardDesktop");
+    if(boardDesktop && Date.now()-boardDesktop.at<65000) {
+        elem("desktop").disabled=false;
+        elem("desktop-state").textContent="已连接桌面端 "+boardDesktop.version+" · 快捷键、启动、诊断和归档目录仅保存在本机";
+    }
+}
+void desktopStatus();
+chrome.storage.onChanged.addListener(()=>void desktopStatus());
+elem("desktop").onclick=()=>request("desktop").then(()=>info("下次桌面连接时将打开设置，最长约 30 秒"),showError);
 chrome.commands.getAll().then(list=>{
     const key=list.find(c=>c.name==="annotate-page")?.shortcut;
-    elem("shortcut").textContent=key?"全界面批注 · "+key:"快捷键被占用，请在扩展快捷键页面设置，或使用扩展按钮";
+    const alternate=list.find(c=>c.name==="annotate-alternate")?.shortcut;
+    elem("shortcut").textContent=key?"全界面批注 · "+key:alternate?"Alt+W 未分配，使用备用键 "+alternate:"快捷键被占用，请在扩展快捷键页面设置，或使用扩展按钮";
 });
 
 try {

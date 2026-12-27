@@ -6,9 +6,12 @@ const root = path.resolve(__dirname, "..");
 const out = path.join(require("./artifacts.cjs"), "browser");
 const source = file => path.join(root, file);
 const read = file => fs.readFileSync(source(file), "utf8");
+for (const [file, digest] of Object.entries(require("./calculator-source.json").files)) {
+    const hash = require("node:crypto").createHash("sha256").update(fs.readFileSync(source("scripts/build-inputs/calculator/"+file))).digest("hex");
+    if(hash!==digest) throw Error("Mismatched calculator input: "+file);
+}
 
-// Only stage versioned files. Neither a developer's profile nor the working
-// directory used by an installed copy is a build input.
+// Stage only versioned files. The installed copy is never an input.
 fs.mkdirSync(out, {recursive: true});
 if (fs.realpathSync(out).toLowerCase() !== out.toLowerCase()) throw Error("Invalid browser output");
 for (const file of execFileSync("git", ["ls-files", "--cached", "-z", "--", "browser"],

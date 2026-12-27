@@ -19,7 +19,17 @@ async function gateway(path, body, token) {
 export async function recognize(path,body,accountId) {
     const session = await current();
     if (!session?.token || session.accountId!==accountId) throw Error("请在扩展设置中登录后再识别");
-    const data=await gateway(path,body,session.token);
+    let data;
+    try {data=await gateway(path,body,session.token);}
+    catch(error) {
+        if(!body.operationId || !(error instanceof TypeError || error.name==="TimeoutError")) throw error;
+        for(let i=0;i<12;i++) {
+            await new Promise(resolve=>setTimeout(resolve,1500));
+            data=await gateway("whiteboard/receipt",{operationId:body.operationId},session.token);
+            if(!data.pending) break;
+        }
+    }
+    if(data?.pending) throw Error("识别尚未结束，请等待回执");
     if ((await current())?.token!==session.token) throw Error("登录状态已改变，请重新识别");
     return data;
 }
@@ -75,4 +85,21 @@ export async function grantForPeer(accountId) {
     const session=await current();
     if(!session?.token || session.accountId!==accountId) return;
     return (await gateway("whiteboard/grant",{},session.token)).grant;
+}
+let panel=false;
+export function requestPanel() {panel=true;}
+export async function desktopSync(message) {
+    const state=await current();
+    if(message.query) {
+        const requestPanel=panel;
+        panel=false;
+        await chrome.storage.session.set({boardDesktop:{version:message.version,at:Date.now()}});
+        if(state?.token) void updatePreferences().catch(()=>{});
+        return {account:state?.accountId,blocked:state?.blocked,requestPanel};
+    }
+    if(message.grant && !state?.blocked && !state?.token)
+        await authorize({grant:message.grant,source:"desktop"});
+    if(message.request && state?.accountId===message.request)
+        return {account:state.accountId,grant:await grantForPeer(message.request)};
+    return {account:(await current())?.accountId};
 }

@@ -63,7 +63,7 @@ async function mount() {
     const target=node("select",tools);
     target.title="答题框";
     for(const item of [submit,prepare,computed,target]) item.hidden=!academy;
-    const formula=action(tools,"识别公式",()=>recognition("read"));
+    const formula=action(tools,"识别公式",()=>recognition(academy?"academy":"read"));
     if(!academy) formula.className="primary";
     action(tools,"计算",()=>recognition("calculate"));
     const transfer=action(tools,"复制到页面",copy);
@@ -72,6 +72,8 @@ async function mount() {
     const more=node("div",footer);
     more.hidden=true;more.className="actions";
     action(more,"识别文字",()=>recognition("readText"));
+    action(more,"按偏好识别",()=>recognition("preferred"));
+    action(more,"原始 LaTeX",()=>recognition("read"));
     action(more,"框选笔迹",()=>recognition("read",false,"ink"));
     const partial=action(more,"框选提交",()=>recognition("fill",true,"ink"));
     partial.hidden=!academy;
@@ -191,7 +193,7 @@ async function mount() {
             const data=await readInk({page,image,mode,action,target:target.value,preferences});
             if(now!==operation || image.revision!==await board.call("revision")) throw Error("原稿已更新，请重新识别");
             result(data.text,data.answers?{...data,page,mode,revision:image.revision}:null);
-            message((data.answers?"依次对应 "+data.answers.map(a=>a.id).join("、"):"识别完成")+" · "+Math.round(performance.now()-start)+" ms");
+            message((data.warning || (data.answers?"依次对应 "+data.answers.map(a=>a.id).join("、"):"识别完成"))+" · "+Math.round(performance.now()-start)+" ms");
             if(action==="calculate") await evaluate();
             if(direct && data.answers) await send();
         } finally {busy=false;}

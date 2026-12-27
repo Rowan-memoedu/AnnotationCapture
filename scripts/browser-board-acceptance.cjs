@@ -13,7 +13,7 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         const options=await browser.newPage();
         await options.goto("chrome-extension://gdejildelbenfhefjohighebigmnmame/options.html");
         await options.getByText("笔色",{exact:true}).waitFor({state:"attached",timeout:5000});
-        assert.equal(await options.locator("#version").innerText(),"v1.4.0");
+        assert.equal(await options.locator("#version").innerText(),"v"+require("../browser/manifest.json").version);
         await options.close();
         const page=browser.pages()[0];
         const errors=[];
@@ -21,7 +21,8 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         page.on("console",item=>{if(item.type()==="error") console.warn(item.text().slice(0,160));});
         await browser.route("https://**/*",route=>route.fulfill({contentType:"text/html",
             body:'<!doctype html><style>#wrap{width:1120px;margin:auto}p{height:180px}</style><div id="wrap"><main id="content">'+
-                Array.from({length:20},(_,i)=>'<p id="para'+i+'">Question '+i+'</p>').join("")+'</main></div>'}));
+                '<div id="random"><div class="sidebarFrame"><span id="topicName">Topic</span></div></div><div><div class="exampleQuestion">'+
+                Array.from({length:20},(_,i)=>'<p id="para'+i+'">Question '+i+'</p>').join("")+'</div></div></main></div>'}));
         await page.goto("https://www.mathacademy.com/learn");
         await page.locator("[data-annotation-board]").waitFor({state:"attached",timeout:8000});
         assert.equal(await page.locator("[data-annotation-board]").evaluate(el=>el.shadowRoot),null);
@@ -53,6 +54,7 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
             return red;
         });
         let paper=await open("paper");
+        assert.equal(await page.locator("#random").isVisible(),false,"collapse the MA directory only");
         await draw(paper);
         assert.ok(await ink(paper)>10,"paper writes");
         await page.reload();
@@ -61,6 +63,7 @@ const extension=path.join(require("./artifacts.cjs"),"browser");
         await page.waitForTimeout(140);
         assert.ok(await ink(paper)>10,"paper restored");
         const layer=await open("page");
+        assert.equal(await page.locator("#random").isVisible(),true,"restore directory on page annotation");
         assert.equal(await layer.evaluate(n=>n.width),2880);
         await draw(layer);
         assert.ok(await ink(layer)>10,"overlay writes");

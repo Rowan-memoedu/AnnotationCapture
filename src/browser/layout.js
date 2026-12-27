@@ -31,7 +31,22 @@ export function layout(isAcademy,root,host) {
         const content=document.querySelector("#content");
         if(!content || !wrap || w<900) return;
         const available=w-width-12;
+        // MA's generated column IDs vary between topics. Match the column by
+        // ownership of the topic navigation, never by width or generated ID.
+        const directory=Array.from(content.children).find(column=>
+            column.querySelector(".sidebarFrame #topicName, .sidebarFrame #courseName") &&
+            !column.querySelector(".questionWidget,.exampleQuestion,[id^='step-']"));
+        const reading=Array.from(content.children).find(column=>column!==directory &&
+            column.matches(":has(.exampleQuestion),:has(.questionWidget),:has([id^='step-'])"));
         if(!expand && available < wrap.scrollWidth) {
+            if(directory) {
+                set(directory,"display","none");
+                if(reading) {
+                    set(reading,"margin-left","0px");
+                    set(reading,"width","100%");
+                    set(reading,"max-width","100%");
+                }
+            }
             for(const menu of content.querySelectorAll("#lessonMenu,#topicMenu,#stepsMenu,#tableOfContents,#lessonNavigation,#lessonOutline,#stepList,#topicNavigation,.lessonMenu,.tableOfContents,.topicMenu")) {
                 if(!menu.querySelector(".questionWidget")) set(menu,"display","none");
             }

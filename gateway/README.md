@@ -1,5 +1,11 @@
 # 邀请码与统一识别服务
 
+## 白板身份与偏好
+
+管理机沿用 GraspMemoEdu 现有的 `/etc/graspmemoedu/whiteboard-formula.env` 和 `GRASPMEMOEDU_WHITEBOARD_FORMULA_TOKEN`。只允许网站后端带有效服务身份经回环入口调用 `/whiteboard/internal/`。反向代理拒绝公开访问内部路径。先部署网关，再启用网站账号关联。未配置时原邀请码与本机白板仍可使用。
+
+网站的稳定身份摘要与批注账号一对一关联。关联创建、失效与重新启用按代次处理。客户端通过 `/whiteboard/grant` 和 `/whiteboard/claim` 交换 45 秒单次授权，各端会话独立。退出只撤销当前会话。停用和撤销全部会话使待领取授权同时失效。`/whiteboard/settings` 只接受白板偏好字段。识别操作编号的回执仅短暂保存在内存，按已认证账号隔离，不保存原图。
+
 客户端只持有个人会话。上游 API 密钥保存在独立网关的环境文件中，不编入客户端、源码或 Release。网关使用 Python 3.12 标准库，监听回环端口 18879，由现有 HTTPS 反向代理提供独立前缀 `/annotationcapture/api/`。
 
 网关运行于专用系统用户和独立 systemd 服务；SQLite 只保存邀请码与会话的 SHA-256、用户状态及每日调用计数。原始邀请码创建后只输出一次；请求图像和上游响应不落盘。数据、配置和服务均与同机其他应用分开。

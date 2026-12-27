@@ -1,7 +1,7 @@
 import {graspRoot, openPageAnnotation} from "./grasp-annotation.js";
 import {siteAdapter, siteMatches} from "./sites.mjs";
 import {fingerprint,mergeDraft,record} from "./board-store.mjs";
-import {current,settings,updatePreferences,authorize,signOut,recognize} from "./board-account.mjs";
+import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
 
 const hostFile = "host.js";
 function checkedTab(sender) {
@@ -66,9 +66,24 @@ export async function openBoard(tab,mode) {
 }
 const active=new Map();
 export function installWhiteboard(writeQuestion,nativePort) {
+    chrome.runtime.onMessageExternal.addListener((message,sender,respond)=>{
+        if(sender.frameId!==0 || !sender.url?.startsWith(graspRoot) || sender.tab?.incognito ||
+           message?.board!==1) return;
+        (async()=>{
+            const session=await current();
+            const {linkUntil}=await chrome.storage.session.get("linkUntil");
+            const explicit=linkUntil>Date.now() && new URL(sender.url).searchParams.get("whiteboard")==="connect";
+            if(message.probe) return {connect:explicit || !session?.blocked && !session?.token};
+            if(!/^[a-zA-Z0-9_-]{43}$/.test(message.grant)) return {linked:false};
+            if(explicit) await chrome.storage.session.remove("linkUntil");
+            if(!explicit && (session?.token || session?.blocked)) return {linked:false};
+            return {linked:!!(await authorize({grant:message.grant,source:"website"},explicit)).account};
+        })().then(respond,()=>respond({linked:false}));
+        return true;
+    });
     chrome.action.onClicked.addListener(tab=>openBoard(tab,"paper"));
     chrome.commands.onCommand.addListener(async(name,tab)=>{
-        if(name==="annotate-page") await openBoard(tab || (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0],"page");
+        if(name==="annotate-page" || name==="annotate-alternate") await openBoard(tab || (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0],"page");
     });
     chrome.runtime.onInstalled.addListener(async()=>{
         const registered=await chrome.scripting.getRegisteredContentScripts();
@@ -83,6 +98,7 @@ export function installWhiteboard(writeQuestion,nativePort) {
     async function handle(msg,sender) {
         const options=sender.url?.split("?")[0]===chrome.runtime.getURL("options.html");
         if(options) {
+            if(msg.action==="desktop" && nativePort()) return requestPanel();
             if(msg.action==="login") return authorize({inviteCode:msg.code,source:"invite"},true);
             if(msg.action==="logout") return signOut();
             if(msg.action==="host") return configureHost(msg.pattern,msg.enabled);
@@ -91,8 +107,6 @@ export function installWhiteboard(writeQuestion,nativePort) {
             throw Error("不支持的设置操作");
         }
         checkedTab(sender);
-        if(msg.action==="website" && sender.url?.startsWith(graspRoot))
-            return authorize({grant:msg.grant,source:"website"},msg.explicit===true);
         if(msg.action==="options"){
             const pattern=new URL(sender.url).origin+"/*";
             const params=siteAdapter(sender.url)?"":"?site="+encodeURIComponent(pattern);

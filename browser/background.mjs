@@ -2,6 +2,7 @@ import { graspRoot, openPageAnnotation } from "./grasp-annotation.js";
 import { siteAdapter, siteMatches } from "./sites.mjs";
 import "./math-academy/task-path.js";
 import { installWhiteboard } from "./whiteboard-worker.mjs";
+import { desktopSync } from "./board-account.mjs";
 
 let port;
 if (chrome.action) installWhiteboard(writeQuestion, () => port);
@@ -85,6 +86,8 @@ async function prepareQuestion(current, win, tab, site, stillCurrent) {
 }
 
 async function execute(channel, message) {
+    if (message.action === "whiteboardState" && channel === port)
+        return desktopSync(message);
     if (message.action === "question" || message.action === "receipt") {
         const current = binding;
         if (!current || message.token !== current.token) throw Error("原题绑定已改变，请重新进入批注");
