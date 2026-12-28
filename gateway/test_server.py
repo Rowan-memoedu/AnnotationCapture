@@ -339,13 +339,18 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(self.request("/recognize", payload, token), (504, {"error":"provider_timeout"}))
             self.assertEqual(send.call_count, 2)
 
-    def test_unreadable_selection_and_invalid_request_do_not_retry(self):
+    def test_unreadable_selection_is_rechecked_once_but_invalid_request_is_not(self):
         token = self.login()
         payload = {"png": png(), "formulaMode": "shared", "multipleFormulas": True}
         with patch.object(self.provider, "_formula_completion", return_value='{"formulas":[]}') as send:
             self.assertEqual(self.request("/recognize", payload, token)[0], 400)
+            self.assertEqual(send.call_count, 2)
             self.assertEqual(self.request("/recognize", {**payload, "png": "invalid"}, token)[0], 400)
-            send.assert_called_once()
+            self.assertEqual(send.call_count, 2)
+        with patch.object(self.provider, "_formula_completion", side_effect=[
+                '{"formulas":[]}', '{"formulas":[{"latex":"B"}]}']) as send:
+            self.assertEqual(self.request("/recognize", payload, token)[1]["formulas"], ["B"])
+            self.assertEqual(send.call_count, 2)
 
     def test_question_context_is_visible_while_reading_and_direct_answers_are_preserved(self):
         token = self.login()
@@ -794,6 +799,39 @@ class GatewayTests(unittest.TestCase):
         for ink in ("A+B", "C", "B=2"):
             self.upstream.replies = map(json.dumps, (handwritten(ink), mapped({"s1": "a"})))
             self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+    def test_enclosed_option_label_is_preserved_without_computing_the_question(self):
+        token = self.login()
+        context = {"question": "Select the shape. [[s1]]",
+                   "fields": [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}]}
+        payload = {"context": context, "png": png()}
+        for ink in ("(B)", "[B]", "<B>", "⟨B⟩", r"\langle B\rangle",
+                    r"\left\langle B\right\rangle", r"\boxed{B}"):
+            reading = handwritten(ink, in_blanks={"s1": ink}, candidates=[{"text": ink, "rows": [["B"]]}])
+            self.upstream.content = json.dumps(reading)
+            with self.subTest(ink=ink):
+                self.assertEqual(self.request("/answer-fields", payload, token),
+                                 (200, {"status": "ready", "answers": [{"id": "s1", "value": "b"}]}))
+        self.assertEqual(len(self.upstream.requests), 7)
+        for ink in ("(B+C)", "(B=3)", "<B>C", "(B]"):
+            self.upstream.replies = map(json.dumps, (handwritten(ink), mapped({"s1": "b"})))
+            with self.subTest(ink=ink):
+                self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+    def test_empty_radio_reading_reviews_ink_without_the_question(self):
+        token = self.login()
+        context = {"question": "Private question. [[s1]]",
+                   "fields": [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b"]}]}
+        payload = {"context": context, "png": png()}
+        for answer in ("(A)", "", "A+B", "C"):
+            self.upstream.replies = map(json.dumps, (handwritten(), {"option": answer}))
+            state = self.request("/answer-fields", payload, token)[1]
+            self.assertEqual(state["status"], "ready" if answer == "(A)" else "clarify")
+            if answer == "(A)":
+                self.assertEqual(state["answers"], [{"id": "s1", "value": "a"}])
+            request = self.upstream.requests[-1]["body"]["messages"][1]["content"]
+            self.assertEqual(json.loads(request[0]["text"]), {"options": ["a", "b"]})
+            self.assertEqual(request[1]["image_url"]["url"], payload["png"])
 
     def test_intermediate_work_without_a_selected_option_stays_unfilled(self):
         token = self.login()
