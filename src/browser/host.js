@@ -472,8 +472,6 @@ async function mount() {
             mode=next;page=info.page;
             formats.hidden=footer.hidden=panel.hidden=true;binding=undefined;permanent=passing=false;
             for(const item of boards.values()) item.show(item===board,false);
-            if(!document.hidden) await board.call("present");
-            if(generation!==request) return;
             pointer.hidden=next!=="page";
             side.hidden=next==="page";lost.hidden=true;
             paper.setAttribute("aria-pressed",String(mode==="paper"));
@@ -496,6 +494,13 @@ async function mount() {
                 message(error.message);
             }
             throw error;
+        }
+        // A compositor or presentation failure cannot undo a restored scene.
+        // Keep the board and its journal available and report that failure in
+        // the active pane, even if the iframe's message port stalls.
+        if(generation===request && !document.hidden) {
+            try {await board.call("present");}
+            catch(error) {if(generation===request && mode===next && !busy) message(error.message);}
         }
     }
     async function check() {

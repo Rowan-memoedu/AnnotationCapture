@@ -2025,22 +2025,10 @@ function connect(event: MessageEvent) {
             else if (command === "typeset")
                 result = await typesetPreview(value);
             else if (command === "present") {
-                // requestAnimationFrame is suspended in a background tab. A
-                // visibility change must not invalidate the restored scene.
-                if (!document.hidden)
-                    await new Promise<void>((resolve) => {
-                        function done() {
-                            document.removeEventListener(
-                                "visibilitychange",
-                                done,
-                            );
-                            resolve();
-                        }
-                        document.addEventListener("visibilitychange", done);
-                        requestAnimationFrame(() =>
-                            requestAnimationFrame(done),
-                        );
-                    });
+                // The scene is already restored. A visible iframe can still
+                // be denied animation frames by the compositor, particularly
+                // while changing a viewport. Paint synchronously and leave
+                // the next display frame to the normal renderer.
                 sizePaper();
                 paint();
             } else if (command === "place") await restore(value, true);
