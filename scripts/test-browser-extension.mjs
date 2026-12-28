@@ -7,10 +7,21 @@ import { setImmediate } from "node:timers/promises";
 import { academyQuestion } from "../browser/math-academy/question.mjs";
 import { siteAdapter, siteMatches } from "../browser/sites.mjs";
 import { mergeDraft } from "../browser/board-store.mjs";
+import { documentAddress } from "../browser/whiteboard-worker.mjs";
 
 const manifest = JSON.parse(
     readFileSync(new URL("../browser/manifest.json", import.meta.url)),
 );
+
+test("empty fragments preserve document identity without loosening meaningful routes", () => {
+    const page="https://www.mathacademy.com/tasks/1/diagnostics/2/analysis";
+    assert.equal(documentAddress(page+"#"),page);
+    assert.equal(documentAddress(page),page);
+    assert.notEqual(documentAddress(page+"#question"),documentAddress(page));
+    assert.equal(documentAddress(page+"#question#"),page+"#question#");
+    assert.notEqual(documentAddress(page+"?attempt=2#"),documentAddress(page));
+    assert.equal(documentAddress(undefined),undefined);
+});
 
 test("revision guarded local autosave never overwrites a newer tab or an unknown scene", () => {
     const first = mergeDraft(undefined,{expected:0, keys:["a"],added:[{key:"a",item:{kind:"pen"}}]});

@@ -19,10 +19,16 @@ function checkedTab(sender) {
         throw Error("请在普通网页中开启白板");
     return {tabId:sender.tab.id,documentIds:[sender.documentId]};
 }
+// Chrome's MessageSender URL may omit a trailing empty fragment even when
+// the live tab and document URL retain it. Keep all meaningful fragments.
+export function documentAddress(value) {
+    return typeof value==="string" && value.endsWith("#") && new URL(value).hash===""
+        ? value.slice(0,-1) : value;
+}
 async function foreground(sender) {
     const tab=await chrome.tabs.get(sender.tab.id);
     const win=await chrome.windows.getLastFocused();
-    if(!tab.active || !win.focused || tab.windowId!==win.id || tab.url!==sender.url)
+    if(!tab.active || !win.focused || tab.windowId!==win.id || documentAddress(tab.url)!==documentAddress(sender.url))
         throw Error("请返回原标签页重新操作");
     return tab;
 }
@@ -40,7 +46,7 @@ async function context(sender) {
     const identity = siteAdapter(sender.url)?await question(sender,true):{};
     const {submitted,root,...stable}=identity;
     const account=await current();
-    const key=id=>fingerprint([sender.url,stable,id,sender.tab.incognito]);
+    const key=id=>fingerprint([documentAddress(sender.url),stable,id,sender.tab.incognito]);
     const page=await key(account?.accountId);
     // Identify a late automatic link without exposing the account or weakening
     // the separate draft keys. A task change must still close the old board.
