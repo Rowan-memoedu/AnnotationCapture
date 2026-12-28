@@ -28,6 +28,8 @@ MA 多空题可以在同一张贴片上任意顺序逐行填入，也可以先�
 
 扩展页面与第三方网站隔离。独立编辑器使用 MessageChannel 和每帧随机票据。笔迹在扩展私有 IndexedDB 中按页面、题目和身份保存，切换标签页会使待填写操作失效。全界面批注通过唯一的内容块定位，重复文本无法消歧时保留原稿。按住空格临时操作网页。套索选区可在白板和页面间复制，单击放置，Esc 取消。
 
+白板恢复完成后独立确认当前画布的绘制状态。窄屏、窗口遮挡或浏览器暂时停止动画帧时，编辑器仍可同步描画已恢复笔迹。若绘制回执超时，保留已恢复的画板和原稿，在当前画板通报异常。
+
 识别服务使用限白板用途的账号，普通网页仅提供识别、复制和本机计算。MA 的「提交」只填写和逐项回读，判题仍须显式操作原站。用户明确框选网页时才按需采集可见区，裁剪后仅发送选区。扩展不读取网站学习凭据。登录网站时走一次性授权，退出后暂停自动关联。偏好经白名单传输，笔迹、设备目录和诊断授权不参加同步。
 
 本地回归先执行 `node scripts/stage-browser.cjs`，再执行 `node scripts/browser-board-acceptance.cjs` 和 `node scripts/browser-result-acceptance.cjs`。前者覆盖入口、手写和恢复，后者验证独立打包的 MathJax、逐项复制、填写、部分计算和排版失败。两者需 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。

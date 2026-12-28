@@ -339,6 +339,60 @@ const path=require("node:path");
         assert.equal((await visibleQuestion()).y,86);
         paper=await open("paper");
         assert.deepEqual(await visibleQuestion(),{y:86,native:true,width:515});
+        // A narrow assessment uses a fixed bottom paper pane. A real tap on
+        // its top handle must reveal controls without activating a tool at
+        // the same position when the tray appears.
+        const narrowBox=await paper.boundingBox();
+        await page.mouse.move(narrowBox.x+150,narrowBox.y+100);
+        await page.waitForTimeout(240);
+        assert.equal((await shadow(".inkEdgeTray")).shown,false);
+        await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+        try {
+            const tab=await shadow('.inkEdgeTab[data-edge=top]');
+            await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:tab.x-7,y:narrowBox.y+10}]});
+            await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+            await page.waitForTimeout(260);
+            assert.equal((await shadow("section")).hidden,false,"narrow touch handle must not close the board");
+            assert.equal((await shadow(".inkEdgeTray")).shown,true,"narrow touch handle reveals the toolbar");
+        } finally {
+            await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+        }
+        // A visible cross-origin editor can stop receiving animation frames
+        // during viewport emulation or compositor occlusion. Its message port
+        // remains responsive. Restoring the board must not depend on a frame.
+        await draw(paper);
+        const beforeStall=await ink(paper);
+        assert.ok(beforeStall>0);
+        const narrowFrame=await (await paper.elementHandle()).ownerFrame();
+        await open("page");
+        await narrowFrame.evaluate(()=>{
+            const original=window.requestAnimationFrame.bind(window);
+            const cancel=window.cancelAnimationFrame.bind(window);
+            const pending=new Map();
+            let id=0;
+            window.requestAnimationFrame=callback=>{
+                const key=--id;
+                pending.set(key,callback);
+                return key;
+            };
+            window.cancelAnimationFrame=key=>key<0?pending.delete(key):cancel(key);
+            window.__resumeEditorFrames=()=>{
+                window.requestAnimationFrame=original;
+                window.cancelAnimationFrame=cancel;
+                for(const callback of pending.values()) original(callback);
+                pending.clear();
+            };
+        });
+        try {
+            paper=await open("paper");
+            assert.equal(await narrowFrame.evaluate(()=>document.hidden),false);
+            await page.waitForTimeout(10500);
+            assert.equal((await shadow("section")).hidden,false,"a stalled compositor must not close the restored board");
+            assert.deepEqual(await visibleQuestion(),{y:86,native:true,width:515});
+            assert.equal(await ink(paper),beforeStall,"the restored ink is painted even without animation frames");
+        } finally {
+            await narrowFrame.evaluate(()=>window.__resumeEditorFrames()).catch(()=>{});
+        }
         await page.setViewportSize({width:1440,height:890});
         await page.locator("[data-ma-column]").waitFor({state:"attached",timeout:3000});
         await open("page");
