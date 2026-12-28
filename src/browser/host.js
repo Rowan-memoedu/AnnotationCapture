@@ -2,7 +2,7 @@ import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mj
 import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
-import {toolStrip,toolIcon,submitTools,formatChooser,resultRack,resultPreview} from "./tool-strip";
+import {toolStrip,actionFlyout,decimalPlaces,toolIcon,submitTools,formatChooser,resultRack,resultPreview} from "./tool-strip";
 import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
@@ -76,8 +76,7 @@ async function mount() {
     }
     let dock, dockButton;
     const attach=Symbol.for("annotation.whiteboard.academyAttach");
-    const glyphs={"区域选择":"rect_select","识别填答":"scan","计算填答":"formula","框选网页识别":"screen",
-        "计算":"formula","按偏好识别":"ocr","目录":"file","换侧":"size","输入原式":"text","设置":"setting",
+    const glyphs={"目录":"file","换侧":"size","输入原式":"text","设置":"setting",
         "导出原稿":"save","白板语言":"translate","复制":"copy","贴在屏幕上":"ding","写回":"paste","收起":"down"};
     const launch=action(root,"白板",()=>open("paper"));
     launch.className="launch";
@@ -139,24 +138,21 @@ async function mount() {
         strip.extend(trigger,pane,click);
         return pane;
     }
-    const prepare=shelf(submit);
-    const submitOption=(item,run)=>{
-        const button=action(prepare,item[1],run);
-        toolIcon(button,item[0]);
-    };
-    submitOption(submitTools.region,()=>chooseFormat("ink",true));
-    submitOption(submitTools.decimal,()=>recognition("computeFill",true,null,"calculatorDecimal"));
-    submitOption(submitTools.settings,()=>rpc("options"));
-    const target=node("select",prepare);
-    target.title="答题框";
-    target.setAttribute("aria-label","答题框");
-    action(prepare,"识别填答",()=>recognition("fill"));
-    action(prepare,"计算填答",()=>recognition("computeFill"));
-    const reads=shelf(formula);
-    action(reads,"区域选择",()=>chooseFormat("ink"));
-    action(reads,"框选网页识别",()=>chooseFormat("screen"),"仅上传手动选择的屏幕区域，需要通过扩展按钮授权当前标签页");
-    action(reads,"计算",()=>recognition("calculate"));
-    action(reads,"按偏好识别",()=>recognition("preferred"));
+    const common={local:(zh,en)=>labels.local(zh,en,english()),preferences:()=>preferences,save:setPreferences,report:message};
+    const prepare=actionFlyout(strip,submit,{...common,region:()=>chooseFormat("ink",true),
+        decimal:()=>recognition("computeFill",true,null,"calculatorDecimal")});
+    const target=document.createElement("select");
+    target.setAttribute("aria-label",tr("答题框"));
+    const field=prepare.option(["position","答题框"],"Answer field",tr("答题框"),target);
+    target.onchange=()=>field.setAttribute("aria-pressed",String(!!target.value));
+    prepare.add(["scan","识别填答"],"Review answers",()=>recognition("fill"));
+    prepare.add(["formula","计算填答"],"Calculate and fill",()=>recognition("computeFill"));
+    const reads=actionFlyout(strip,formula,{...common,region:()=>chooseFormat("ink"),
+        decimal:()=>recognition("preferred",false,null,"calculatorDecimal")});
+    const screen=reads.add(["screen","框选网页识别"],"Read screen region",()=>chooseFormat("screen"));
+    screen.title=tr("仅上传手动选择的屏幕区域，需要通过扩展按钮授权当前标签页");
+    reads.add(["formula","计算"],"Calculate",()=>recognition("calculate"));
+    reads.add(["ocr","按偏好识别"],"Use default format",()=>recognition("preferred"));
     const more=shelf(extra,true);
     const side=action(more,academy?"目录":"换侧",()=>side.setAttribute("aria-pressed",String(views.toggle())));
     action(more,"输入原式",()=>{strip.hide();result("",null);editor.focus();});
@@ -221,7 +217,7 @@ async function mount() {
     action(panel,"写回",()=>active().call("insert",editor.value));
     action(panel,"精确值",()=>evaluate());
     const decimals=node("input",panel);
-    decimals.type="number";decimals.min="0";decimals.max="14";decimals.value="6";decimals.title="小数位数";
+    decimals.type="number";decimals.min="0";decimals.max="14";decimals.value=String(decimalPlaces(preferences));decimals.title="小数位数";
     decimals.onchange=()=>setPreferences({calculatorDecimalPlaces:precision()}).catch(error=>message(error.message));
     action(panel,"小数",()=>evaluate(precision()));
     action(panel,"收起",returnToInk);
@@ -282,6 +278,7 @@ async function mount() {
     }
     function setPreferences(patch) {
         Object.assign(preferences,patch);
+        if("calculatorDecimalPlaces" in patch) decimals.value=String(decimalPlaces(preferences));
         for(const board of boards.values()) board.call("preferences",patch).catch(error=>message(error.message));
         return rpc("preferences",{patch});
     }
@@ -448,9 +445,11 @@ async function mount() {
                 const count=await rpc("targets").catch(()=>0);
                 for(let i=1;i<=count;i++) target.add(new Option(english()?"Field "+i:"第 "+i+" 空","s"+i));
             }
+            field.hidden=target.length<2;
+            target.onchange();
         }
         preferences=settings.preferences||{};
-        decimals.value=String(preferences.calculatorDecimalPlaces??6);
+        decimals.value=String(decimalPlaces(preferences));
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
             message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>chooseFormat(),
             preferences:patch=>setPreferences(patch).catch(error=>message(error.message)),

@@ -273,7 +273,52 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
     overflow: auto;
     overscroll-behavior: contain;
 }
-.inkEdgeTray[data-edge=top] > :is(.inkShelf,.inkDetail) {
+.inkEdgeTray[data-edge=top]:has(> .inkFlyout:not([hidden])) { overflow: visible; }
+.inkEdgeTray[data-edge=top] > .inkFlyout {
+    position: absolute;
+    z-index: 2;
+    width: max-content;
+    max-width: var(--ink-limit);
+    box-sizing: border-box;
+    gap: 3px;
+    padding: 5px;
+    border: 1px solid #1e476428;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 2px 4px #18334d0a, 0 6px 20px #18334d1f;
+}
+/* Bridge the gap so crossing slowly with a pen never dismisses the popover. */
+.inkFlyout::before {
+    content: "";
+    position: absolute;
+    inset: -10px 0 auto;
+    height: 11px;
+}
+.inkFlyout::after {
+    content: "";
+    position: absolute;
+    left: var(--ink-tip);
+    top: -5px;
+    width: 8px;
+    height: 8px;
+    background: white;
+    border: solid #1e476428;
+    border-width: 1px 0 0 1px;
+    transform: translateX(-50%) rotate(45deg);
+}
+.inkFlyout .inkOption {
+    order: 1;
+    display: flex;
+    flex-basis: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border-top: 1px solid #dbe6ed;
+    margin-top: 2px;
+    padding-top: 5px;
+}
+.inkFlyout .inkOption input { width: 4.8em; box-sizing: border-box; }
+.inkEdgeTray[data-edge=top] > :is(.inkShelf:not(.inkFlyout),.inkDetail) {
     width: min(390px, var(--board-available, calc(100vw - 34px)));
     max-width: 100%;
     box-sizing: border-box;

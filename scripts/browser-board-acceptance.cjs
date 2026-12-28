@@ -79,6 +79,7 @@ const path=require("node:path");
                 if(!node) return null;
                 const rect=node.getBoundingClientRect();
                 return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,shown:node.hasAttribute("data-revealed"),
+                    width:rect.width,height:rect.height,text:node.textContent,
                     hidden:node.hidden,count:node.options?.length,disabled:node.disabled,value:node.value};
             },args:[selector]});
             return result;
@@ -102,6 +103,19 @@ const path=require("node:path");
             await page.mouse.move(b.x+100,b.y+5,{steps:7});
             await page.waitForTimeout(200);
             assert.equal((await shadow(".inkEdgeTray")).shown,true);
+            const initial=await shadow("header");
+            const shown=".inkFlyout:not([hidden])";
+            const checkFlyout=async label=>{
+                const bar=await shadow("header"), box=await shadow(shown);
+                assert.deepEqual(bar,initial,"opening actions cannot move the header");
+                assert.ok(box && box.y-box.height/2>bar.y+bar.height/2,"detached popover");
+                assert.ok(box.x-box.width/2>=b.x && box.x+box.width/2<=b.x+b.width);
+                for(const name of ["区域选择","保留小数","设置"]) {
+                    const option=await shadow(shown+' [aria-label="'+name+'"]');
+                    assert.ok(option?.width>0 && option.text==="" && !option.disabled,label+" · "+name);
+                }
+                assert.equal((await shadow(shown+" :is(select,input)"))?.width || 0,0);
+            };
             await touch("提交");
             assert.equal(await worker.evaluate(async()=>{
                 const [tab]=await chrome.tabs.query({url:"https://www.mathacademy.com/*"});
@@ -135,9 +149,32 @@ const path=require("node:path");
                 assert.equal((await shadow(".inkEdgeTray")).shown,true,"linking must not close the toolbar");
                 assert.ok(await shadow(".inkHoverLabel:not([hidden])"),"linking must preserve the hover label");
             }
-            assert.equal((await shadow('[aria-label="区域选择"]')).x>0,true);
+            await checkFlyout("提交");
             if(process.env.ANNOTATION_EVIDENCE && canvas===paper)
                 await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,"submit.png")});
+            const option=async (name,click=false)=>{
+                const item=await shadow(shown+' [aria-label="'+name+'"]');
+                await page.mouse.move(item.x,item.y,{steps:12});
+                if(click) await page.mouse.click(item.x,item.y);
+                await page.waitForTimeout(160);
+            };
+            await option("设置",true);
+            const places=shown+' input[type=number]';
+            assert.ok((await shadow(places)).width>0,"settings stay in the popover");
+            await page.keyboard.press("ControlOrMeta+a");
+            await page.keyboard.type("0");
+            await page.keyboard.press("Enter");
+            await touch("识别");
+            await checkFlyout("识别");
+            await option("设置",true);
+            assert.equal((await shadow(places)).value,"0","one precision for both commands, including zero");
+            await page.keyboard.press("Escape");
+            assert.equal(await shadow(shown),null);
+            await page.keyboard.press("ArrowDown");
+            await checkFlyout("识别");
+            await option("区域选择",true);
+            assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
+            await page.keyboard.press("Escape");
             await page.mouse.move(b.x+b.width/2,b.y+300,{steps:12});
             await page.waitForTimeout(410);
             assert.equal((await shadow(".inkEdgeTray")).shown,false,"return from the shelf into the canvas");

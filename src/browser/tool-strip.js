@@ -8,6 +8,101 @@ export {recognitionCard, recognitionRequest, resultPreview} from "./result-card"
 export {submitTools};
 import {captureResultSlot} from "../renderer/annotation/captureResult";
 
+// The same local capture icons and commands serve both browser hosts.
+// Keep the popover inside the tray for focus, Escape and pointer ownership,
+// but out of layout so a hover cannot move the primary click target.
+export function actionFlyout(strip, trigger, {local, preferences, save, report, region, decimal}) {
+    const root=trigger.closest(".inkEdgeTray");
+    const pane=document.createElement("div");
+    pane.className="inkFlyout";
+    root.append(pane);
+    const position=()=>{
+        const bar=root.getBoundingClientRect(), box=trigger.getBoundingClientRect();
+        const bounds=root.parentElement.getBoundingClientRect();
+        const center=box.left+box.width/2;
+        pane.style.setProperty("--ink-limit",Math.max(0,bounds.width-16)+"px");
+        const width=pane.offsetWidth;
+        const left=Math.max(bounds.left+8,Math.min(center-width/2,bounds.right-width-8));
+        pane.style.left=left-bar.left-root.clientLeft+"px";
+        pane.style.top=trigger.parentElement.getBoundingClientRect().bottom-bar.top+13+"px";
+        pane.style.setProperty("--ink-tip",center-left-pane.clientLeft+"px");
+    };
+    strip.extend(trigger,pane,false,()=>{
+        position();
+        const observer=new ResizeObserver(position);
+        for(const item of [pane,root,root.parentElement]) observer.observe(item);
+        return ()=>{
+            observer.disconnect();
+            for(const row of pane.querySelectorAll(".inkOption")) row.hidden=true;
+            for(const button of pane.querySelectorAll("[aria-expanded]")) button.setAttribute("aria-expanded","false");
+        };
+    });
+    const add=([icon,zh],en,run)=>{
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=local(zh,en);
+        toolIcon(button,icon);
+        pane.append(button);
+        button.addEventListener("click",async event=>{
+            if(!event.isTrusted || trigger.disabled || trigger.hidden) return;
+            try {await run();}
+            catch(error) {report(error.message);}
+        });
+        return button;
+    };
+    function option(item,en,label,control,init) {
+        const row=document.createElement("label");
+        row.className="inkOption";
+        row.hidden=true;
+        row.append(label,control);
+        const button=add(item,en,()=>{
+            const open=row.hidden;
+            for(const other of pane.querySelectorAll(".inkOption")) other.hidden=true;
+            for(const b of pane.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded","false");
+            if(!open) return;
+            init?.();
+            row.hidden=false;
+            button.setAttribute("aria-expanded","true");
+            control.focus({preventScroll:true});
+            if(control.type==="number") control.select();
+        });
+        button.setAttribute("aria-expanded","false");
+        pane.append(row);
+        return button;
+    }
+    const area=add(submitTools.region,"Select region",region);
+    const round=add(submitTools.decimal,"Keep decimals",decimal);
+    const input=document.createElement("input");
+    input.type="number";
+    input.min="0";
+    input.max="14";
+    input.required=true;
+    const reset=()=>{input.value=String(decimalPlaces(preferences()));};
+    const settings=option(submitTools.settings,"Settings",local("小数位数","Decimal places"),input,reset);
+    input.addEventListener("change",async()=>{
+        if(!input.validity.valid) {
+            reset();
+            report(local("小数位数应在 0–14 之间","Choose 0–14 decimal places"));
+            return;
+        }
+        try {await save({calculatorDecimalPlaces:input.valueAsNumber});}
+        catch(error) {reset();report(error.message);}
+    });
+    input.addEventListener("keydown",e=>{
+        if(e.isComposing) return;
+        if(e.key==="Escape") reset();
+        if(e.key==="Enter") {
+            e.preventDefault();
+            settings.focus({preventScroll:true});
+        }
+    });
+    return {pane,area,round,settings,add,option};
+}
+
+export function decimalPlaces(preferences) {
+    return preferences.calculatorDecimalPlaces ?? 3;
+}
+
 // Keep this separate from the transient controls. Each card closes over its
 // own source and answer mapping even after another recognition has completed.
 export function resultRack(container,english=false) {
