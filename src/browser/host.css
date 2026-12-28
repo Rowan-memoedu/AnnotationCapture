@@ -28,6 +28,7 @@ section { background: #fff; border-color: #cfdde7; box-shadow: none; }
 /* The dashboard and task footer can extend below #wrap. Keep the grid's
    reserved column, but let the panel share the fixed header's viewport. */
 :host([data-ma-column="fixed"]) section { top:var(--ink-header,0px); }
+:host([data-ma-diagnostic]) section { top:var(--ink-header,0px); }
 :host([data-ma-narrow]) section { inset:auto 0 0; width:100%; height:46dvh; border-top:1px solid var(--line); }
 :host([data-ma-narrow]) .handle { display:none; }
 header,.result { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px; }

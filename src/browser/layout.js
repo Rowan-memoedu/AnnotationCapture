@@ -16,6 +16,7 @@ export function layout(isAcademy,root,host) {
         headerSize?.disconnect();
         host.removeAttribute("data-ma-column");
         host.removeAttribute("data-ma-narrow");
+        host.removeAttribute("data-ma-diagnostic");
         host.style.removeProperty("--ink-header");
         for(const restore of original.splice(0).reverse()) restore();
     }
@@ -48,9 +49,10 @@ export function layout(isAcademy,root,host) {
         root.classList.toggle("left",left);
         root.classList.toggle("pageMode",mode==="page");
         const mount=document.fullscreenElement || document.documentElement;
+        const diagnostic=isAcademy && /^\/tasks\/\d+\/diagnostics\/\d+\/?$/.test(location.pathname);
         const wrap=isAcademy && document.querySelector("#wrap");
         const content=wrap && (wrap.querySelector("#content") || wrap.querySelector(":scope > #stepsFrame"));
-        const embedded=mode==="paper" && content && content.parentElement===wrap && mount.contains(wrap) &&
+        const embedded=mode==="paper" && !diagnostic && content && content.getClientRects().length && content.parentElement===wrap && mount.contains(wrap) &&
             typeof wrap.moveBefore==="function" && document.documentElement.clientWidth>=760;
         mountAt(embedded?wrap:mount);
         if(mode!=="paper") return;
@@ -58,6 +60,10 @@ export function layout(isAcademy,root,host) {
         const max=Math.max(280,w-(isAcademy?Math.min(776,w*.67):220));
         const width=Math.min(w,Math.floor(max),Math.max(300,Math.round(manual || w*(isAcademy ? .39 : .34))));
         root.style.setProperty("--width",width+"px");
+        if(diagnostic) {
+            arrangeDiagnostic(w,width);
+            return;
+        }
         if(!content) return;
         const available=w<760?w:w-width;
         const header=wrap.querySelector(":scope > #header") || document.getElementById("progressBar")?.closest("header");
@@ -167,6 +173,48 @@ export function layout(isAcademy,root,host) {
         set(content,"max-width",Math.max(320,available-40)+"px");
         for(const block of content.querySelectorAll(".lessonContent,#lessonContent,#lessonFrame,#topicFrame,.questionWidget,.stepContent"))
             set(block,"max-width",Math.max(320,available-48)+"px");
+    }
+    function arrangeDiagnostic(w,width) {
+        // Diagnostics are a separate native activity layer above the hidden
+        // course shell. Identify it by its actual visible question and progress.
+        const progress=document.getElementById("progressBarFrame");
+        const questions=[...document.querySelectorAll(".questionWidget")].filter(el=>el.getClientRects().length);
+        if(!progress?.getClientRects().length || questions.length!==1) return;
+        const question=questions[0];
+        let layer=question;
+        while(layer.parentElement && layer.parentElement!==document.body) layer=layer.parentElement;
+        if(layer.parentElement!==document.body || !layer.contains(progress)) return;
+        const exit=layer.querySelector("#exitButton");
+        const available=w<760?w:w-width;
+        const progressBox=progress.getBoundingClientRect();
+        const header=Math.max(60,Math.ceil(progressBox.bottom+6),Math.ceil(exit?.getBoundingClientRect().bottom||0));
+        host.setAttribute("data-ma-diagnostic","");
+        host.style.setProperty("--ink-header",header+"px");
+        set(layer,"width",available+"px");
+        set(layer,"max-width",available+"px");
+        for(let block=question;block!==layer;block=block.parentElement) {
+            set(block,"max-width",Math.max(0,available-16)+"px");
+            set(block,"min-width","0px");
+            set(block,"box-sizing","border-box");
+        }
+        // Keep the real progress bar and exit control above both surfaces.
+        // Their existing children, event handlers and state remain native.
+        set(progress,"position","fixed");
+        set(progress,"top",Math.max(8,progressBox.top)+"px");
+        set(progress,"left","16px");
+        set(progress,"right","56px");
+        set(progress,"width","auto");
+        if(exit) {
+            set(exit,"position","fixed");
+            set(exit,"left","auto");
+            set(exit,"right","0px");
+        }
+        if(w<760) {
+            host.setAttribute("data-ma-narrow","");
+            set(layer,"height","54dvh");
+            set(layer,"overflow-y","auto");
+        }
+        if(question.scrollWidth>question.clientWidth+1) set(question,"overflow-x","auto");
     }
     return {show,reset,resize:x=>{manual=left?x:innerWidth-x;show(view);},
         toggle:()=>{if(isAcademy) expand=!expand;else left=!left;show(view);return isAcademy?expand:left;}};

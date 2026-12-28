@@ -783,8 +783,63 @@ const { chromium } = require("./acceptance-chromium.cjs");
         assert.equal(await review.evaluate(()=>window.grades),0);
         await review.close();
         }
+        {
+            const page = await browser.newPage();
+            const route = "https://mathacademy.com/tasks/38/diagnostics/51";
+            await page.route(route, req => req.fulfill({contentType:"text/html",body:
+                '<div id="dynamic-question" class="questionWidget">Choose one<table class="questionWidget-choicesTable"></table>'+
+                '<button class="questionWidget-submitButton" disabled>Submit</button></div>'}));
+            await page.goto(route);
+            await page.addScriptTag({content:"window.academyQuestion = "+academyQuestion.toString()});
+            await page.evaluate(()=>{
+                const element=document.querySelector(".questionWidget"), question={id:91};
+                const submitButton=element.querySelector("button");
+                const widget={element,question,submitButton,active:true,selectedChoice:null};
+                window.grades=0;
+                submitButton.onclick=()=>window.grades++;
+                for(const [i,letter] of [..."abcde"].entries()) {
+                    const row=element.querySelector("table").insertRow(), choice=document.createElement("div");
+                    choice.className="questionWidget-choiceLetterCircle";
+                    choice.id=`questionWidget-choiceLetterCircle-${question.id}-${letter}`;
+                    choice.textContent=letter;
+                    choice.onclick=()=>{widget.selectedChoice=i+1;submitButton.disabled=false;};
+                    row.insertCell().append(choice);
+                    row.insertCell().textContent="Item "+i;
+                }
+                window.generatedActivity={taskId:38,diagnosticId:51,question,generatedWidget:widget};
+            });
+            const bind=()=>page.evaluate(()=>academyQuestion());
+            const draft=await bind();
+            assert.ok(draft.snapshot,draft.error);
+            assert.equal(draft.snapshot.step,"diagnostic/51/91");
+            assert.deepEqual(await page.evaluate(()=>academyQuestion(null,[],false,{identityOnly:true})),
+                {step:"diagnostic/51/91",part:undefined,task:38,attempt:51,question:91,root:"dynamic-question",submitted:false});
+            const fill=(snapshot,value)=>page.evaluate(([snapshot,value])=>academyQuestion(snapshot,[{id:"s1",value}],true),[snapshot,value]);
+            await page.evaluate(()=>{window.duplicate={...window.generatedActivity};});
+            assert.equal((await fill(draft.snapshot,"b")).filled,undefined);
+            await page.evaluate(()=>{delete window.duplicate;});
+            assert.deepEqual((await fill(draft.snapshot,"d")).readback,[{id:"s1",value:"d"}]);
+            assert.equal(await page.evaluate(()=>window.grades),0);
+            await page.evaluate(()=>{
+                const activity=window.generatedActivity, widget=activity.generatedWidget;
+                activity.question={id:92};
+                widget.question=activity.question;
+                const field=document.createElement("input");
+                field.oninput=()=>{widget.submitButton.disabled=!field.value;};
+                widget.submitButton.disabled=true;
+                widget.element.replaceChildren("Your answer",field,widget.submitButton);
+            });
+            assert.equal((await fill(draft.snapshot,"a")).filled,undefined);
+            const second=await bind();
+            assert.ok(second.snapshot,second.error);
+            assert.deepEqual((await fill(second.snapshot,"8")).readback,[{id:"s1",value:"8"}]);
+            assert.equal(await page.evaluate(()=>window.grades),0);
+            await page.evaluate(()=>{window.generatedActivity.generatedWidget.active=false;});
+            assert.equal((await bind()).snapshot,undefined);
+            await page.close();
+        }
         console.log(
-            "Verified Lesson, Review, Multistep, and Quiz bindings, partial two-blank readback, stale questions, and no grading",
+            "Verified Lesson, Review, Multistep, Quiz and Diagnostic bindings, partial two-blank readback, stale questions, and no grading",
         );
     } finally {
         await browser.close();
