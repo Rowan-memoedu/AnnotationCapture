@@ -74,7 +74,7 @@ export function edgeTray(tray, edge, label) {
     tab.addEventListener("click", () => { set(true); tray.querySelector("button:enabled")?.focus({preventScroll:true}); });
     tray.addEventListener("pointerenter", () => near(true));
     tray.addEventListener("pointermove", () => clearTimeout(timer));
-    tray.addEventListener("pointerleave", () => near(false));
+    tray.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") near(false); });
     tray.addEventListener("pointerdown", () => { keyboard = false; });
     tray.addEventListener("keydown", () => { keyboard = true; });
     tray.addEventListener("focusin", e => {
