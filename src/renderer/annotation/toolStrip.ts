@@ -3,8 +3,11 @@ import { bindToolHover } from "./shapeTools";
 // Desktop hover delay, with an explicit keyboard/touch path to the same shelf.
 export function toolStrip(root: HTMLElement) {
     let current: HTMLElement | undefined, origin: HTMLButtonElement | undefined;
+    let cleanup: (() => void) | undefined;
     const hide = () => {
         if (!current) return false;
+        cleanup?.();
+        cleanup = undefined;
         current.hidden = true;
         origin?.setAttribute("aria-expanded", "false");
         current = origin = undefined;
@@ -14,17 +17,27 @@ export function toolStrip(root: HTMLElement) {
         button: HTMLButtonElement,
         pane: HTMLElement,
         click = false,
+        shown?: () => () => void,
     ) {
         pane.hidden = true;
         pane.classList.add("inkShelf");
         button.setAttribute("aria-expanded", "false");
         const open = () => {
-            if (button.disabled || button.hidden || current === pane) return;
+            if (
+                button.disabled ||
+                button.hidden ||
+                current === pane ||
+                (shown &&
+                    (!button.getClientRects().length ||
+                        !pane.querySelector(":scope > :not([hidden])")))
+            )
+                return;
             hide();
             current = pane;
             origin = button;
             button.setAttribute("aria-expanded", "true");
             pane.hidden = false;
+            cleanup = shown?.();
         };
         bindToolHover(button, open, () => {});
         button.addEventListener("keydown", (e) => {
@@ -32,7 +45,7 @@ export function toolStrip(root: HTMLElement) {
             e.preventDefault();
             open();
             pane.querySelector<HTMLElement>(
-                "button:enabled,select:enabled,input:enabled",
+                "button:enabled:not([hidden]),select:enabled:not([hidden]),input:enabled:not([hidden])",
             )?.focus({ preventScroll: true });
         });
         if (click) button.addEventListener("click", open);
@@ -43,8 +56,13 @@ export function toolStrip(root: HTMLElement) {
                 button.addEventListener(
                     "click",
                     (event) => {
-                        event.preventDefault();
-                        event.stopImmediatePropagation();
+                        if (
+                            event instanceof PointerEvent &&
+                            event.pointerType === "touch"
+                        ) {
+                            event.preventDefault();
+                            event.stopImmediatePropagation();
+                        }
                     },
                     { once: true, capture: true },
                 );

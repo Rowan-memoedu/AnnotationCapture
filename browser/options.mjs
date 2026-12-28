@@ -119,7 +119,7 @@ const schema=[
     ["pressureEnabled","数位笔压感","checkbox",true],["pressureSensitivity","压感灵敏度","number",50,1,100],
     ["scribbleEnabled","涂抹删除","checkbox",true],["holdShapeEnabled","停笔成形","checkbox",true],
     ["lassoRule","套索范围",{intersect:"相交",contain:"完全包含"},"intersect"],
-    ["cas","符号计算","checkbox",true],["calculatorDecimalPlaces","小数位数","number",6,0,14],
+    ["cas","符号计算","checkbox",true],["calculatorDecimalPlaces","小数位数","number",3,0,14],
     ["decimal","计算填答使用小数","checkbox",false],["overwriteWebAnswers","填写时允许替换已有答案","checkbox",false],
     ["formulaFont","公式字体",{stix2:"STIX Two",newcm:"New Computer Modern"},"stix2"],
     ["outputFormat","默认识别格式",{latex:"LaTeX",inlineMath:"行内公式",markdown:"Markdown 公式",mathAcademy:"Math Academy",calculator:"计算器",calculatorCas:"符号计算",calculatorDecimal:"小数",auto:"自动",text:"纯文本",markdownText:"Markdown",mermaid:"Mermaid"},"latex"],

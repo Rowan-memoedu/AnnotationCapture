@@ -1,6 +1,7 @@
 import {selectWebAnswerFields,positionedWebAnswerField,formatWebAnswers,calculateWebAnswers,resolveCaptureResultAnswers} from "../main/webAnswerFormats";
 import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
 import {recognitionCard, recognitionRequest} from "./result-card";
+import {decimalPlaces} from "./tool-strip";
 import {rpc} from "./editor";
 
 import {asPng} from "./area";
@@ -22,7 +23,7 @@ export async function readInk({page,image,mode,action,target,preferences}) {
             await rpc("read",{ticket,png,options});
         if(!value.latex) throw Error("未识别到可用的公式");
         const card=await recognitionCard(value,format,calculateWhiteboardResult,
-            preferences.calculatorDecimalPlaces??6,preferences.academyStudy===true);
+            decimalPlaces(preferences),preferences.academyStudy===true);
         if(!card.review && context?.fields.length && context.fields.every(f=>["latex","text"].includes(f.format)))
             card.identity=begin.identity;
         return card;
@@ -48,7 +49,7 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     const includeCalculation=action==="computeFill";
     const options={targetIds:selection.context.targetIds,fieldBoxes:selection.guides,includeCalculation,
         layout:selection.context.question.slice(context.question.length)};
-    if(includeCalculation && preferences.decimal) options.decimalPlaces=preferences.calculatorDecimalPlaces;
+    if(includeCalculation && preferences.decimal) options.decimalPlaces=decimalPlaces(preferences);
     const data=await rpc("read",{ticket,png,options});
     if(data.status!=="ready" || !data.answers?.length) throw Error(data.message || "请选中独立答案或指定答题框");
     const fields=new Map(context.fields.map(field=>[field.id,field]));

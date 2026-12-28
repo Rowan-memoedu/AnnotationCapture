@@ -146,6 +146,85 @@ async function checkRepeatedFill(browser) {
     assert.match(await click(2), /题目或原有答案已更改/);
     assert.deepEqual(await values(), ["manual", "5", "9"]);
     assert.equal(await page.evaluate(()=>window.graded), 0);
+
+    // Keep the network offline for the ephemeral account. Only the two OCR
+    // responses are fixtures. Math, targeting and write/readback are real.
+    await browser.route("**/annotationcapture/api/**",route=>route.abort());
+    const setup=await browser.newPage();
+    await setup.goto(new URL("options.html",worker.url()).href);
+    await setup.evaluate(async()=>{
+        const {record}=await import("./board-store.mjs");
+        await chrome.storage.local.set({whiteboardLanguage:"en"});
+        await record("accounts","current",()=>({accountId:"fixture",token:crypto.randomUUID()}));
+        await record("accounts","preferences.fixture",()=>({preferences:{calculatorDecimalPlaces:2}}));
+    });
+    await setup.close();
+    await worker.evaluate(()=>{
+        self.decimalRequests=[];
+        self.fetch=async(path,{body})=>{
+            const data=JSON.parse(body);
+            if(!data.png) throw Error("Missing ink");
+            if(path.endsWith("/recognize")) {
+                self.decimalRequests.push(data.outputFormat);
+                return Response.json({latex:"1/3",calculatorSupported:true,formulas:["1/3"],sourceFormulas:["1/3"]});
+            }
+            if(!path.endsWith("/answer-fields") || !data.includeCalculation) throw Error("Unexpected request");
+            self.decimalRequests.push(data.decimalPlaces);
+            return Response.json({status:"ready",answers:data.context.fields.map(({id},i)=>({
+                id,value:(i+1)+"/3",calculation:(i+1)+"/3"
+            }))});
+        };
+    });
+    await page.reload();
+    await page.locator("[data-annotation-board]").waitFor({state:"attached"});
+    await worker.evaluate(async url=>{
+        const [tab]=await chrome.tabs.query({url});
+        await chrome.tabs.sendMessage(tab.id,{board:"open",mode:"page"},{frameId:0});
+    },url);
+    const frame=page.frames().find(f=>f.url().includes("whiteboard.html"));
+    await frame.locator("#board").waitFor();
+    await page.mouse.move(220,222);
+    await page.mouse.down();
+    await page.mouse.move(360,290,{steps:10});
+    await page.mouse.up();
+    const button=async selector=>{
+        for(let i=0;i<40;i++) {
+            const point=await worker.evaluate(async ({url,selector})=>{
+                const [tab]=await chrome.tabs.query({url});
+                const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:selector=>{
+                    const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
+                    const item=root.querySelector(selector);
+                    if(!item?.offsetWidth) return null;
+                    const box=item.getBoundingClientRect();
+                    return [box.x+box.width/2,box.y+box.height/2];
+                },args:[selector]});
+                return result;
+            },{url,selector});
+            if(point) return point;
+            await page.waitForTimeout(100);
+        }
+        throw Error("Missing "+selector);
+    };
+    for(const primary of ["Recognize","Submit"]) {
+        await page.mouse.move(200,200);
+        await page.mouse.move(510,4,{steps:5});
+        await page.waitForTimeout(280);
+        await page.mouse.move(...await button('header [aria-label="'+primary+'"]'));
+        await page.waitForTimeout(240);
+        await page.mouse.click(...await button('.inkFlyout:not([hidden]) [aria-label="Keep decimals"]'));
+        if(primary==="Recognize") {
+            await button(".inkResults .ac-capture-result");
+            const cdp=await browser.newCDPSession(page);
+            const {nodes}=await cdp.send("Accessibility.getFullAXTree");
+            await cdp.detach();
+            assert.ok(nodes.some(node=>node.name?.value==="0.33"),"pinned decimal");
+            assert.deepEqual(await values(),["","",""]);
+        }
+    }
+    await page.waitForFunction(()=>document.querySelector("input").value==="0.33",null,{timeout:6000});
+    assert.deepEqual(await values(),["0.33","0.67","1"]);
+    assert.deepEqual(await worker.evaluate(()=>self.decimalRequests),["calculator",2]);
+    assert.equal(await page.evaluate(()=>window.graded),0);
 }
 
 (async()=>{
@@ -157,6 +236,6 @@ async function checkRepeatedFill(browser) {
     try {
         await check(browser);
         await checkRepeatedFill(browser);
-        console.log("PASS structured rendering, copy, repeated and grouped MA fills, manual edit protection and fallback");
+        console.log("PASS structured rendering, decimal actions, copy, repeated and grouped MA fills, manual edit protection and fallback");
     } finally { await dispose(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
