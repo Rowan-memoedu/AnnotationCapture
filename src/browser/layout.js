@@ -186,10 +186,7 @@ export function layout(isAcademy,root,host) {
         if(layer.parentElement!==document.body || !layer.contains(progress)) return;
         const exit=layer.querySelector("#exitButton");
         const available=w<760?w:w-width;
-        const progressBox=progress.getBoundingClientRect();
-        const header=Math.max(60,Math.ceil(progressBox.bottom+6),Math.ceil(exit?.getBoundingClientRect().bottom||0));
         host.setAttribute("data-ma-diagnostic","");
-        host.style.setProperty("--ink-header",header+"px");
         set(layer,"width",available+"px");
         set(layer,"max-width",available+"px");
         for(let block=question;block!==layer;block=block.parentElement) {
@@ -197,13 +194,9 @@ export function layout(isAcademy,root,host) {
             set(block,"min-width","0px");
             set(block,"box-sizing","border-box");
         }
-        // Keep the real progress bar and exit control above both surfaces.
-        // Their existing children, event handlers and state remain native.
-        set(progress,"position","fixed");
-        set(progress,"top",Math.max(8,progressBox.top)+"px");
-        set(progress,"left","16px");
-        set(progress,"right","56px");
-        set(progress,"width","auto");
+        // Extend the native progress frame visually while keeping its full
+        // vertical space in the table's normal flow. Giving this element a
+        // fixed position removes the site's own spacing above the question.
         if(exit) {
             set(exit,"position","fixed");
             set(exit,"left","auto");
@@ -213,7 +206,17 @@ export function layout(isAcademy,root,host) {
             host.setAttribute("data-ma-narrow","");
             set(layer,"height","54dvh");
             set(layer,"overflow-y","auto");
+            set(progress,"position","sticky");
+            set(progress,"top","0px");
         }
+        const progressBox=progress.getBoundingClientRect();
+        if(progressBox.width>0) {
+            set(progress,"transform-origin","left center");
+            set(progress,"translate",(16-progressBox.left)+"px 0px");
+            set(progress,"scale",Math.max(0,(w-72)/progressBox.width)+" 1");
+        }
+        const header=Math.max(60,Math.ceil(progress.getBoundingClientRect().bottom+6),Math.ceil(exit?.getBoundingClientRect().bottom||0));
+        host.style.setProperty("--ink-header",header+"px");
         if(question.scrollWidth>question.clientWidth+1) set(question,"overflow-x","auto");
     }
     return {show,reset,resize:x=>{manual=left?x:innerWidth-x;show(view);},
