@@ -401,18 +401,20 @@ const path=require("node:path");
         await page.keyboard.press("Escape");
         await page.route("**/diagnostics/3",route=>route.fulfill({contentType:"text/html",body:
             '<!doctype html><style>body{margin:0}#wrap{display:none;width:1080px}#layer{position:absolute;z-index:20;left:0;top:0;width:100%;height:100%;text-align:center}'+
-            '#layer table{display:inline-table}#progressBarFrame{position:relative;height:11px;background:#abc}'+
+            '#layer table{display:inline-table}#progressBarFrame{position:relative;height:11px;background:#abc;margin-top:43px;margin-bottom:40px}'+
             '.questionWidget{width:730px;min-height:400px;text-align:left}#exitButton{position:absolute;right:0;top:0;width:42px;height:42px}</style>'+
-            '<div id="wrap"><main id="content">Hidden course</main></div><div id="layer"><button id="exitButton">Exit</button><table><tr><td style="padding-top:43px">'+
+            '<div id="wrap"><main id="content">Hidden course</main></div><div id="layer"><button id="exitButton">Exit</button><table><tr><td>'+
             '<div id="progressBarFrame"><div id="progressBar"></div></div><div class="questionWidget">Diagnostic question</div></td></tr></table></div>'}));
         await page.goto("https://www.mathacademy.com/tasks/1/diagnostics/3");
         await page.locator("[data-annotation-board]").waitFor({state:"attached"});
+        const initialQuestionBox=await page.locator(".questionWidget").boundingBox();
         const diagnostic=await open("paper");
         const diagBox=await diagnostic.boundingBox();
         const questionBox=await page.locator(".questionWidget").boundingBox();
         const progressBox=await page.locator("#progressBarFrame").boundingBox();
         assert.ok(questionBox.x+questionBox.width<=diagBox.x,"diagnostic question moves into the left column");
         assert.ok(progressBox.x+progressBox.width>diagBox.x && progressBox.y+progressBox.height<=diagBox.y,"native diagnostic progress spans both columns");
+        assert.ok(questionBox.y>=initialQuestionBox.y-1 && questionBox.y>=progressBox.y+progressBox.height+6,"progress stays in flow without covering the first question line");
         assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.hasAttribute("data-annotation-board"),{x:diagBox.x+80,y:diagBox.y+100}),true);
         await draw(diagnostic);
         assert.ok(await ink(diagnostic)>10);
