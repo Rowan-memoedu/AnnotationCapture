@@ -20,6 +20,9 @@ async function mount() {
     const {isolatedElement:root,parentElement:host}=await createIsolatedElement({
         name:"div",mode:"closed",isolateEvents:true,css:{textContent:css+"\n"+edgeCss},
     });
+    // A runtime update can invalidate the preceding isolated world without
+    // removing its DOM. Retire that surface when reinjecting the new host.
+    for(const retired of document.querySelectorAll("[data-annotation-board]")) retired.remove();
     host.setAttribute("data-annotation-board",chrome.runtime.getManifest().version);
     const life=new AbortController();
     const {signal}=life;

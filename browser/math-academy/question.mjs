@@ -45,10 +45,10 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
     // Some Lesson and Review bundles no longer publish the activity or widget
     // under stable names. Match the task, topic, current step AND its own UI.
     // Never call getters on the window or depend on the generated bundle names.
+    const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
     function boundActivity() {
         const path = /^\/tasks\/(\d+)\/topics\/(\d+)\/(?:lesson|review)\/?$/.exec(location.pathname);
         if (!path) return;
-        const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
         const candidates = new Set();
         for (const key of Object.keys(window)) {
             try {
@@ -81,19 +81,50 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const widgets = Object.values(step).filter(value => value && value.element === root &&
             value.question === step.question && value.submitButton === buttons[0]);
         if (widgets.length !== 1) return;
-        const source = widgets[0];
-        const widget = {
-            source, element: root, submitButton: buttons[0], body: source.body,
+        return {activity, step, root, widget: ownedWidget(root, step.question, widgets[0], buttons[0])};
+    }
+
+    function boundDiagnostic(path) {
+        const candidates = new Set();
+        for (const key of Object.keys(window)) {
+            try {
+                const value = data(window, key);
+                if (value && typeof value === "object" && String(data(value, "taskId")) === path[1] &&
+                    String(data(value, "diagnosticId")) === path[2] && data(value, "question")?.id != null)
+                    candidates.add(value);
+            } catch { /* Inaccessible cross-origin frame. */ }
+        }
+        if (candidates.size !== 1) return;
+        const [activity] = candidates;
+        const question = data(activity, "question");
+        const widgets = new Set();
+        for (const key of Object.keys(activity)) {
+            const source = data(activity, key);
+            if (!source || typeof source !== "object" || data(source, "question") !== question) continue;
+            const root = data(source, "element");
+            if (!(root instanceof HTMLElement) || !visible(root) || !root.matches(".questionWidget") || root.closest("[inert]")) continue;
+            const buttons = [...root.querySelectorAll(".questionWidget-submitButton")].filter(visible);
+            if (buttons.length === 1 && data(source, "submitButton") === buttons[0]) widgets.add(source);
+        }
+        if (widgets.size !== 1) return;
+        const [source] = widgets;
+        const root = data(source, "element");
+        return {activity, step: question, root, widget: ownedWidget(root, question, source, data(source, "submitButton"))};
+    }
+
+    function ownedWidget(root, question, source, submitButton) {
+        return {
+            source, element: root, submitButton, body: source.body,
             get answerSubmitted() {
                 return source.active !== true || source.body?.locked === true ||
-                    !!step.question.answer || source.answerSubmitted === true;
+                    !!question.answer || source.answerSubmitted === true;
             },
             getStudentAnswer() {
                 if (typeof source.getStudentAnswer === "function") return source.getStudentAnswer();
                 const list = source.body?.selects;
                 if (Array.isArray(list) && list.length && list.length ===
                     [...root.querySelectorAll(".selectListFrame")].filter(visible).length &&
-                    list.every(s => s.questionId === step.question.id && root.contains(s.element) &&
+                    list.every(s => s.questionId === question.id && root.contains(s.element) &&
                         s.element.contains(s.frame) && visible(s.frame))) {
                     return {selectedOptions: list.map(selectedIndex).filter(i => i !== -1)};
                 }
@@ -131,7 +162,6 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                 return {};
             },
         };
-        return {activity, step, widget};
     }
 
     function selectedIndex(select) {
@@ -157,17 +187,19 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             ? (typeof studentMultistep === "undefined" ? window.studentMultistep : studentMultistep)
             : undefined;
         const assessmentPage = /^\/tasks\/\d+\/tests\/\d+(?:\/|$)/.test(location.pathname);
+        const diagnosticPath = /^\/tasks\/(\d+)\/diagnostics\/(\d+)\/?$/.exec(location.pathname);
         const assessment = assessmentPage
             ? (typeof test === "undefined" ? window.test : test)
             : undefined;
-        const binding = !lessonPage && !reviewPage && !multistep && !assessmentPage ? boundActivity() : undefined;
-        const activity = multistep ?? binding?.activity ?? (/\/review\/?$/.test(location.pathname)
+        const binding = diagnosticPath ? boundDiagnostic(diagnosticPath) :
+            !lessonPage && !reviewPage && !multistep && !assessmentPage ? boundActivity() : undefined;
+        const activity = diagnosticPath ? binding?.activity : multistep ?? binding?.activity ?? (/\/review\/?$/.test(location.pathname)
             ? reviewPage
             : lessonPage ?? reviewPage);
         const quiz = assessment?.question;
         const step = assessmentPage ? quiz : binding?.step ?? answeringStep(activity, Boolean(multistep));
         const questionId = multistep ? step?.number : step?.id;
-        const root = quiz ? document.getElementById("question-" + questionId) : stepRoot(step, Boolean(multistep));
+        const root = diagnosticPath ? binding?.root : quiz ? document.getElementById("question-" + questionId) : stepRoot(step, Boolean(multistep));
         const part = multistep && step?.question;
         const quizParser = quiz?.freeResponseParser;
         const nativeWidget = binding?.widget ?? step?.questionWidget;
@@ -193,7 +225,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     getStudentAnswer: () => ({freeResponseAnswers: multistep.getFreeResponseAnswers(part)}),
                 }
                 : undefined);
-        return { activity, assessment, assessmentPage, quiz, step, questionId, root, part, quizParser, editors, widget };
+        return { activity, assessment, assessmentPage, diagnosticPage: Boolean(diagnosticPath), quiz, step, questionId, root, part, quizParser, editors, widget };
     }
 
     function widgetOwned(root, widget, part) {
@@ -386,11 +418,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         if (options.path && options.path !== location.pathname)
             throw Error("网页任务已切换，请重新进入批注");
         const started = performance.now();
-        const { activity, assessment, quiz, step, questionId, root, part, quizParser, editors, widget } = currentQuestion();
+        const { activity, assessment, diagnosticPage, quiz, step, questionId, root, part, quizParser, editors, widget } = currentQuestion();
         if (questionId != null) identity = quiz ? `test/${assessment.testId}/${questionId}`
+            : diagnosticPage ? `diagnostic/${activity.diagnosticId}/${questionId}`
             : part ? String(questionId) + "/" + part.id : String(questionId);
-        if (options.identityOnly) return {step:identity, part:part?.id, task:activity?.id,
-            attempt:assessment?.attemptId ?? activity?.attemptId, question:step?.questionId ?? step?.question?.id,
+        if (options.identityOnly) return {step:identity, part:part?.id, task:diagnosticPage ? activity?.taskId : activity?.id,
+            attempt:diagnosticPage ? activity?.diagnosticId : assessment?.attemptId ?? activity?.attemptId,
+            question:diagnosticPage ? questionId : step?.questionId ?? step?.question?.id,
             root:root?.id, submitted:!!widget?.answerSubmitted};
         if (
             !root ||
@@ -551,7 +585,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             if (letters.size < 2) throw loading("选择题未完成加载");
             if (widget.source && [...letters].some(([letter, element]) =>
                 typeof element.onclick !== "function" ||
-                element.id !== "questionWidget-choiceLetterCircle-" + step.question.id + "-" + letter ||
+                element.id !== "questionWidget-choiceLetterCircle-" + (diagnosticPage ? questionId : step.question.id) + "-" + letter ||
                 element.textContent.trim().toLowerCase() !== letter.toLowerCase()))
                 throw Error("选项尚未对应当前题目");
             const responses = new Map();
