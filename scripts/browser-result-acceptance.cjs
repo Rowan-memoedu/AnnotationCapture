@@ -183,14 +183,10 @@ async function checkRepeatedFill(browser) {
     },url);
     const frame=page.frames().find(f=>f.url().includes("whiteboard.html"));
     await frame.locator("#board").waitFor();
-    const inkSurface=await frame.locator("#board").boundingBox();
-    const hit=await page.evaluate(()=>document.elementFromPoint(220,222)?.hasAttribute("data-annotation-board"));
-    await frame.evaluate(()=>{
-        window.fixtureInkEvents=[];
-        for(const name of ["pointerdown","pointerup"]) document.addEventListener(name,event=>{
-            window.fixtureInkEvents.push({name,target:event.target.id});
-        },true);
-    });
+    // A laid-out iframe can become visible before Chromium has updated its
+    // cross-frame pointer hit-test data. Require the real overlay hit target.
+    await page.waitForFunction(()=>document.elementFromPoint(220,222)?.hasAttribute("data-annotation-board"));
+    await frame.waitForFunction(()=>document.elementFromPoint(220,222)?.id==="board");
     await page.mouse.move(220,222);
     await page.mouse.down();
     await page.mouse.move(360,290,{steps:10});
@@ -221,8 +217,7 @@ async function checkRepeatedFill(browser) {
             }});
             return {...result,requests:self.decimalRequests};
         },url);
-        throw Error("Missing "+selector+": "+JSON.stringify({...detail,inkSurface,hit,
-            inkEvents:await frame.evaluate(()=>window.fixtureInkEvents)}));
+        throw Error("Missing "+selector+": "+JSON.stringify(detail));
     };
     for(const primary of ["Recognize","Submit"]) {
         await page.mouse.move(200,200);
