@@ -179,6 +179,25 @@ const path=require("node:path");
             await page.waitForTimeout(410);
             assert.equal((await shadow(".inkEdgeTray")).shown,false,"return from the shelf into the canvas");
             assert.equal((await shadow('[aria-label="区域选择"]')).x,0,"close the shelf too");
+            if(canvas===paper) {
+                const tap=async selector=>{
+                    const {x,y,width}=await shadow(selector);
+                    assert.ok(width>0,selector);
+                    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+                    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+                    await page.waitForTimeout(260);
+                };
+                await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true});
+                try {
+                    await tap('.inkEdgeTab[data-edge=top]');
+                    await tap('header [aria-label="提交"]');
+                    await tap(shown+' [aria-label="设置"]');
+                    assert.ok((await shadow(places)).width>0,"tap survives finger-up before click");
+                    await page.keyboard.press("Escape");
+                } finally {
+                    await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+                }
+            }
             await page.mouse.move(b.x+100,b.y+5,{steps:7});
             await page.waitForTimeout(200);
             await touch("识别",true);

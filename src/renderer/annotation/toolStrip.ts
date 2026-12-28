@@ -78,7 +78,9 @@ export function toolStrip(root: HTMLElement) {
         hide();
         button?.focus({ preventScroll: true });
     });
-    root.addEventListener("pointerleave", () => {
+    root.addEventListener("pointerleave", (e) => {
+        // Touch leaves on finger-up, before the button receives its click.
+        if (e.pointerType === "touch") return;
         if (
             !current?.matches(":focus-within") ||
             !current.querySelector(
