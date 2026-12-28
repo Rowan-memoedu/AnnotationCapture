@@ -82,4 +82,4 @@ Math Academy 的完成页提供「THE NEXT TOPIC」。点击时重新读取学�
 
 1.3.13 起，专注模式自动跳转时，右侧浮块显示上一个 Topic 的 XP 变化，5 秒后收起。正值带加号、用绿色，负值带减号、用红色，零值用灰色。优先读取当前任务的 pointsAwarded，包含实际奖励和扣分。页面没有对应任务实例时，仅识别原站结算文案中的实得分和奖励。无法确认时不弹出，也不以当日累计值代替。数值通过当前标签页的 sessionStorage 传给目标任务，限时一分钟，读取后即清除。手动进入下一项和刷新页面不会再次弹出。
 
-Windows 桌面版已更新而 Edge 仍显示旧扩展版本时，先确认 Edge 使用的配置档。用原 Windows 用户运行桌面程序目录下的 `resources/repair-edge-extension.ps1`。脚本读取 Edge 已登记的扩展路径，校验桌面包内的文件。Edge 使用独立 ZIP 解压目录时，脚本在原路径更新扩展并保留旧目录备份。用 `-Profile 'Profile 1'` 指定非默认配置档，自定义数据目录可用 `-EdgeUserDataRoot` 指定。完成后在 `edge://extensions` 重新加载批注工具扩展，核对显示版本和实际填答；脚本回执中的 `fileVersion` 是磁盘版本。
+Windows 桌面版已更新而 Edge 仍显示旧扩展版本时，先确认 Edge 使用的配置档。用原 Windows 用户运行桌面程序目录下的 `resources/repair-edge-extension.ps1`。脚本读取 Edge 已登记的扩展路径，校验桌面包内所有登记文件的路径和 SHA-256，包括无扩展名的许可证。Edge 使用独立 ZIP 解压目录时，脚本在原路径更新扩展并保留旧目录备份。用 `-Profile 'Profile 1'` 指定非默认配置档，自定义数据目录可用 `-EdgeUserDataRoot` 指定。明确指定 Chrome 用户数据目录和配置档时，同一校验也适用于 Chrome 独立解压扩展。完成后在对应浏览器重新加载批注工具扩展，核对显示版本和实际填答；脚本回执中的 `fileVersion` 是磁盘版本。

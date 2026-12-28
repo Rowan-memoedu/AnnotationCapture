@@ -6,6 +6,55 @@ worker=pathlib.Path(__file__).resolve().parent.parent/'src/main/update-worker.ps
 ps=pathlib.Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
 sha=lambda b:hashlib.sha256(b).hexdigest()
 checks=[]
+
+def extension_repair_fixture():
+    repair = worker.parents[2] / 'scripts' / 'repair-edge-extension.ps1'
+    source_manifest = json.loads((worker.parents[2] / 'browser' / 'manifest.json').read_text(encoding='utf-8'))
+    folder = root / 'extension-repair-manifest'
+    app = folder / 'App'
+    source = app / 'resources' / 'math-academy-extension'
+    target = folder / 'unpacked-extension'
+    profile = folder / 'browser-profile' / 'Default'
+    for directory in (source, target, profile):
+        directory.mkdir(parents=True)
+    public_key = source_manifest['key']
+    candidate = {
+        'manifest.json': json.dumps({'version': '9.0.1', 'key': public_key}).encode(),
+        'mathjax/LICENSE-MathJax': b'fixture license',
+        'assets/chunk.min.js': b'fixture javascript',
+    }
+    for name, data in candidate.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (target / 'manifest.json').write_text(json.dumps({'version': '9.0.0', 'key': public_key}))
+    (profile / 'Preferences').write_text(json.dumps({'extensions': {'settings': {
+        'gdejildelbenfhefjohighebigmnmame': {'path': str(target), 'location': 4},
+    }}}))
+    prefix = 'resources/math-academy-extension/'
+    entries = [{'path': prefix + name, 'sha256': sha(data)} for name, data in candidate.items()]
+    def put_manifest(extra=None):
+        (app / 'program-manifest.json').write_text(json.dumps({'files': entries + (extra or [])}))
+    def invoke():
+        return subprocess.run([str(ps), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                               '-File', str(repair), '-ApplicationRoot', str(app),
+                               '-EdgeUserDataRoot', str(profile.parent)], capture_output=True, text=True, timeout=30)
+    put_manifest()
+    result = invoke()
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert json.loads(result.stdout)['status'] == 'files-replaced'
+    assert all((target / name).read_bytes() == data for name, data in candidate.items())
+    again = invoke()
+    assert again.returncode == 0 and json.loads(again.stdout)['status'] == 'current-files'
+    for name in ('../outside', 'assets/chunk..js', 'assets/chunk.', 'assets//file.js'):
+        put_manifest([{'path': prefix + name, 'sha256': sha(b'invalid')}])
+        refused = invoke()
+        assert refused.returncode != 0 and 'Invalid packaged extension manifest' in refused.stderr, name
+        assert all((target / file).read_bytes() == data for file, data in candidate.items())
+    checks.append({'name': 'extension-repair-license-and-unsafe-path-validation', 'passed': True})
+
+extension_repair_fixture()
+
 def fixture(case,change=None,wrong_profile=False,wrong_archive=False,launcher=None,updated_launcher=None,native_host=False):
  app=root/case/'App';data=app/'AnnotationCapture-data';txn=data/'Updates'/str(uuid.uuid4());txn.mkdir(parents=True)
  original=root/case/'Original 笔记' if wrong_profile else data
