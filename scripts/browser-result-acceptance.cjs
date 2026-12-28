@@ -203,7 +203,17 @@ async function checkRepeatedFill(browser) {
             if(point) return point;
             await page.waitForTimeout(100);
         }
-        throw Error("Missing "+selector);
+        const detail=await worker.evaluate(async url=>{
+            const [tab]=await chrome.tabs.query({url});
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+                const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
+                return {status:root.querySelector("output")?.textContent,
+                    inert:root.querySelector("section")?.inert,hidden:root.querySelector("section")?.hidden,
+                    results:root.querySelector(".inkResults")?.textContent};
+            }});
+            return {...result,requests:self.decimalRequests};
+        },url);
+        throw Error("Missing "+selector+": "+JSON.stringify(detail));
     };
     for(const primary of ["Recognize","Submit"]) {
         await page.mouse.move(200,200);
