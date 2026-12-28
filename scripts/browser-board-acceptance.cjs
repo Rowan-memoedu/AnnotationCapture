@@ -423,6 +423,23 @@ const path=require("node:path");
         assert.equal(await page.locator("#progressBarFrame").evaluate(el=>el.style.position),"");
         assert.equal(await page.locator("#wrap").isVisible(),false);
         await page.keyboard.press("Escape");
+        await page.route("**/diagnostics/3/analysis",route=>route.fulfill({contentType:"text/html",body:
+            '<!doctype html><style>body{margin:0}#wrap{width:1120px;margin:auto;position:relative}#header{height:51px;position:fixed;top:0;width:100%}#content{margin:70px 20px 0}</style>'+
+            '<div id="wrap"><div id="header">Diagnostic analysis</div><main id="content">Completed</main></div>'}));
+        await page.goto("https://www.mathacademy.com/tasks/1/diagnostics/3/analysis");
+        await page.locator("[data-annotation-board]").waitFor({state:"attached"});
+        await page.evaluate(()=>{
+            window.editorOffers=[];
+            addEventListener("message",event=>{
+                if(event.data?.type==="annotation-whiteboard:ready-to-connect") window.editorOffers.push(Object.keys(event.data));
+            });
+        });
+        const analysisPaper=await open("paper");
+        await draw(analysisPaper);
+        assert.ok(await ink(analysisPaper)>10,"non-answer analysis page supports normal annotation");
+        await open("page");
+        assert.deepEqual(await page.evaluate(()=>window.editorOffers),[["type"],["type"]],"child readiness does not reveal the private capability ticket");
+        await page.keyboard.press("Escape");
         await page.goto("https://www.mathacademy.com/tasks/1/topics/2/review");
         await page.locator("[data-annotation-board]").waitFor({state:"attached"});
         await page.evaluate(()=>{

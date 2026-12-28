@@ -87,9 +87,10 @@ async function mount() {
     launch.classList.toggle("academy",academy);
     function dockState(opened) {
         launch.hidden=opened || !!dock;
+        const label=tr(opened?"收起白板":"白板");
+        launch.title=label;
         if(!dock) return;
         dock.host.toggleAttribute("data-drawing",opened);
-        const label=tr(opened?"收起白板":"白板");
         dockButton.title=label;
         dockButton.setAttribute("aria-label",label);
     }
@@ -229,6 +230,12 @@ async function mount() {
     let clearStatus;
     function message(text){
         status.textContent=tr(text);
+        if(text && section.hidden) {
+            // A failed startup closes the pane. Keep its error accessible
+            // on the existing launch control instead of hiding the reason.
+            const button=dockButton||launch;
+            button.title=tr("白板")+" · "+tr(text);
+        }
         clearTimeout(clearStatus);
         if(text) clearStatus=setTimeout(()=>{status.textContent="";},5500);
     }
