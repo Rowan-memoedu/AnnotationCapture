@@ -176,6 +176,9 @@ async function checkRepeatedFill(browser) {
         };
     });
     await page.reload();
+    // Math Academy analysis and other pages can retain an empty fragment
+    // while Chrome omits it from the content-script MessageSender URL.
+    await page.evaluate(()=>history.replaceState(history.state,"",location.pathname+location.search+"#"));
     await page.locator("[data-annotation-board]").waitFor({state:"attached"});
     await worker.evaluate(async url=>{
         const [tab]=await chrome.tabs.query({url});
