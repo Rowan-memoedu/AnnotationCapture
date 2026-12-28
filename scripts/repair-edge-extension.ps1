@@ -47,7 +47,9 @@ $package = Get-Content -LiteralPath (Join-Path $app 'program-manifest.json') -Ra
 $files = @{}
 foreach ($entry in $package.files | Where-Object path -Like "$resource*") {
     $name = $entry.path.Substring($resource.Length)
-    if ($name -notmatch '^([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9.]+$' -or
+    # Packaged license files can have no extension. Require nonempty safe
+    # path segments and reject Windows-normalized trailing or repeated dots.
+    if ($name -notmatch '^([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$' -or
         $entry.sha256 -notmatch '^[a-f0-9]{64}$' -or $files.ContainsKey($name)) { throw 'Invalid packaged extension manifest.' }
     $files[$name] = $entry.sha256
 }
