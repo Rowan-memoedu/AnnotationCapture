@@ -2084,3 +2084,12 @@ function connect(event: MessageEvent) {
     });
 }
 window.addEventListener("message", connect);
+if (
+    window.parent !== window &&
+    location.protocol === "chrome-extension:" &&
+    location.hash
+)
+    window.parent.postMessage(
+        { type: "annotation-whiteboard:ready-to-connect" },
+        "*",
+    );

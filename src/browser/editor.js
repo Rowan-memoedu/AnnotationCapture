@@ -10,13 +10,17 @@ export function createEditor(mode,container,host,events) {
     const ticket=crypto.randomUUID();
     const channel=new MessageChannel();
     const port=channel.port1;
+    const origin=chrome.runtime.getURL("").replace(/\/$/,"");
     const pending=new Map();
     let id=0,page,active=false,selected=false;
     let ready,fail;
     const connected=new Promise((resolve,reject)=>{ready=resolve;fail=reject;});
     // Loading the extension document can be deferred on a busy browser,
     // especially immediately after reload. Time the load separately from RPC.
-    const expired=()=>fail(Error("白板未能启动，请检查页面权限或更新扩展"));
+    const expired=()=>{
+        window.removeEventListener("message",offer);
+        fail(Error("白板未能启动，请检查页面权限或更新扩展"));
+    };
     let timeout=setTimeout(expired,60000);
     const call=(command,value)=>new Promise((resolve,reject)=>{
         const op=++id;
@@ -51,13 +55,22 @@ export function createEditor(mode,container,host,events) {
     };
     iframe.title=mode==="page"?"全界面批注":"演算白板";
     iframe.className=mode;
-    iframe.hidden=true;
-    iframe.addEventListener("load",()=>{
+    // Keep the frame eligible to load and run while its editor remains
+    // invisible and non-interactive during the initial handshake.
+    iframe.style.visibility="hidden";
+    iframe.style.pointerEvents="none";
+    function offer(event) {
+        if(event.source!==iframe.contentWindow || event.origin!==origin ||
+           event.data?.type!=="annotation-whiteboard:ready-to-connect") return;
+        window.removeEventListener("message",offer);
         clearTimeout(timeout);
         timeout=setTimeout(expired,20000);
         iframe.contentWindow.postMessage({type:"annotation-whiteboard:v1",ticket,watch:true,
             overlay:mode==="page",edgeTools:"host",language:events.language(),referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
-    },{once:true});
+    }
+    // The child advertises readiness after installing its message listener.
+    // A network load event alone cannot establish that the editor is ready.
+    window.addEventListener("message",offer);
     iframe.src=chrome.runtime.getURL("whiteboard.html")+"?lang="+events.language()+"#"+ticket;
     container.append(iframe);
     return {
@@ -83,11 +96,12 @@ export function createEditor(mode,container,host,events) {
         },
         show(visible,pass) {
             iframe.hidden=!visible;
+            iframe.style.visibility=visible?"visible":"hidden";
             iframe.style.pointerEvents=pass?"none":"auto";
             if(visible) {reposition();if(!pass) iframe.focus({preventScroll:true});}
         },
         export(){return {version:1,mode,objects:journal.objects()};},
         relocate:journal.relocate,
-        dispose(){clearTimeout(timeout);port.close();iframe.remove();},
+        dispose(){clearTimeout(timeout);window.removeEventListener("message",offer);port.close();iframe.remove();},
     };
 }
