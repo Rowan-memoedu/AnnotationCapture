@@ -40,7 +40,7 @@ export async function prepareCalculationInk(png,format,screen=false) {
     }
     ctx.putImageData(pixels,0,0);
     const canvas=document.createElement("canvas");
-    canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+    canvas.width=Math.max(1,Math.floor(width*ratio));canvas.height=Math.max(1,Math.floor(height*ratio));
     const output=canvas.getContext("2d");
     output.imageSmoothingQuality="high";
     output.drawImage(source,0,0,canvas.width,canvas.height);

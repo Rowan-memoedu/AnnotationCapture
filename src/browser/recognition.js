@@ -31,7 +31,7 @@ export async function readInk({page,image,mode,target,preferences}) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
         let value;
         try {
-            const calculationPng=await asPng(await prepareCalculationInk(image.png,format,image.screen));
+            const calculationPng=await asPng(await prepareCalculationInk(png,format,image.screen));
             value=await rpc("read",{ticket,png:calculationPng,options});
         }
         catch(error) {throw Error(choiceClarify || error.message);}

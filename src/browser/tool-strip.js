@@ -197,7 +197,7 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
     substitution.append(duplicate,assignments);
     const controls=document.createElement("div");
     controls.className="inkResultControls";
-    panel.append(preview,editor,substitution,controls);
+    panel.append(preview,editor,controls);
     let binding,timer,epoch=0,canCompute=true,defaultDecimal=false,plan;
     const fields=new Map();
     const tray=parent.closest(".inkEdgeTray");
@@ -312,6 +312,8 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
         }
         duplicate.value=editor.value;
         substitution.hidden=!variables.length;
+        if(variables.length && substitution.parentElement!==panel) panel.insertBefore(substitution,controls);
+        else if(!variables.length) substitution.remove();
         resizeFields();
     }
     editor.oninput=()=>{
@@ -347,6 +349,7 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
         fields.clear();
         assignments.replaceChildren();
         substitution.hidden=true;
+        substitution.remove();
         parent.style.removeProperty("--ink-editor-width");
         panel.hidden=true;
     }

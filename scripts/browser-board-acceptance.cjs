@@ -298,7 +298,7 @@ const path=require("node:path");
             };
             const original=".inkEditor > textarea";
             await editField(original,"9/10*15+1/10*7");
-            assert.equal((await shadow(".inkSubstitution")).hidden,true);
+            assert.equal(await shadow(".inkSubstitution"),null);
             await editField(original,"3*((9-8*y)^-1)^(1/2)");
             assert.equal((await shadow(".inkSubstitution textarea")).value,"3*((9-8*y)^-1)^(1/2)");
             assert.ok((await shadow('.inkAssignments input[aria-label="y ="]')).width>0);
