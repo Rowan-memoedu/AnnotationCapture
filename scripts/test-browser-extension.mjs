@@ -46,7 +46,7 @@ test("native shortcut dispatch rejects a stale or background document before ope
         host.shortcut=()=>true;
         document.hasFocus=()=>false;
         assert.equal(await activateBoard("paper",address,Date.now()+1000),true);
-        assert.equal(opened,1,"an existing whiteboard acknowledges without switching mode");
+        assert.equal(opened,1,"an existing whiteboard acknowledges without waiting for draft restoration");
     } finally {
         delete globalThis[symbol];delete globalThis.location;delete globalThis.document;
     }

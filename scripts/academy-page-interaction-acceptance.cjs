@@ -150,17 +150,23 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         async function hit(selector,allowed) {
             const el=page.locator(selector);
             await el.scrollIntoViewIfNeeded();
-            const box=await el.boundingBox();
-            await page.waitForFunction(({selector,x,y,allowed})=>{
+            await page.waitForFunction(({selector,allowed})=>{
+                const element=document.querySelector(selector),box=element?.getBoundingClientRect();
+                if(!box?.width || !box.height) return false;
+                const x=box.x+box.width/2,y=box.y+box.height/2;
                 const target=document.elementFromPoint(x,y);
-                return allowed?document.querySelector(selector).contains(target):target?.hasAttribute("data-annotation-board");
-            },{selector,x:box.x+box.width/2,y:box.y+box.height/2,allowed});
+                return allowed?element.contains(target):target?.hasAttribute("data-annotation-board");
+            },{selector,allowed});
+            const box=await el.boundingBox();
             return [box.x+box.width/2,box.y+box.height/2];
         }
         await open("page");
         assert.match((await visible("iframe.page")).clip,/^path\(/);
         await draw(700,180);
         assert.ok(await ink()>10);
+        const choice=await hit("#a",true);
+        await draw(90,choice[1],choice[0]-70,0);
+        assert.deepEqual(await page.evaluate(()=>events),[],"a stroke crossing a control does not activate it");
         for(const id of ["a","b","help","progressBarNextButton","dropdown","two","submit"]) {
             await page.mouse.click(...await hit("#"+id,true));
         }
@@ -225,8 +231,7 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         await page.waitForURL(lesson);
         await canvas();
         assert.ok(await ink()>10,"original page ink survives navigation");
-        // The desktop/native router can acknowledge the existing board even
-        // when its configured default is different.
+        // A repeated shortcut on the current default leaves its ink available.
         await worker.evaluate(()=>chrome.storage.local.set({whiteboardShortcutMode:"page"}));
         const accepted=await worker.evaluate(async url=>{
             const [tab]=await chrome.tabs.query({url});
@@ -235,6 +240,14 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         assert.equal(accepted,true);
         await page.keyboard.press("Alt+w");
         await visible("iframe.page");
+        assert.ok(await ink()>10);
+        await worker.evaluate(()=>chrome.storage.local.set({whiteboardShortcutMode:"paper"}));
+        assert.equal(await worker.evaluate(async url=>{
+            const [tab]=await chrome.tabs.query({url});
+            return chrome.tabs.sendMessage(tab.id,{board:"shortcut",mode:"paper",until:Date.now()+1500},{frameId:0});
+        },lesson),true);
+        await visible("iframe.paper");
+        await open("page");
         await setting.uncheck();
         await page.bringToFront();
         await hit("#a",false);
@@ -242,6 +255,18 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         await setting.check();
         await page.bringToFront();
         await hit("#a",true);
+        const editor=await canvas();
+        await editor.focus();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(()=>document.elementFromPoint(700,180)?.hasAttribute("data-annotation-board")===false);
+        await options.waitForFunction(async lesson=>{
+            const [tab]=await chrome.tabs.query({url:lesson});
+            const key="academy-board-mode-"+tab.id;
+            return !Object.hasOwn(await chrome.storage.session.get(key),key);
+        },lesson);
+        await page.reload();
+        await page.locator("[data-annotation-board]").waitFor({state:"attached"});
+        assert.equal(await inspect("iframe.page"),null,"an explicitly closed board is not restored");
         await page.goto("https://example.test/");
         await worker.evaluate(async()=>{
             const [tab]=await chrome.tabs.query({url:"https://example.test/"});

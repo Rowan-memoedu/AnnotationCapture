@@ -43,7 +43,7 @@ async function mount() {
     let {whiteboardLanguage:language,whiteboardShortcutMode,whiteboardPageClicks,whiteboardPageClickSite}=await chrome.storage.local.get(
         ["whiteboardLanguage","whiteboardShortcutMode","whiteboardPageClicks","whiteboardPageClickSite"]);
     let shortcutMode=normalizeShortcutMode(whiteboardShortcutMode);
-    const interaction=academy?academyInteraction(host,signal):undefined;
+    const interaction=academy?academyInteraction(host,signal,scheduleCheck):undefined;
     const directClicks=()=>academy && whiteboardPageClicks===true &&
         (whiteboardPageClickSite??"math-academy")==="math-academy";
     const english=()=>language==="en";
@@ -86,13 +86,21 @@ async function mount() {
         }
     }
     let page,mode,passing=false,permanent=false,operation=0,busy=false,binding,detached=false;
-    let preferences={},generation=0,tracking,raf,checking=false;
+    let preferences={},generation=0,tracking,raf,checking=false,contextTimer;
     const active=()=>boards.get(mode);
     function syncInteraction() {
         interaction?.set(active()?.iframe,directClicks() && mode==="page" && !passing);
     }
     function rememberMode() {
         if(academy) void rpc("academy-board-mode",{mode:directClicks()?mode??null:null}).catch(()=>{});
+    }
+    function scheduleCheck() {
+        // Native navigation may replace the visible step without changing its
+        // URL. Rebind promptly after its handlers have run.
+        if(!contextTimer && mode && directClicks()) contextTimer=setTimeout(()=>{
+            contextTimer=undefined;
+            void check();
+        },120);
     }
     function shortcut(next) {
         // Acknowledge an existing board immediately. Apply the normal default
@@ -412,6 +420,7 @@ async function mount() {
         if(!preserveMode) rememberMode();
         section.hidden=true;dockState(false);
         clearInterval(tracking);
+        clearTimeout(contextTimer);contextTimer=undefined;
     }
     async function open(next,linking=false) {
         if(!validLanguage(language) && !await pick()) return;
@@ -532,6 +541,7 @@ async function mount() {
         if(contentChanged || (completion && records.some(record=>record.target.contains(completion)))) views.refresh();
         if(contentChanged) position();
         else interaction?.schedule();
+        if(contentChanged) scheduleCheck();
     });
     observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,
         attributeFilter:["hidden","class","style","disabled","aria-disabled","aria-expanded","aria-hidden","inert","open"]});
@@ -574,6 +584,7 @@ async function mount() {
         detached=true;
         recognition?.abort();
         clearInterval(heartbeat);clearInterval(tracking);
+        clearTimeout(contextTimer);
         chrome.storage?.onChanged?.removeListener(languageChanged);
         life.abort();observer.disconnect();resize.disconnect();views.reset();
         for(const board of boards.values()) board.dispose();

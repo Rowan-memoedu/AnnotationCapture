@@ -51,7 +51,7 @@ export function interactionClip(width,height,openings,protectedFields) {
     return `path(evenodd, "${path}")`;
 }
 
-export function academyInteraction(host,signal) {
+export function academyInteraction(host,signal,onControl) {
     let frame,active=false,raf=0,targets=new Set();
     const observed=new Set();
     const resize=new ResizeObserver(()=>schedule());
@@ -99,7 +99,7 @@ export function academyInteraction(host,signal) {
             ![...targets].some(element=>element.contains(target))) {
             event.preventDefault();
             event.stopImmediatePropagation();
-        }
+        } else if(event.type==="pointerdown" || event.type==="click") onControl();
     }
     for(const type of ["pointerdown","mousedown","click","selectstart"])
         document.addEventListener(type,guard,{capture:true,signal});
