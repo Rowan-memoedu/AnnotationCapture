@@ -4,7 +4,11 @@
 
 首次打开白板可选择简体中文或 English。白板的「更多 → 白板语言」和扩展设置的「界面语言」均可切换，已打开的画布会同步更换提示和菜单。语言保存在当前浏览器的扩展设置中。内置网站使用同一个选择器，独立保存本站界面语言。切换不会重载题面、改写笔迹或翻译识别内容。工具栏仅显示图标，悬停或用 Tab 聚焦查看名称。
 
-运行 `pnpm run build:browser` 后，在 Chrome、Edge 中加载构建产物下的 `browser` 目录。普通网页使用扩展按钮或已分配的 Alt+W。若浏览器保留了其他扩展的按键，MA 页面仍可按 Alt+Shift+W。站点常驻权限只能在设置页逐站授予。MA 的分栏入口自动加载。GraspMemoEdu 只打开内置白板。
+运行 `pnpm run build:browser` 后，在 Chrome、Edge 中加载构建产物下的 `browser` 目录。普通 HTTP/HTTPS 网页无需编写站点适配器，点击扩展按钮即可打开侧边白板，按 Alt+W 打开全界面批注。分栏会为网页内容留出空间，窄窗口使用上读下写。MA 的原有分栏、题目定位和填答入口自动加载。GraspMemoEdu 使用内置白板。
+
+默认只请求当前标签页的临时操作权限。桌面端同时运行时，打开扩展设置的「在所有普通网页启用白板」，一次授予普通网页访问权限，即可在新网站使用 Alt+W 优先调用扩展。也可沿用原有的逐站常驻授权。全站授权仅在按快捷键或点击白板时加载编辑器。GraspMemoEdu、MA 和已常驻的站点保留原有入口。关闭全站授权后仍可点击扩展按钮临时启动。
+
+桌面 Alt+W 先尝试前台浏览器的 GraspMemoEdu 内置批注，再尝试已获授权且能够运行扩展的普通网页，浏览器未能接管时回退桌面全屏批注。MA 页面中的 Alt+W 也支持旧浏览器配置中主快捷键未分配的情况。Chrome 或 Edge 若保留旧的 Alt+Shift+W 绑定，在浏览器的扩展快捷键设置中将「开启或聚焦全界面批注」设为 Alt+W。浏览器内部页面、扩展商店和未允许访问的页面仍由桌面批注处理。
 
 MA 右侧贴边的笔形按钮打开白板。悬停或用 Tab 展开，学习页可查看今日 XP，课程和主题页有学习记录时可跳回上次 Topic。分栏沿用原站进度条，左侧阅读、右侧书写，窄窗口改为上读下写。拖动分隔线调宽度。
 
@@ -36,7 +40,7 @@ MA 多空题可以在同一张贴片上任意顺序逐行填入，也可以先�
 
 识别服务使用限白板用途的账号，普通网页仅提供识别、复制和本机计算。MA 的「提交」只填写和逐项回读，判题仍须显式操作原站。用户明确框选网页时才按需采集可见区，裁剪后仅发送选区。扩展不读取网站学习凭据。登录网站时走一次性授权，退出后暂停自动关联。偏好经白名单传输，笔迹、设备目录和诊断授权不参加同步。
 
-本地回归先执行 `node scripts/stage-browser.cjs`，再执行 `node scripts/browser-board-acceptance.cjs` 和 `node scripts/browser-result-acceptance.cjs`。前者覆盖入口、手写和恢复，后者验证独立打包的 MathJax、逐项复制、填写、部分计算和排版失败。两者需 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。
+本地回归先执行 `node scripts/stage-browser.cjs`，再执行 `node scripts/browser-board-acceptance.cjs`、`node scripts/browser-generic-acceptance.cjs` 和 `node scripts/browser-result-acceptance.cjs`。分别覆盖 MA 的入口、手写和恢复，未适配 HTTP/HTTPS 页面、固定布局、窄窗口和严格 CSP 下的双模式批注，以及独立打包的 MathJax、逐项复制、填写、部分计算和排版失败。需要 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。
 
 Windows 隔离验收统一用 `scripts/acceptance-chromium.cjs` 启动浏览器，合并 Playwright、脚本和系统兼容性所需的禁用项。用 `node scripts/acceptance-chromium-check.cjs <浏览器可执行文件路径>` 核对临时上下文和持久上下文两种启动方式的实际参数。
 

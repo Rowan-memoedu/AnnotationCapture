@@ -1,5 +1,5 @@
 import {graspRoot, openPageAnnotation} from "./grasp-annotation.js";
-import {siteAdapter, siteMatches} from "./sites.mjs";
+import {allWebOrigins, siteAdapter, siteMatches} from "./sites.mjs";
 import {fingerprint,mergeDraft,record} from "./board-store.mjs";
 import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
 import {getPersonal,personalSettings,savePersonal} from "./board-provider-vault.mjs";
@@ -44,12 +44,13 @@ async function question(sender,identityOnly=false) {
     return frame.result;
 }
 async function context(sender) {
-    const identity = siteAdapter(sender.url)?await question(sender,true):{};
+    const site=siteAdapter(sender.url);
+    const identity = site?await question(sender,true):{};
     if(identity.error) throw Error(identity.error);
     const {submitted,root,...stable}=identity;
     // An unresolved activity must not create a durable URL-only journal that
     // can be reopened on a different question after reloading the task.
-    const transient = /^\/tasks\/\d+\//.test(new URL(sender.url).pathname) && !stable.step;
+    const transient = site && /^\/tasks\/\d+\//.test(new URL(sender.url).pathname) && !stable.step;
     if(transient) stable.document=sender.documentId;
     const account=await current();
     const key=id=>fingerprint([documentAddress(sender.url),stable,id,sender.tab.incognito]);
@@ -75,21 +76,74 @@ export async function configureHost(pattern,enabled) {
         await chrome.scripting.registerContentScripts([{id,matches:[pattern],js:[hostFile],runAt:"document_idle",persistAcrossSessions:true}]);
     }
 }
-export async function openBoard(tab,mode) {
-    if (!tab?.id) return;
+const allSitesId="ink-all-sites";
+const shortcutFile="page-shortcut.js";
+async function installGlobalShortcut() {
+    const tabs=await chrome.tabs.query({url:allWebOrigins});
+    await Promise.allSettled(tabs.filter(tab=>tab.url && !tab.url.startsWith(graspRoot) && !siteAdapter(tab.url))
+        .map(tab=>chrome.scripting.executeScript({target:{tabId:tab.id},files:[shortcutFile]})));
+}
+export async function configureAllHosts(enabled) {
+    const registered=await chrome.scripting.getRegisteredContentScripts();
+    const exists=registered.some(row=>row.id===allSitesId);
+    if(enabled) {
+        if(!await chrome.permissions.contains({origins:allWebOrigins})) throw Error("尚未获得普通网页的访问权限");
+        if(!exists) await chrome.scripting.registerContentScripts([{
+            id:allSitesId,matches:allWebOrigins,excludeMatches:[...siteMatches,graspRoot+"*"],
+            js:[shortcutFile],runAt:"document_idle",persistAcrossSessions:true,
+        }]);
+        await installGlobalShortcut();
+    } else {
+        if(exists) await chrome.scripting.unregisterContentScripts({ids:[allSitesId]});
+        const pinned=registered.filter(row=>row.id.startsWith("ink-") && row.id!==allSitesId).flatMap(row=>row.matches);
+        const retained=new Set((await chrome.tabs.query({url:[...siteMatches,graspRoot+"*",...pinned]})).map(tab=>tab.id));
+        for(const tab of await chrome.tabs.query({url:allWebOrigins})) {
+            await chrome.tabs.sendMessage(tab.id,{board:"disable-global"},{frameId:0}).catch(()=>{});
+            if(!retained.has(tab.id)) await chrome.tabs.sendMessage(tab.id,{board:"dispose"},{frameId:0}).catch(()=>{});
+        }
+        await chrome.permissions.remove({origins:allWebOrigins});
+    }
+}
+// This runs in the top frame's isolated world, after injection. Native
+// requests expire even if injection or extension startup was delayed.
+export async function activateBoard(mode,url,until) {
+    const host=await globalThis[Symbol.for("annotation.whiteboard.host")];
+    const address=value=>value.endsWith("#") && new URL(value).hash===""?value.slice(0,-1):value;
+    if(!host || address(location.href)!==address(url)) return false;
+    if(until!==null) {
+        if(!Number.isFinite(until) || Date.now()>=until || document.hidden || !document.hasFocus()) return false;
+        // Acknowledge dispatch, not completion: first-use language selection
+        // and draft restoration must not trigger a second desktop capture.
+        host.open(mode).catch(host.report);
+        return true;
+    }
+    await host.open(mode);
+    return true;
+}
+export async function openBoard(tab,mode,until,documentId) {
+    if (tab?.id===undefined || !tab.url || (until!==undefined && Date.now()>=until)) return false;
     try {
         if(tab.url?.startsWith(graspRoot)) {
-            const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:openPageAnnotation,args:[graspRoot,Date.now()+3000]});
+            const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:openPageAnnotation,args:[graspRoot,until??Date.now()+3000]});
             if(!frame.result) throw Error("请在网站的学习页面使用内置白板");
         } else {
             if (!/^https?:\/\//.test(tab.url)) throw Error("此页面受浏览器保护，请打开普通网页");
-            await chrome.scripting.executeScript({target:{tabId:tab.id},files:[hostFile]});
-            await chrome.tabs.sendMessage(tab.id,{board:"open",mode},{frameId:0});
+            const target=documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id};
+            const [injected]=await chrome.scripting.executeScript({target,files:[hostFile]});
+            const [frame]=await chrome.scripting.executeScript({
+                target:injected?.documentId ? {tabId:tab.id,documentIds:[injected.documentId]} : {tabId:tab.id},
+                func:activateBoard,args:[mode,tab.url,until??null],
+            });
+            if(!frame?.result) return false;
         }
-        await chrome.action.setBadgeText({tabId:tab.id,text:""});
+        void chrome.action?.setBadgeText({tabId:tab.id,text:""}).catch(()=>{});
+        return true;
     } catch (error) {
-        await chrome.action.setBadgeText({tabId:tab.id,text:"!"});
-        await chrome.action.setTitle({tabId:tab.id,title:"白板未打开 · "+error.message});
+        if(until===undefined) {
+            await chrome.action.setBadgeText({tabId:tab.id,text:"!"}).catch(()=>{});
+            await chrome.action.setTitle({tabId:tab.id,title:"白板未打开 · "+error.message}).catch(()=>{});
+        }
+        return false;
     }
 }
 const active=new Map();
@@ -130,9 +184,10 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
     });
     chrome.runtime.onInstalled.addListener(async()=>{
         const registered=await chrome.scripting.getRegisteredContentScripts();
-        const matches=[...siteMatches,...registered.filter(row=>row.id.startsWith("ink-")).flatMap(row=>row.matches)];
+        const matches=[...siteMatches,...registered.filter(row=>row.id.startsWith("ink-") && row.id!==allSitesId).flatMap(row=>row.matches)];
         for(const tab of await chrome.tabs.query({url:matches}))
-            chrome.scripting.executeScript({target:{tabId:tab.id},files:[hostFile]}).catch(()=>{});
+            if(!tab.url?.startsWith(graspRoot)) chrome.scripting.executeScript({target:{tabId:tab.id},files:[hostFile]}).catch(()=>{});
+        if(registered.some(row=>row.id===allSitesId)) await installGlobalShortcut();
     });
     chrome.tabs.onActivated.addListener(({windowId})=>{for(const [doc,item] of active) if(item.window===windowId) active.delete(doc);});
     chrome.tabs.onRemoved.addListener(id=>{for(const [doc,item] of active) if(item.tab===id) active.delete(doc);});
@@ -145,6 +200,7 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
             if(msg.action==="login") return authorize({inviteCode:msg.code,source:"invite"},true);
             if(msg.action==="logout") return signOut();
             if(msg.action==="host") return configureHost(msg.pattern,msg.enabled);
+            if(msg.action==="all-hosts") return configureAllHosts(msg.enabled===true);
             if(msg.action==="status") return {...await updatePreferences(),desktop:!!nativePort()};
             if(msg.action==="preferences") return updatePreferences(msg.patch);
             if(msg.action==="personal-status") return personalSettings();
@@ -157,6 +213,11 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
             throw Error("不支持的设置操作");
         }
         checkedTab(sender);
+        if(msg.action==="shortcut") {
+            const tab=await foreground(sender);
+            if(!Number.isFinite(msg.until) || msg.until>Date.now()+1500) return false;
+            return openBoard(tab,"page",msg.until,sender.documentId);
+        }
         if(msg.action==="options"){
             const pattern=new URL(sender.url).origin+"/*";
             const params=siteAdapter(sender.url)?"":"?site="+encodeURIComponent(pattern);

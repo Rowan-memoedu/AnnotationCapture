@@ -21,7 +21,7 @@ exports.openTestBoard=async (viewport,{profile="",channel="chromium",probe,sourc
         const file=path.join(extension,"manifest.json");
         const manifest=JSON.parse(fs.readFileSync(file,"utf8"));
         manifest.permissions=manifest.permissions.filter(permission=>permission!=="nativeMessaging");
-        if(fixtureHosts.some(host=>host!=="http://127.0.0.1/*")) throw Error("Unexpected fixture host");
+        if(fixtureHosts.some(host=>!["http://127.0.0.1/*","http://example.test/*","https://example.test/*"].includes(host))) throw Error("Unexpected fixture host");
         manifest.host_permissions.push(...fixtureHosts);
         fs.writeFileSync(file,JSON.stringify(manifest));
         const browser=await chromium.launchPersistentContext(profile,{headless:true,channel,

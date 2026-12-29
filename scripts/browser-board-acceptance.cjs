@@ -564,7 +564,14 @@ const path=require("node:path");
         await page.waitForFunction(()=>document.querySelectorAll("[data-annotation-board]").length===1);
         assert.equal(await page.locator("body").getAttribute("data-preserved"),"learner");
         await openFromDock();
+        await page.locator("#task-1").focus();
+        await page.keyboard.press("Alt+w");
+        for(let i=0;i<50 && !(await shadow("iframe.page:not([hidden])"))?.width;i++) await page.waitForTimeout(100);
+        assert.ok((await shadow("iframe.page:not([hidden])"))?.width>1000,"MA uses Alt+W directly");
         assert.deepEqual(errors,[]);
         console.log("Browser whiteboard passed: isolated frame, real pointer input, local restore, scrolling, teardown");
     } finally {await dispose();}
-})().catch(error=>{console.error(error);process.exitCode=1;});
+})().then(()=>{
+    // The existing product-release browser check also exercises unadapted sites.
+    require("node:child_process").execFileSync(process.execPath,[path.join(__dirname,"browser-generic-acceptance.cjs")],{stdio:"inherit"});
+}).catch(error=>{console.error(error);process.exitCode=1;});

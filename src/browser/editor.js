@@ -7,7 +7,9 @@ export const rpc=async (action,message={})=>{
 };
 export function createEditor(mode,container,host,events) {
     const iframe = document.createElement("iframe");
-    const ticket=crypto.randomUUID();
+    // randomUUID is limited to secure contexts. HTTP pages also support
+    // cryptographically strong random bytes in the isolated world.
+    const ticket=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
     const channel=new MessageChannel();
     const port=channel.port1;
     const origin=chrome.runtime.getURL("").replace(/\/$/,"");

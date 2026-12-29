@@ -28,6 +28,12 @@ async function mount() {
     host.setAttribute("data-annotation-board",chrome.runtime.getManifest().version);
     const life=new AbortController();
     const {signal}=life;
+    document.addEventListener("securitypolicyviolation",event=>{
+        // Restrictive sites may allow the isolated extension frame but block
+        // data-URI masks on the page-side toolbar. Keep those tools readable.
+        if(event.disposition==="enforce" && /^(?:img-src|default-src)$/.test(event.effectiveDirective) &&
+            /^data(?::|$)/.test(event.blockedURI)) host.setAttribute("data-ink-text-icons","");
+    },{signal});
     const views=layout(academy,root,host);
     const boards=new Map();
     let {whiteboardLanguage:language}=await chrome.storage.local.get("whiteboardLanguage");
@@ -481,17 +487,18 @@ async function mount() {
     window.addEventListener("blur",()=>pass(false),{signal});
     window.addEventListener("keyup",e=>{if(e.code==="Space" && passing) pass(false);},{signal});
     window.addEventListener("keydown",e=>{
-        // Existing unpacked installs can leave new commands unassigned. In the
-        // site host reserve only the fallback, never the user's Alt+W binding.
-        if(academy && e.isTrusted && !e.defaultPrevented && !e.isComposing &&
-           e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==="KeyW") {
+        // A page may receive the shortcut when the extension command has not
+        // been assigned in an older browser profile.
+        if(e.isTrusted && !e.isComposing && e.altKey && (!e.shiftKey || academy) &&
+           !e.ctrlKey && !e.metaKey && e.code==="KeyW") {
             e.preventDefault();
+            e.stopImmediatePropagation();
             if(!e.repeat) void open("page").catch(error=>message(error.message));
             return;
         }
         if(!mode || e.isComposing || e.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
         if(e.key==="Escape" && passing) {permanent=false;pass(false);}
-    },{signal});
+    },{signal,capture:true});
     function listener(msg,_sender,reply) {
         if(msg?.board==="dispose") {dispose();reply(true);return;}
         if(msg?.board!=="open") return;
@@ -520,5 +527,5 @@ async function mount() {
     chrome.storage.onChanged.addListener(languageChanged);
     chrome.runtime.onMessage.addListener(listener);
     window.addEventListener("pagehide",e=>{if(!e.persisted) dispose();},{signal});
-    return {open,dispose};
+    return {open,dispose,report:error=>message(error.message)};
 }
