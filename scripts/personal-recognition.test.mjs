@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {personalRecognize} from "../browser/personal-recognition.js";
+import {personalRecognize} from "../src/browser/personal-recognition.js";
 import {validateEndpoint} from "../browser/board-provider-vault.mjs";
 
 test("personal endpoint validation rejects credential and non-HTTPS remote URLs",()=>{

@@ -1,6 +1,5 @@
 import { record } from "./board-store.mjs";
 import {getPersonal} from "./board-provider-vault.mjs";
-import {personalRecognize} from "./personal-recognition.js";
 
 const root = "https://124.221.144.155/annotationcapture/api/";
 export const current = () => record("accounts", "current");
@@ -18,9 +17,10 @@ async function gateway(path, body, token) {
     }
     return data;
 }
-export async function recognize(path,body,accountId) {
+export async function recognize(path,body,accountId,personalRecognize) {
     const config=await getPersonal();
     if(config) {
+        if(!personalRecognize) throw Error("Personal API router is unavailable.");
         return personalRecognize(config,path,body);
     }
     // Legacy preferences may still contain the retired managed OpenAI option.

@@ -3,7 +3,6 @@ import {siteAdapter, siteMatches} from "./sites.mjs";
 import {fingerprint,mergeDraft,record} from "./board-store.mjs";
 import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
 import {getPersonal,personalSettings,savePersonal} from "./board-provider-vault.mjs";
-import {personalRecognize} from "./personal-recognition.js";
 
 const hostFile = "host.js";
 // After an update, existing Academy tabs have lost their isolated world.
@@ -95,7 +94,7 @@ export async function openBoard(tab,mode) {
 }
 const active=new Map();
 let websiteRecognition=false;
-export function installWhiteboard(writeQuestion,nativePort) {
+export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
     chrome.runtime.onMessageExternal.addListener((message,sender,respond)=>{
         if(sender.frameId!==0 || !sender.url?.startsWith(graspRoot) || sender.tab?.incognito ||
            message?.board!==1) return;
@@ -228,7 +227,7 @@ export function installWhiteboard(writeQuestion,nativePort) {
                 delete body.layout;
                 delete body.targetIds;
             }
-            const data=await recognize(fields?"answer-fields":"recognize",body,op.account);
+            const data=await recognize(fields?"answer-fields":"recognize",body,op.account,personalRecognize);
             if(active.get(doc)!==op) throw Error("已切换标签页，识别结果已过期");
             return data;
         }
