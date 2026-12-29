@@ -91,6 +91,12 @@ setQuestion(93);
                 }
                 if(url.endsWith("/answer-fields")) {
                     const field=data.context.fields[0];
+                    if(self.componentReview) {
+                        if(!data.reviewPng || data.choiceReviewLayout!=="components" || !field.optionLabels.some(label=>label.includes('pq')))
+                            throw Error("Expected independent glyph view and original option labels");
+                        self.reads.push({path:"answer-fields",ticket:data.operationId});
+                        return Response.json({status:"clarify",message:"Check the letters.",readings:["p(7+\\sqrt{3pp})","p(7+\\sqrt{3pq})"]});
+                    }
                     if(!data.png || field.format!=="choice" || field.optionLabels.join()!=="2,5,3" ||
                         !data.context.question.includes("Choose the larger number.") || data.context.targetIds.join()!=="s1")
                         throw Error("Missing actual choice content");
@@ -274,6 +280,40 @@ setQuestion(93);
         assert.notEqual(reads[0].ticket,reads[1].ticket);
         assert.equal(await page.locator('[aria-checked=true]').count(),0);
         assert.equal(await page.evaluate(()=>window.grades),0);
+        await page.evaluate(()=>{
+            setQuestion(98);
+            const values=['p(7+√(3pp))','p(7+√(3pq))','q(7+√(3pq))'];
+            document.querySelectorAll('.questionWidget-choicesTable tr td:nth-child(2)').forEach((cell,i)=>cell.textContent=values[i]);
+        });
+        await page.waitForTimeout(1800);
+        paper=await canvas();
+        assert.equal(await ink(paper),0);
+        await draw(paper);
+        box=await paper.boundingBox();
+        await page.mouse.move(box.x+170,box.y+130);await page.mouse.down();
+        await page.mouse.move(box.x+190,box.y+167,{steps:10});await page.mouse.up();
+        await worker.evaluate(()=>{self.reads=[];self.componentReview=true;});
+        await page.mouse.move(box.x+100,box.y+90);
+        await page.mouse.move(box.x+100,box.y+4,{steps:8});
+        await page.waitForTimeout(250);
+        await action('header [aria-label="Submit"]');
+        await region('latex');
+        for(let n=0;n<60 && (await worker.evaluate(()=>self.reads.length))<1;n++) await page.waitForTimeout(100);
+        await page.waitForTimeout(500);
+        assert.deepEqual(await worker.evaluate(()=>self.reads.map(r=>r.path)),["answer-fields"]);
+        const reviewed=await worker.evaluate(async lesson=>{
+            const [tab]=await chrome.tabs.query({url:lesson});
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+                const root=chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-annotation-board]'));
+                const card=root.querySelector('.inkResults > div');
+                return {readings:card.querySelectorAll('.ac-result-row').length,fill:!!card.querySelector('.ac-fill-result')};
+            }});
+            return result;
+        },lesson);
+        assert.deepEqual(reviewed,{readings:2,fill:false});
+        assert.equal(await page.locator('[aria-checked=true]').count(),0);
+        assert.equal(await page.evaluate(()=>window.grades),0);
+        await worker.evaluate(()=>{self.componentReview=false;});
         for(const [id,replies,expected] of [[96,[null,'5','5'],'5'],[97,[null,'5','6'],'']]) {
             await page.evaluate(setId=>setFreeQuestion(setId),id);
             await page.waitForTimeout(1800);

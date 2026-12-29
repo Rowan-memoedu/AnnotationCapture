@@ -42,6 +42,7 @@ export const labels=interfaceLabels({
     "识别结果与原式": "Recognition result and expression",
     "填入": "Fill",
     "请填写题目中的单个有效选项": "Enter one valid option from the question",
+    "两次笔迹识别不一致或缺少独立字形确认，请核对变量、根号和指数后重新圈选。": "The handwriting readings did not agree. Check the variables, radical signs and exponents, then select the ink again.",
     "复制": "Copy",
     "已复制": "Copied",
     "贴在屏幕上": "Pin on screen",

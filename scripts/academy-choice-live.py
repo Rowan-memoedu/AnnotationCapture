@@ -45,7 +45,8 @@ def main():
             try:
                 # Expected values are never included in the provider request or matcher.
                 result = provider.recognize_fields(png, context, calculation=case.get("calculation", False),
-                                                   trace=trace, decimal_places=case.get("decimalPlaces"), review_png=review)
+                                                   trace=trace, decimal_places=case.get("decimalPlaces"), review_png=review,
+                                                   review_layout=case.get("reviewLayout"))
                 answers = result.get("answers", [])
                 selected = answers[0]["value"] if len(answers) == 1 else None
                 correct = (result.get("status") == "clarify" if case["expected"] is None else

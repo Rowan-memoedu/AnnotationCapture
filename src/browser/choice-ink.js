@@ -73,3 +73,63 @@ export async function prepareChoiceInk(png) {
     };
     return {png:encode(normalized.primary),reviewPng:encode(normalized.review)};
 }
+
+export function choiceNeedsComponentReview(labels=[]) {
+    return labels.some(label=>{
+        const value=label.trim();
+        if(!/^\$.*\$$/.test(value) && !/[+*/^=<>≤≥−-]/.test(value)) return false;
+        if(/\\(?:text|mathrm)\b/.test(value)) return false;
+        const glyphs=value.replace(/\\[A-Za-z]+/g," ");
+        const roots=value.replace(/\\(?!sqrt\b)[A-Za-z]+/g," ");
+        return /[A-Za-zα-ωΑ-Ω]/.test(glyphs) && (/\\sqrt(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*?[A-Za-zα-ωΑ-Ω]/.test(roots) ||
+            /[A-Za-zα-ωΑ-Ω]\s*(?:\^\s*\{?\d+\}?\s*)?[A-Za-zα-ωΑ-Ω]/.test(glyphs));
+    });
+}
+
+// The lower panels are magnified copies of connected components of the
+// original image. They let a second vision pass inspect individual glyphs
+// without using any printed options or rearranging the complete expression.
+export async function prepareComponentReview(png) {
+    const image=new Image();image.src=png;await image.decode();
+    const source=document.createElement("canvas"),w=source.width=image.naturalWidth,h=source.height=image.naturalHeight;
+    if(w*h<4 || w*h>1_000_000) return;
+    const context=source.getContext("2d",{willReadFrequently:true});
+    context.fillStyle="white";context.fillRect(0,0,w,h);context.drawImage(image,0,0);
+    const pixels=context.getImageData(0,0,w,h).data;
+    const mask=new Uint8Array(w*h),queue=new Int32Array(w*h),parts=[];
+    for(let i=0;i<w*h;i++) mask[i]=Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])<205?1:0;
+    for(let i=0;i<w*h;i++) {
+        if(!mask[i]) continue;
+        mask[i]=0;queue[0]=i;
+        let head=0,tail=1,x0=w,y0=h,x1=0,y1=0;
+        while(head<tail) {
+            const index=queue[head++],x=index%w,y=Math.floor(index/w);
+            x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+            for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
+                const nx=x+dx,ny=y+dy;
+                if(nx<0 || nx>=w || ny<0 || ny>=h) continue;
+                const next=ny*w+nx;
+                if(mask[next]) {mask[next]=0;queue[tail++]=next;}
+            }
+        }
+        if(tail>=4) parts.push({x:x0,y:y0,w:x1-x0+1,h:y1-y0+1});
+        if(parts.length>24) return;
+    }
+    if(parts.length<2) return;
+    parts.sort((a,b)=>a.x-b.x||a.y-b.y);
+    const cell=112,columns=Math.min(parts.length,7),width=Math.max(640,columns*cell),top=260;
+    const target=document.createElement("canvas");
+    target.width=width;target.height=top+Math.ceil(parts.length/columns)*cell;
+    const out=target.getContext("2d");
+    out.fillStyle="white";out.fillRect(0,0,width,target.height);
+    const upperScale=Math.min((width-30)/w,(top-30)/h);
+    out.drawImage(source,(width-w*upperScale)/2,(top-h*upperScale)/2,w*upperScale,h*upperScale);
+    out.fillStyle="#f5f5f5";out.fillRect(0,top,width,target.height-top);
+    for(const [index,part] of parts.entries()) {
+        const x=index%columns*cell,y=top+Math.floor(index/columns)*cell;
+        out.fillStyle="white";out.fillRect(x+3,y+3,cell-6,cell-6);
+        const scale=Math.min((cell-22)/part.w,(cell-22)/part.h,8);
+        out.drawImage(source,part.x,part.y,part.w,part.h,x+(cell-part.w*scale)/2,y+(cell-part.h*scale)/2,part.w*scale,part.h*scale);
+    }
+    return target.toDataURL("image/png");
+}

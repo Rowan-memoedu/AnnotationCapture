@@ -4,8 +4,8 @@ import {recognitionCard, recognitionRequest} from "./result-card";
 import {rpc} from "./editor";
 
 import {asPng,prepareCalculationInk} from "./area";
-import {matchPersonalChoice} from "./choice-content";
-import {prepareChoiceInk} from "./choice-ink";
+import {matchPersonalChoice,choiceHasUnits} from "./choice-content";
+import {prepareChoiceInk,choiceNeedsComponentReview,prepareComponentReview} from "./choice-ink";
 import {prepareIsolatedInk,confirmIsolatedGlyph} from "./isolated-ink-review";
 const unreadable="无法辨认，请缩小选区或调整原稿";
 export async function calculate(expression,decimalPlaces,cas=true) {
@@ -31,7 +31,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
     let choiceClarify;
     if(begin.choiceMapped) {
         const choice=await readChoice(begin,png,format,decimalPlaces);
-        if(choice.identity) return choice;
+        if(choice.identity || choice.review) return choice;
         choiceClarify=choice.warning;
         // An ambiguous choice can still be copied as ordinary transcription.
         // Never enable filling from a general OCR result after that decision.
@@ -122,14 +122,24 @@ async function readChoice(begin,png,format,decimalPlaces) {
     if(format==="calculatorDecimal") options.decimalPlaces=decimalPlaces;
     const prepared=await prepareChoiceInk(png);
     if(prepared.reviewPng) options.reviewPng=prepared.reviewPng;
+    const componentReview=choiceNeedsComponentReview(field.optionLabels);
+    if(componentReview) {
+        const view=await prepareComponentReview(png);
+        if(view) {options.reviewPng=view;options.choiceReviewLayout="components";}
+    }
     const data=await rpc("read",{ticket:begin.ticket,png:prepared.png,options});
     if(data.status==="transcribed") {
         const declared=[...begin.context.question.matchAll(/\bto\s+\$?(\d+)\$?\s+decimal places?\b/gi)].map(match=>Number(match[1]));
         const precision=new Set(declared);
         const digits=precision.size===1 && declared[0]<=14?declared[0]:options.decimalPlaces;
         let value=await matchPersonalChoice(field,data,calculate,choiceAnswer,digits);
+        const alternate=data.review?await matchPersonalChoice(field,data.review,calculate,choiceAnswer,digits):undefined;
+        const explicit=data.ink?.length===1 && value && choiceAnswer(field,data.ink[0])===value &&
+            !field.optionLabels?.some(label=>/^\$?[A-Za-z]\$?$/.test(label.trim()));
+        if(componentReview && !explicit && (!options.choiceReviewLayout || !value || alternate!==value))
+            return choiceReviewCard([...(data.ink||[]),...(data.review?.ink||[])],"两次笔迹识别不一致或缺少独立字形确认，请核对变量、根号和指数后重新圈选。");
         if(data.review) {
-            const alternate=await matchPersonalChoice(field,data.review,calculate,choiceAnswer,digits);
+            if(choiceHasUnits(field.optionLabels) && alternate!==value) return {warning:"两次笔迹识别匹配到不同选项，请核对后重新圈选"};
             if(value && alternate && value!==alternate) return {warning:"两次笔迹识别匹配到不同选项，请核对后重新圈选"};
             value ||= alternate;
         }
@@ -137,7 +147,7 @@ async function readChoice(begin,png,format,decimalPlaces) {
         data.status="ready";
         data.answers=[{id:field.id,value}];
     }
-    if(data.status==="clarify") return {warning:data.message || "请圈选与一个选项等价的最终答案"};
+    if(data.status==="clarify") return choiceReviewCard(data.readings,data.message || "请圈选与一个选项等价的最终答案");
     if(data.status!=="ready" || data.answers?.length!==1) throw Error("识别结果与原题控件不一致");
     const answer=data.answers[0];
     if(answer.id!==field.id || !field.options.includes(answer.value)) throw Error("识别结果与原题控件不一致");
@@ -145,6 +155,12 @@ async function readChoice(begin,png,format,decimalPlaces) {
     const formula=label.startsWith("$") && label.endsWith("$");
     const text=formula?label.slice(1,-1):label;
     return {identity:begin.identity,choice:field,answers:[answer],text,displayParts:[formula?{text,latex:text}:{text}]};
+}
+function choiceReviewCard(readings,warning) {
+    if(!Array.isArray(readings)) return {warning};
+    const values=[...new Set(readings.filter(value=>typeof value==="string" && value.trim() && value.length<=2048))].slice(0,3);
+    return values.length?{review:true,warning,text:values.join("\n"),parts:values,
+        displayParts:values.map(text=>({text,latex:text}))}:{warning};
 }
 export function choiceAnswer(field,text) {
     let value=text.trim();
