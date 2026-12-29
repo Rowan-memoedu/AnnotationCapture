@@ -19,6 +19,12 @@
 
 合并前可通过 `gh workflow run product-release.yml --ref <分支> -f source=<该分支完整提交哈希>` 验证指定候选提交。候选分支会运行受影响的构建，发布步骤由 `main` 执行。
 
+## 白板实测
+
+构建扩展后用 `node scripts/whiteboard-live-latency.cjs --personal <samples.json>` 或 `--managed` 自愿运行付费识别。个人模式读取 `DEEPSEEK_API_KEY`，统一模式读取 `ANNOTATION_INVITE_FILE` 指向的私有邀请码文件。只使用合成笔迹和隔离账号，样本、凭据及日志保存在仓库外。测试在独立浏览器中加载打包扩展，拦截课程页面并确认未触发判题。统一模式按服务限额在试次之间留出间隔。
+
+输入为 JSON 数组，每项包含 `ink`（每笔由一串 `[x,y]` 坐标构成）、`expected`（期望公式，多条以换行分隔）、`mode`（page 或 paper）、`scope`（region 或 full）、`intent`（Recognize 或 Submit）。两条服务路径分别统计。从框选松手或全屏确认，到公式排版后下一帧，提交还须通过控件回读。每组要求全部正确且 P95 小于 1000 毫秒，保留首轮、慢请求及超时。另查网关测试中的条件、多空顺序、拒识和旧协议兼容。
+
 ## 构建输入
 
 桌面打包从 `scripts/build-inputs/calculator/` 读取计算器资源，逐文件核对 `scripts/calculator-source.json` 的 SHA-256。更新计算器时，从指定的 GraspMemoEdu 提交同步清单内的资源和许可证，再一起更新提交号及哈希。Windows 和 macOS 包均使用该提交的资源。独立白板沿用 GraspMemoEdu 提交 `40d7ee0d692e1f0355e308c74a6d83e02bc875c2` 中的打包脚本，副本在 `scripts/build-inputs/bundle_whiteboard.py`。修改白板打包规则并影响交付字节时，同步更新 `package.json` 的产品版本并执行白板构建验收。

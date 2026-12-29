@@ -15,6 +15,17 @@ function load(file: "render" | "startup") {
 }
 
 let renderer: Promise<void> | undefined;
+export async function prepareTypeset() {
+    if (location.protocol !== "chrome-extension:") return;
+    renderer ??= load("render")
+        .then(() => load("startup"))
+        .catch((error) => {
+            renderer = undefined;
+            throw error;
+        });
+    await renderer;
+}
+
 export async function typesetPreview(latex: string) {
     if (
         location.protocol !== "chrome-extension:" ||
@@ -23,13 +34,7 @@ export async function typesetPreview(latex: string) {
         latex.length > 4000
     )
         throw Error("Invalid preview");
-    renderer ??= load("render")
-        .then(() => load("startup"))
-        .catch((error) => {
-            renderer = undefined;
-            throw error;
-        });
-    await renderer;
+    await prepareTypeset();
     const render = (window as FormulaWindow).renderFormula;
     if (!render) throw Error("Typesetter unavailable");
     return render(latex, "#000000");

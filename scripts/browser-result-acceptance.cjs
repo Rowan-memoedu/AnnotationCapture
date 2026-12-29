@@ -164,6 +164,15 @@ async function checkRepeatedFill(browser) {
         self.fetch=async(path,{body})=>{
             const data=JSON.parse(body);
             if(!data.png) throw Error("Missing ink");
+            const png=Uint8Array.from(atob(data.png.split(",")[1]),c=>c.charCodeAt(0));
+            const view=new DataView(png.buffer);
+            const width=view.getUint32(16),height=view.getUint32(20);
+            // Pointer distances are CSS pixels. The overlay bitmap can use
+            // a different raster scale. Allow up to 12px for caps and rounding.
+            const dx=width-Math.round(140*self.inkScale.x);
+            const dy=height-Math.round(68*self.inkScale.y);
+            if(dx<39 || dy<39 || dx>52 || dy>52)
+                throw Error("Unexpected padded ink dimensions "+width+"x"+height);
             if(path.endsWith("/recognize")) {
                 self.decimalRequests.push(data.outputFormat);
                 return Response.json({latex:"1/3",calculatorSupported:true,formulas:["1/3"],sourceFormulas:["1/3"]});
@@ -190,6 +199,10 @@ async function checkRepeatedFill(browser) {
     // cross-frame pointer hit-test data. Require the real overlay hit target.
     await page.waitForFunction(()=>document.elementFromPoint(220,222)?.hasAttribute("data-annotation-board"));
     await frame.waitForFunction(()=>document.elementFromPoint(220,222)?.id==="board");
+    await worker.evaluate(scale=>{self.inkScale=scale;},await frame.locator("#board").evaluate(node=>{
+        const rect=node.getBoundingClientRect();
+        return {x:node.width/rect.width,y:node.height/rect.height};
+    }));
     await page.mouse.move(220,222);
     await page.mouse.down();
     await page.mouse.move(360,290,{steps:10});

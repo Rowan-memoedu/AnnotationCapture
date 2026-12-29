@@ -10,6 +10,7 @@ import css from "./host.css";
 import {createEditor,rpc} from "./editor";
 import {layout} from "./layout";
 import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recognition";
+import {calculatorEngine} from "./engine";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
 
@@ -294,6 +295,12 @@ async function mount() {
         returnToInk();
         try {
             const snapshot=await board.call("snapshot",{transparent:true});
+            // Only prepare local resources. No image or provider call until confirmation.
+            void board.call("prepareTypeset").catch(()=>{});
+            const format=request.format || preferences.outputFormat;
+            if(format?.startsWith("calculator"))
+                void calculatorEngine().then(engine=>engine.warmCalculator(
+                    format==="calculatorCas"?"symbolic":"expression")).catch(()=>{});
             const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
             await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
                 english:english(),target,signal:attempt.signal,valid,pin,close,report:message,
@@ -310,10 +317,10 @@ async function mount() {
                     const frame=board.iframe.getBoundingClientRect();
                     const box=snapshot.geometry;
                     const scale=image.screen?image.bitmapWidth/innerWidth:image.bitmapWidth/box.width;
-                    const {x,y,width,height}=image.rect;
-                    const crop={left:x+(image.screen?0:(frame.left+box.left)*scale),
-                        top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale};
-                    return readInk({page,image:{...image,crop},mode,target:target.value,preferences});
+                    const position=({x,y,width,height})=>({left:x+(image.screen?0:(frame.left+box.left)*scale),
+                        top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale});
+                    return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection)},
+                        mode,target:target.value,preferences});
                 },
                 fill:async card=>{
                     if(!card.identity) throw Error(tr("请检查原题答案"));

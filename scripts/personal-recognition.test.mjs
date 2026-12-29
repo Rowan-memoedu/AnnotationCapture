@@ -36,3 +36,47 @@ test("compatible SDK uses only the chosen host, returns independent formulas and
         assert.equal(requests.length,2);
     } finally {globalThis.fetch=oldFetch;}
 });
+
+test("compact OCR validates the same image, ordering, calculation and field constraints",async()=>{
+    const oldFetch=globalThis.fetch;
+    const config={provider:"deepseek",endpoint:"https://api.deepseek.com/v1",model:"deepseek-flash",apiKey:"fixture"};
+    const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+    let reply,finish="stop",sent;
+    globalThis.fetch=async(input,init)=>{
+        sent=await new Request(input,init).json();
+        return Response.json({id:"id",object:"chat.completion",created:0,model:"test",
+            choices:[{index:0,message:{role:"assistant",content:typeof reply==="string"?reply:JSON.stringify(reply)},finish_reason:finish}]});
+    };
+    const read=(value,outputFormat="latex")=>{
+        reply=value;
+        return personalRecognize(config,"recognize",{png,outputFormat,multipleFormulas:true});
+    };
+    const fields=(value,includeCalculation=false)=>{
+        reply=value;
+        return personalRecognize(config,"answer-fields",{png,includeCalculation,
+            context:{fields:[{id:"s1"},{id:"s2",options:["a","b"]}],targetIds:["s2"]}});
+    };
+    try {
+        assert.deepEqual((await read({f:"x+X"})).formulas,["x+X"]);
+        assert.equal(sent.messages[1].content[1].image_url.url,png);
+        assert.deepEqual(sent.thinking,{type:"disabled"});
+        await assert.rejects(read("UNREADABLE"),/Personal API/);
+        assert.deepEqual((await read({f:[{latex:"b-1",conditions:["b=8"]},"7"]})).formulas,
+            ["\\begin{gathered}b-1\\\\b=8\\end{gathered}","7"]);
+        for(const bad of ["bad",["UNREADABLE"],[42],Array(9).fill("a=1")])
+            await assert.rejects(read({f:[{latex:"x",conditions:bad}]}),/Personal API/);
+        assert.equal(sent.response_format.type,"json_object");
+        assert.equal((await read({f:["1,2","3","3"]})).latex,"1,2\n3\n3");
+        const src=["\\sqrt{2}","7"];
+        assert.deepEqual((await read({f:["sqrt(2)","7"],sourceFormulas:src},"calculator")).sourceFormulas,src);
+        assert.equal(sent.response_format.type,"json_object");
+        await assert.rejects(read({f:["2","3"],sourceFormulas:["2"]},"calculator"),/Personal API/);
+        for(const value of [{f:"7",latex:"9"},{f:[]},{f:["x","UNREADABLE"]},{f:[5]},{f:Array(13).fill("1")}])
+            await assert.rejects(read(value),/Personal API/);
+        assert.deepEqual((await fields({a:[["s2","b"]]})).answers,[{id:"s2",value:"b"}]);
+        for(const a of [[["s1","b"]],[["s2","b"],["s2","b"]],[["s2","c"]],[["s2","a","bad"]]])
+            await assert.rejects(fields({a}),/Personal API/);
+        finish="length";
+        await assert.rejects(read({f:"1"}),/Personal API/);
+    } finally {globalThis.fetch=oldFetch;}
+});
