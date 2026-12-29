@@ -25,6 +25,8 @@
 
 输入为 JSON 数组，每项包含 `ink`（每笔由一串 `[x,y]` 坐标构成）、`expected`（期望公式，多条以换行分隔）、`mode`（page 或 paper）、`scope`（region 或 full）、`intent`（Recognize 或 Submit）。两条服务路径分别统计。从框选松手或全屏确认，到公式排版后下一帧，提交还须通过控件回读。每组要求全部正确且 P95 小于 1000 毫秒，保留首轮、慢请求及超时。另查网关测试中的条件、多空顺序、拒识和旧协议兼容。
 
+选择题视觉回归可使用合成笔迹 PNG 及其独立选项清单。运行 `node scripts/academy-choice-prepare-corpus.cjs <cases.json> <独立输出目录>` 按扩展实际逻辑生成适用的小笔画复核图；`cases.json` 每项指定 `file`、`options`、`labels` 与 `expected`，歧义项的 `expected` 为 `null`。在已配置授权视觉 API 的隔离环境中运行 `python scripts/academy-choice-live.py <独立输出目录>/cases.json`。此入口使用候选网关代码，对实际图像转写及本地内容等价匹配分别回读。预期值只用于结果检查，原始图像和清单均无需提交到 Git。
+
 ## 构建输入
 
 桌面打包从 `scripts/build-inputs/calculator/` 读取计算器资源，逐文件核对 `scripts/calculator-source.json` 的 SHA-256。更新计算器时，从指定的 GraspMemoEdu 提交同步清单内的资源和许可证，再一起更新提交号及哈希。Windows 和 macOS 包均使用该提交的资源。独立白板沿用 GraspMemoEdu 提交 `40d7ee0d692e1f0355e308c74a6d83e02bc875c2` 中的打包脚本，副本在 `scripts/build-inputs/bundle_whiteboard.py`。修改白板打包规则并影响交付字节时，同步更新 `package.json` 的产品版本并执行白板构建验收。

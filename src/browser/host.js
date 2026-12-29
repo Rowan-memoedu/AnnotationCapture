@@ -10,6 +10,7 @@ import css from "./host.css";
 import {createEditor,rpc} from "./editor";
 import {layout} from "./layout";
 import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recognition";
+import {matchPersonalChoice} from "./choice-content";
 import {calculatorEngine} from "./engine";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
@@ -285,9 +286,11 @@ async function mount() {
     async function send(text,op=binding) {
         if(!op?.pinned || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision || op!==binding)
             throw Error("笔迹或页面已变化，请重新识别");
-        if(op.pinned.choice) {
-            text=choiceAnswer(op.pinned.choice,text);
-            if(!text) throw Error("请填写题目中的单个有效选项");
+        if(op.pinned.choice && text!==op.pinned.text) {
+            text=await matchPersonalChoice(op.pinned.choice,{ink:[text]},calculate,choiceAnswer);
+            if(!text) throw Error("请填写与一个选项等价的答案，或填写单个有效选项编号");
+            if(op!==binding || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision)
+                throw Error("笔迹或页面已变化，请重新识别");
         }
         const pending=await pinnedAnswers(page,op.pinned,target.value);
         if(binding!==op || page!==op.page) return;

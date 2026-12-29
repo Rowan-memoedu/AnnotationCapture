@@ -943,13 +943,24 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(json.loads(request[0]["text"]), {"options": ["a", "b"]})
             self.assertEqual(request[1]["image_url"]["url"], payload["png"])
 
-    def test_explicit_label_only_target_reads_independent_ink_without_question(self):
+    def test_single_choice_matches_written_content_before_option_identifiers(self):
         token = self.login()
-        context = {"question": "[[s1]]", "targetIds": ["s1"],
-                   "fields": [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d"]}]}
-        for ink, expected in (("C", "c"), ("C)", "c"), ("(D)", "d"), ("B.", "b"),
-                              ("C16", None), ("B, C", None), ("A+B", None), ("16", None), ("", None)):
-            self.upstream.content = json.dumps({"option": ink})
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}
+        context = {"question": "Select an equivalent expression. [[s1]]", "targetIds": ["s1"], "fields": [field]}
+        for labels, ink, expected in (
+                (["$2x+6$", "$2x+3$", "$x+6$"], "2(x+3)", "a"),
+                (["$x^2-4$", "$x^2+4$", "$2x-4$"], "(x-2)(x+2)", "a"),
+                (["$3x+2y$", "$2x+3y$", "$3x-2y$"], "2y+3x", "a"),
+                (["$x=3$", "$x=2$", "$x=4$"], "2x=4", "b"),
+                (["$x<3$", "$x>3$", "$x>4$"], "6<2x", "b"),
+                (["Positive", "Negative", "Zero"], "negative", "b"),
+                (["$b$", "$x$", "$y$"], "b", "a"),
+                (["$1$", "$2$", "$3$"], r"\sin(x)^2+\cos(x)^2", "a"),
+                (["$2x+2$", "$2(x+1)$", "$x+2$"], "2x+2", None),
+                (["$x+1$", "$x+2$", "$x+3$"], "C16", None),
+        ):
+            field["optionLabels"] = labels
+            self.upstream.content = json.dumps(handwritten(ink))
             with self.subTest(ink=ink):
                 status, result = self.request("/answer-fields", {"context": context, "png": png()}, token)
                 self.assertEqual(status, 200)
@@ -957,9 +968,46 @@ class GatewayTests(unittest.TestCase):
                     self.assertEqual(result, {"status": "ready", "answers": [{"id": "s1", "value": expected}]})
                 else:
                     self.assertEqual(result["status"], "clarify")
-                request = self.upstream.requests[-1]["body"]["messages"][1]["content"]
-                self.assertEqual(json.loads(request[0]["text"]), {"options": ["a", "b", "c", "d"]})
-        self.assertEqual(len(self.upstream.requests), 9)
+
+    def test_choice_content_preserves_domain_and_multiple_written_results(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}
+        context = {"question": "Choose the equivalent expression. [[s1]]", "targetIds": ["s1"], "fields": [field]}
+        field["optionLabels"] = ["$x+1$", "$x+2$", "$x+3$"]
+        items = [{"text": "x+1", "rows": []}, {"text": "x+2", "rows": []}]
+        for reading in (handwritten(candidates=items), {**handwritten(candidates=items), "preferred": 0}):
+            self.upstream.content = json.dumps(reading)
+            self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["status"], "clarify")
+        self.upstream.content = json.dumps({**handwritten(candidates=items), "marked": "x+2"})
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
+                         [{"id": "s1", "value": "b"}])
+        field["optionLabels"] = ["$x+1$", r"$\frac{x^2-1}{x-1}$", "$x-1$"]
+        self.upstream.content = json.dumps(handwritten("x+1"))
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
+                         [{"id": "s1", "value": "a"}])
+        context["question"] = r"Choose an equivalent expression where $x\neq 1$. [[s1]]"
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["status"], "clarify")
+        field["optionLabels"] = ["$2$", "$3$", "$4$"]
+        self.upstream.content = json.dumps(handwritten(r"\frac{2(x-1)}{x-1}"))
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
+                         [{"id": "s1", "value": "a"}])
+
+    def test_choice_review_detects_missing_sign_or_decimal_without_solving(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": ["$-48$", "$-4.8$", "$4.8$"]}
+        context = {"question": "[[s1]]", "fields": [field], "targetIds": ["s1"]}
+        review_png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" +
+                      b"\0\0\0\rIHDR" + struct.pack(">II", 9, 9) + bytes(20)).decode()
+        payload = {"context": context, "png": png(), "reviewPng": review_png}
+        self.upstream.replies = map(json.dumps, (handwritten("-48"), handwritten("-4.8")))
+        status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertEqual(self.upstream.requests[-1]["body"]["messages"][1]["content"][1]["image_url"]["url"], review_png)
+        self.upstream.replies = map(json.dumps, (handwritten("-4.8"), handwritten("-4.8")))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "b"}])
+        self.upstream.replies = map(json.dumps, (handwritten("4.8"), handwritten("-4.8")))
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["status"], "clarify")
 
     def test_intermediate_work_without_a_selected_option_stays_unfilled(self):
         token = self.login()

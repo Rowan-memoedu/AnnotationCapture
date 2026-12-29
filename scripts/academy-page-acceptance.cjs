@@ -244,6 +244,7 @@ const { chromium } = require("./acceptance-chromium.cjs");
         });
         const review = await page.evaluate(() => window.academyQuestion());
         assert.deepEqual(review.snapshot?.context.fields[0].options, ["a", "b"]);
+        assert.deepEqual(review.snapshot.context.fields[0].optionLabels, ["7", "12"]);
         assert.ok(review.snapshot.context.question.includes("<cell>b</cell><cell>12</cell>"));
         assert.deepEqual(
             await fill([{ id: "s1", value: "b" }], review.snapshot),
@@ -525,6 +526,7 @@ const { chromium } = require("./acceptance-chromium.cjs");
         const choice = await page.evaluate(() => academyQuestion());
         assert.ok(choice.snapshot, choice.error);
         assert.deepEqual(choice.snapshot.context.fields[0].options, ["a", "b"]);
+        assert.deepEqual(choice.snapshot.context.fields[0].optionLabels, ["2", "3"]);
         assert.ok(choice.snapshot.context.question.includes("Choose a value"));
         assert.ok(!choice.snapshot.context.question.includes("First"));
         assert.deepEqual(await fill([{ id: "s1", value: "b" }], choice.snapshot), { filled: 1 });
