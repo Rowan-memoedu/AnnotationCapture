@@ -111,7 +111,9 @@ export async function activateBoard(mode,url,until) {
     const address=value=>value.endsWith("#") && new URL(value).hash===""?value.slice(0,-1):value;
     if(!host || address(location.href)!==address(url)) return false;
     if(until!==null) {
-        if(!Number.isFinite(until) || Date.now()>=until || document.hidden || !document.hasFocus()) return false;
+        if(!Number.isFinite(until) || Date.now()>=until || document.hidden) return false;
+        if(host.shortcut?.(mode)) return true;
+        if(!document.hasFocus()) return false;
         // Acknowledge dispatch, not completion: first-use language selection
         // and draft restoration must not trigger a second desktop capture.
         host.open(mode).catch(host.report);
@@ -120,7 +122,14 @@ export async function activateBoard(mode,url,until) {
     await host.open(mode);
     return true;
 }
-export async function openBoard(tab,mode,until,documentId) {
+async function activeShortcut(tab,mode,until,documentId) {
+    if(!Number.isFinite(until) || Date.now()>=until) return false;
+    try {
+        return await chrome.tabs.sendMessage(tab.id,{board:"shortcut",mode,until},
+            documentId?{documentId}:{frameId:0})===true;
+    } catch {return false;}
+}
+export async function openBoard(tab,mode,until,documentId,preferActive=false) {
     if (tab?.id===undefined || !tab.url || (until!==undefined && Date.now()>=until)) return false;
     try {
         if(tab.url?.startsWith(graspRoot)) {
@@ -128,6 +137,10 @@ export async function openBoard(tab,mode,until,documentId) {
             if(!frame.result) throw Error("请在网站的学习页面使用内置白板");
         } else {
             if (!/^https?:\/\//.test(tab.url)) throw Error("此页面受浏览器保护，请打开普通网页");
+            // An active board can acknowledge the native shortcut without
+            // reinjecting the host or waiting for editor/draft restoration.
+            if((until!==undefined || preferActive) && await activeShortcut(tab,mode,until??Date.now()+1500,documentId)) return true;
+            if(until!==undefined && Date.now()>=until) return false;
             const target=documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id};
             const [injected]=await chrome.scripting.executeScript({target,files:[hostFile]});
             const [frame]=await chrome.scripting.executeScript({
@@ -182,7 +195,7 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
     chrome.commands.onCommand.addListener(async(name,tab)=>{
         if(name!=="annotate-page" && name!=="annotate-alternate") return;
         const target=tab || (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0];
-        await openBoard(target,name==="annotate-page"?await getShortcutMode():"page");
+        await openBoard(target,name==="annotate-page"?await getShortcutMode():"page",undefined,undefined,name==="annotate-page");
     });
     chrome.runtime.onInstalled.addListener(async()=>{
         const registered=await chrome.scripting.getRegisteredContentScripts();
@@ -192,7 +205,10 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
         if(registered.some(row=>row.id===allSitesId)) await installGlobalShortcut();
     });
     chrome.tabs.onActivated.addListener(({windowId})=>{for(const [doc,item] of active) if(item.window===windowId) active.delete(doc);});
-    chrome.tabs.onRemoved.addListener(id=>{for(const [doc,item] of active) if(item.tab===id) active.delete(doc);});
+    chrome.tabs.onRemoved.addListener(id=>{
+        for(const [doc,item] of active) if(item.tab===id) active.delete(doc);
+        void chrome.storage.session.remove("academy-board-mode-"+id).catch(()=>{});
+    });
     chrome.tabs.onUpdated.addListener((id,change)=>{if(change.url || change.status==="loading")
         for(const [doc,item] of active) if(item.tab===id) active.delete(doc);});
     async function handle(msg,sender) {
@@ -215,6 +231,14 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
             throw Error("不支持的设置操作");
         }
         checkedTab(sender);
+        if(msg.action==="academy-board-mode" && siteAdapter(sender.url)) {
+            const key="academy-board-mode-"+sender.tab.id;
+            if(!Object.hasOwn(msg,"mode")) return (await chrome.storage.session.get(key))[key];
+            if(msg.mode===null) await chrome.storage.session.remove(key);
+            else if(["page","paper"].includes(msg.mode)) await chrome.storage.session.set({[key]:msg.mode});
+            else throw Error("白板模式无效");
+            return true;
+        }
         if(msg.action==="shortcut") {
             const tab=await foreground(sender);
             if(!Number.isFinite(msg.until) || msg.until>Date.now()+1500) return false;
