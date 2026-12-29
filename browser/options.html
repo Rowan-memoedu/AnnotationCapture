@@ -31,6 +31,14 @@
                 <input id="all-sites" type="checkbox" role="switch" disabled>
             </label>
             <p id="all-sites-status" role="status"></p>
+            <label class="option">
+                <strong>Alt+W 默认打开</strong>
+                <select id="shortcut-mode" disabled>
+                    <option value="page">全界面批注</option>
+                    <option value="paper">侧边白板</option>
+                </select>
+            </label>
+            <p id="shortcut" role="status"></p>
         </section>
         <section>
             <h2>白板账号</h2>
@@ -70,7 +78,6 @@
             <h2>书写和识别</h2>
             <div id="prefs"></div>
             <p>笔迹仅保存在当前浏览器。识别只发送所选内容和填答所需的题面。扩展不会触发网站判题。</p>
-            <p id="shortcut"></p>
             <button id="desktop" disabled>打开此设备的桌面设置</button>
             <p id="desktop-state">未连接桌面程序。快捷键、启动、诊断和归档目录仅在本机设置。</p>
         </section>

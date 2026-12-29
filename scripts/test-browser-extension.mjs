@@ -100,6 +100,7 @@ test("the worker reconnects after the native host closes and keeps only the late
     const retries = [];
     let url = "https://example.org/";
     let focused = true;
+    let shortcutMode;
     t.mock.method(globalThis, "setTimeout", (fn, ms) => {
         retries.push({ fn, ms });
         return retries.length;
@@ -126,7 +127,10 @@ test("the worker reconnects after the native host closes and keeps only the late
             },
         },
         alarms: { onAlarm: event() },
-        storage: { local: { async get(defaults) { return defaults; } }, onChanged: event() },
+        storage: { local: { async get(defaults) {
+            return defaults && Object.hasOwn(defaults,"whiteboardShortcutMode") && shortcutMode!==undefined
+                ? {...defaults,whiteboardShortcutMode:shortcutMode} : defaults;
+        } }, onChanged: event() },
         runtime: {
             onInstalled: event(),
             onStartup: event(),
@@ -189,6 +193,7 @@ test("the worker reconnects after the native host closes and keeps only the late
         // General pages and MA now share the native Alt+W route. Injection
         // failure (restricted page or missing site permission) falls back.
         for (url of [questionUrl,"https://memoedu.github.io/other/","https://example.test/"]) {
+            shortcutMode=url===questionUrl?undefined:url.startsWith("https://memoedu.github.io/")?"invalid":"paper";
             const request=annotate();
             await setImmediate();
             const inject=executions.pop();
@@ -197,11 +202,12 @@ test("the worker reconnects after the native host closes and keeps only the late
             await setImmediate();
             const activate=executions.pop();
             assert.deepEqual(activate.details.target,{tabId:1,documentIds:["board-document"]});
-            assert.deepEqual(activate.details.args,["page",url,until]);
+            assert.deepEqual(activate.details.args,[shortcutMode==="paper"?"paper":"page",url,until]);
             activate.resolve([{result:url===questionUrl}]);
             await request;
             assert.equal(channels[1].messages.at(-1).result,url===questionUrl);
         }
+        shortcutMode="paper";
         url = graspRoot + "pwa-free-study/#/";
         const opening = annotate();
         await setImmediate();

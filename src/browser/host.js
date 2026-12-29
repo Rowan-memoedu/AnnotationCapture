@@ -13,6 +13,7 @@ import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recog
 import {calculatorEngine} from "./engine";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
+import {getShortcutMode,normalizeShortcutMode} from "../../browser/shortcut-mode.mjs";
 
 const symbol=Symbol.for("annotation.whiteboard.host");
 if(!globalThis[symbol] && !location.href.startsWith(graspRoot)) {
@@ -37,7 +38,8 @@ async function mount() {
     },{signal});
     const views=layout(academy,root,host);
     const boards=new Map();
-    let {whiteboardLanguage:language}=await chrome.storage.local.get("whiteboardLanguage");
+    let {whiteboardLanguage:language,whiteboardShortcutMode}=await chrome.storage.local.get(["whiteboardLanguage","whiteboardShortcutMode"]);
+    let shortcutMode=normalizeShortcutMode(whiteboardShortcutMode);
     const english=()=>language==="en";
     const tr=value=>labels.text(value,english());
     let picking;
@@ -57,13 +59,19 @@ async function mount() {
         language=choice;
         root.lang=choice;
         labels.apply(root,english());
+        updateShortcutTitles();
         dockState(!!mode);
         pins.setEnglish(english());
         for(const board of boards.values()) board.call("language",choice).catch(error=>message(error.message));
         for(let i=1;i<target.length;i++) target.options[i].textContent=english()?"Field "+i:"第 "+i+" 空";
     }
     function languageChanged(changes,area) {
-        if(area==="local" && changes.whiteboardLanguage) applyLanguage(changes.whiteboardLanguage.newValue);
+        if(area!=="local") return;
+        if(changes.whiteboardLanguage) applyLanguage(changes.whiteboardLanguage.newValue);
+        if(changes.whiteboardShortcutMode) {
+            shortcutMode=normalizeShortcutMode(changes.whiteboardShortcutMode.newValue);
+            updateShortcutTitles();
+        }
     }
     let page,mode,passing=false,permanent=false,operation=0,busy=false,binding,detached=false;
     let preferences={},generation=0,tracking,raf,checking=false;
@@ -135,7 +143,12 @@ async function mount() {
         return button;
     };
     const paper=tool("分栏","browser",()=>open("paper"));
-    const overlay=tool("批注","screen",()=>open("page"),"全界面批注 · Alt+W");
+    const overlay=tool("批注","screen",()=>open("page"));
+    function updateShortcutTitles() {
+        paper.title=tr(shortcutMode==="paper"?"分栏白板 · Alt+W":"分栏白板");
+        overlay.title=tr(shortcutMode==="page"?"全界面批注 · Alt+W":"全界面批注");
+    }
+    updateShortcutTitles();
     const pointer=tool("指针","position",()=>{permanent=!permanent;pass(permanent);},"操作网页，按住空格临时切换");
     const submit=tool(submitTools.submit[1],submitTools.submit[0],()=>actions.start("submit"),"提交 · 填入当前题目，使用原站判题");
     submit.classList.add("primary");
@@ -500,7 +513,7 @@ async function mount() {
            !e.ctrlKey && !e.metaKey && e.code==="KeyW") {
             e.preventDefault();
             e.stopImmediatePropagation();
-            if(!e.repeat) void open("page").catch(error=>message(error.message));
+            if(!e.repeat) void (e.shiftKey?Promise.resolve("page"):getShortcutMode()).then(next=>open(next)).catch(error=>message(error.message));
             return;
         }
         if(!mode || e.isComposing || e.target.closest?.("input,textarea,select,[contenteditable=true]")) return;

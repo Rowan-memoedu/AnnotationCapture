@@ -1,6 +1,7 @@
 import {interfaceLabels,validLanguage} from "./board-language.mjs";
 import {personalOptions} from "./personal-options.js";
 import {allWebOrigins} from "./sites.mjs";
+import {getShortcutMode,normalizeShortcutMode} from "./shortcut-mode.mjs";
 const language=document.getElementById("language");
 const initial=(await chrome.storage.local.get("whiteboardLanguage")).whiteboardLanguage;
 const english=initial==="en";
@@ -44,8 +45,11 @@ const labels=interfaceLabels({
     " · 快捷键、启动、诊断和归档目录仅保存在本机": " · Shortcuts, startup, diagnostics and archives stay on this device",
     "下次桌面连接时将打开设置，最长约 30 秒": "Settings will open at the next desktop connection, within 30 seconds.",
     "请重新加载扩展以启用快捷键": "Reload the extension to enable keyboard shortcuts",
-    "全界面批注 · ": "Annotate page · ",
-    "请在浏览器的扩展快捷键设置中将全界面批注设为 Alt+W。": "Set Annotate page to Alt+W in the browser's extension shortcut settings.",
+    "Alt+W 默认打开": "Alt+W opens by default",
+    "全界面批注": "Full-page annotation",
+    "侧边白板": "Side whiteboard",
+    "批注快捷键 · ": "Annotation shortcut · ",
+    "请在浏览器的扩展快捷键设置中将默认批注设为 Alt+W。": "Set the default annotation command to Alt+W in the browser's extension shortcut settings.",
     "网站批注": "Website annotation",
     "在所有普通网页启用白板": "Enable whiteboards on all regular web pages",
     "一次授权即可在新网站使用侧边白板，并让桌面 Alt+W 优先调用网页批注。": "Grant access once to use the side whiteboard on new sites and prioritize page annotation from the desktop Alt+W shortcut.",
@@ -200,11 +204,34 @@ async function desktopStatus() {
 void desktopStatus();
 chrome.storage.onChanged.addListener(()=>void desktopStatus());
 elem("desktop").onclick=()=>request("desktop").then(()=>info("下次桌面连接时将打开设置，最长约 30 秒"),showError);
-if(!chrome.commands?.getAll) elem("shortcut").textContent=tr("请重新加载扩展以启用快捷键");
-else chrome.commands.getAll().then(list=>{
-    const key=list.find(c=>c.name==="annotate-page")?.shortcut;
-    elem("shortcut").textContent=["Alt+W","Option+W","⌥W"].includes(key)?tr("全界面批注 · ")+key:tr("请在浏览器的扩展快捷键设置中将全界面批注设为 Alt+W。");
-}).catch(showError);
+const shortcutSelect=elem("shortcut-mode");
+async function shortcutStatus() {
+    if(!chrome.commands?.getAll) {
+        elem("shortcut").textContent=tr("请重新加载扩展以启用快捷键");
+        return;
+    }
+    const key=(await chrome.commands.getAll()).find(c=>c.name==="annotate-page")?.shortcut;
+    elem("shortcut").textContent=["Alt+W","Option+W","⌥W"].includes(key)?tr("批注快捷键 · ")+key:tr("请在浏览器的扩展快捷键设置中将默认批注设为 Alt+W。");
+}
+try {
+    shortcutSelect.value=await getShortcutMode();
+    shortcutSelect.disabled=false;
+    await shortcutStatus();
+} catch (error) {elem("shortcut").textContent=tr(error.message);}
+shortcutSelect.onchange=async()=>{
+    shortcutSelect.disabled=true;
+    try {
+        await chrome.storage.local.set({whiteboardShortcutMode:normalizeShortcutMode(shortcutSelect.value)});
+        await shortcutStatus();
+    } catch(error) {
+        shortcutSelect.value=await getShortcutMode().catch(()=>"page");
+        elem("shortcut").textContent=tr(error.message);
+    } finally {shortcutSelect.disabled=false;}
+};
+chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area==="local" && changes.whiteboardShortcutMode)
+        shortcutSelect.value=normalizeShortcutMode(changes.whiteboardShortcutMode.newValue);
+});
 
 try {
     const { academyFocusMode } = await chrome.storage.local.get({ academyFocusMode: true });

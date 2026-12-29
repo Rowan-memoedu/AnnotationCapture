@@ -2,6 +2,7 @@ import { graspRoot, openPageAnnotation } from "./grasp-annotation.js";
 import { siteAdapter, siteMatches } from "./sites.mjs";
 import "./math-academy/task-path.js";
 import { installWhiteboard, openBoard, restoreAcademyDock } from "./whiteboard-worker.mjs";
+import { getShortcutMode } from "./shortcut-mode.mjs";
 import { desktopSync } from "./board-account.mjs";
 
 let port;
@@ -103,8 +104,11 @@ async function execute(channel, message) {
         if (!win.focused) return false;
         const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
         if (!tab?.url || port !== channel || !Number.isFinite(message.until) || Date.now() >= message.until) return false;
-        if (!tab.url.startsWith(graspRoot))
-            return openBoard(tab, "page", message.until);
+        if (!tab.url.startsWith(graspRoot)) {
+            const mode=await getShortcutMode();
+            if(port!==channel) return false;
+            return openBoard(tab, mode, message.until);
+        }
         // Open tabs lose their static message listeners when the extension reloads.
         const [frame] = await chrome.scripting.executeScript({
             target: { tabId: tab.id },

@@ -6,6 +6,8 @@ export const labels=interfaceLabels({
     "展开白板操作": "Board actions",
     "分栏": "Split view",
     "批注": "Annotate page",
+    "分栏白板": "Side whiteboard",
+    "分栏白板 · Alt+W": "Side whiteboard · Alt+W",
     "全界面批注 · Alt+W": "Annotate page · Alt+W",
     "指针": "Pointer",
     "操作网页，按住空格临时切换": "Interact with the page. Hold Space to switch temporarily.",
