@@ -19,6 +19,35 @@ async function decode(source) {
     return image;
 }
 
+// Small colored ink selections can lose digit detail in the upstream vision
+// encoder. Enlarge the grayscale view without moving or thickening strokes.
+// Keep page screenshots and non-calculation formats in the original color.
+export async function prepareCalculationInk(png,format,screen=false) {
+    if(screen || !format?.startsWith("calculator")) return png;
+    const image=await decode(png);
+    const {naturalWidth:width,naturalHeight:height}=image;
+    const ratio=Math.min(3,360/height,Math.sqrt(4_000_000/(width*height)));
+    if(ratio<=1) return png;
+    const source=document.createElement("canvas");
+    source.width=width;source.height=height;
+    const ctx=source.getContext("2d",{willReadFrequently:true});
+    ctx.fillStyle="white";ctx.fillRect(0,0,width,height);
+    ctx.drawImage(image,0,0);
+    const pixels=ctx.getImageData(0,0,width,height);
+    for(let i=0;i<pixels.data.length;i+=4) {
+        const gray=Math.round(.299*pixels.data[i]+.587*pixels.data[i+1]+.114*pixels.data[i+2]);
+        pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=gray;
+    }
+    ctx.putImageData(pixels,0,0);
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.max(1,Math.floor(width*ratio));canvas.height=Math.max(1,Math.floor(height*ratio));
+    const output=canvas.getContext("2d");
+    output.imageSmoothingQuality="high";
+    output.drawImage(source,0,0,canvas.width,canvas.height);
+    const normalized=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+    return normalized && normalized.size<=3_000_000?normalized:png;
+}
+
 // Reuse the desktop ink mask and padding for both hosts. Paper snapshots
 // can be opaque, so derive coverage against the same white background as OCR.
 function inkRect(image,selection,local) {

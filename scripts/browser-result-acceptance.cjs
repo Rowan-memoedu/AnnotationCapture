@@ -14,6 +14,22 @@ async function check(browser) {
         route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset=utf-8><main style="position:relative;height:640px;width:520px"></main>'}));
     await page.goto(origin+"/");
     await page.addStyleTag({content:fs.readFileSync("src/browser/edge-tools.css","utf8")});
+    const normalization=await page.evaluate(async()=>{
+        const {prepareCalculationInk}=await import('/runtime.js');
+        const canvas=document.createElement('canvas');canvas.width=60;canvas.height=30;
+        const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,60,30);
+        ctx.fillStyle='#ff0000';ctx.fillRect(8,5,8,20);
+        ctx.fillStyle='#0000ff';ctx.fillRect(38,5,8,20);
+        const png=await new Promise(resolve=>canvas.toBlob(resolve));
+        const prepared=await prepareCalculationInk(png,'calculatorDecimal');
+        const bitmap=await createImageBitmap(prepared);
+        canvas.width=bitmap.width;canvas.height=bitmap.height;ctx.drawImage(bitmap,0,0);
+        const red=[...ctx.getImageData(36,45,1,1).data], blue=[...ctx.getImageData(126,45,1,1).data];
+        bitmap.close();
+        return {size:[canvas.width,canvas.height],red,blue,keepsColor:await prepareCalculationInk(png,'latex')===png,
+            keepsPage:await prepareCalculationInk(png,'calculatorDecimal',true)===png};
+    });
+    assert.deepEqual(normalization,{size:[180,90],red:[76,76,76,255],blue:[29,29,29,255],keepsColor:true,keepsPage:true});
     const inputs=["\\frac{1}{2}","\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}","\\sqrt{3}+x^2"];
     page.on("pageerror",err=>console.error(err.message.slice(0,180)));
     const violations=[];

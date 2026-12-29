@@ -12,6 +12,8 @@ import {layout} from "./layout";
 import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recognition";
 import {matchPersonalChoice} from "./choice-content";
 import {calculatorEngine} from "./engine";
+import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
+import {numericDisplay} from "../main/formulaOutput";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
 import {getShortcutMode,normalizeShortcutMode} from "../../browser/shortcut-mode.mjs";
@@ -233,7 +235,10 @@ async function mount() {
     const typeset=source=>active().call("typeset",source);
     const review=resultEditor(footer,{...common,typeset,back:returnToInk,pin,
         insert:text=>active().call("insert",text),
-        calculate:(source,places)=>calculate(source,places,preferences.cas!==false),
+        calculate:async(source,places)=>{
+            const result=await calculateWhiteboardResult(source,preferences.cas!==false,places,true);
+            return {...result,latex:numericDisplay(result.text)?undefined:result.latex};
+        },
         fill:(op,text)=>send(text,op)});
     const {editor}=review;
     const status=node("output",section);

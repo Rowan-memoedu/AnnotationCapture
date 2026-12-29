@@ -40,7 +40,7 @@ function prompt(path,body) {
     }
     const format=body.outputFormat||"latex";
     if(!formats.has(format)) throw Error("Unsupported recognition format.");
-    const instruction="Transcribe the visible ink exactly. Do not solve, infer absent answers or discard single characters. Preserve signs, grouping, matrices, fractions, complete roots and conditions. ";
+    const instruction="Transcribe the visible ink exactly. Do not solve, infer absent answers or discard single characters. Preserve signs, grouping, matrices, fractions, complete roots and conditions. Read each fraction's numerator and denominator digit by digit from their separate regions above and below its bar. Recheck ambiguous digits by stroke shape, intersections, loops and stem direction; check each neighboring factor independently. ";
     if(body.multipleFormulas) {
         return instruction+'Return JSON {"f":"LaTeX"} for one expression or {"f":["...","..."]} for independent entries in reading order. '+
             'Keep continuations together. If equations or inequalities supply values for symbols in a main expression, they are its conditions, not independent entries. Keep both sides without substituting. '+

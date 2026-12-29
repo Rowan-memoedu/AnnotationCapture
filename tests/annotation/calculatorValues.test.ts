@@ -1,7 +1,15 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { calculateWhiteboardFormula } from "../../src/main/whiteboardCalculator";
+import { recognitionCard } from "../../src/browser/result-card";
+import {
+    substitutionExpression,
+    substitutionPlan,
+} from "../../src/browser/result-substitution";
+import {
+    calculateWhiteboardFormula,
+    calculateWhiteboardResult,
+} from "../../src/main/whiteboardCalculator";
 
 const calculatorUrl = pathToFileURL(
     resolve("scripts/build-inputs/calculator/calculator-engine.js"),
@@ -74,5 +82,111 @@ describe("center and margin in the shared calculator", () => {
         await expect(
             calculateWhiteboardFormula("sum(1/k,k,1,4)", true, undefined, true),
         ).resolves.toBe("\\frac{25}{12}");
+    });
+});
+
+describe("result editor variable substitution and recognition regression", () => {
+    beforeEach(() => {
+        vi.stubEnv(
+            "ANNOTATION_CALCULATOR_ROOT",
+            resolve("scripts/build-inputs/calculator"),
+        );
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+        ["3*((9-8*y)^-1)^(1/2)", ["y"]],
+        ["x^2+y+z+x", ["x", "y", "z"]],
+        ["sqrt(2)+pi+1e-3+ln(4)", []],
+        ["q=sum(k*x,k,1,n)", ["x", "n"]],
+        ["x_1+x", ["x_1", "x"]],
+    ])("finds assignable variables in %s", (source, expected) => {
+        expect(substitutionPlan(source).variables).toEqual(expected);
+    });
+
+    it("evaluates the recorded radical at y=0.105 in both output modes", async () => {
+        const original = "3*((9-8*y)^-1)^(1/2)";
+        const source = substitutionExpression(
+            substitutionPlan(original),
+            new Map([["y", "0.105"]]),
+        );
+        await expect(calculateWhiteboardFormula(source, true, 4)).resolves.toBe(
+            "1.0502",
+        );
+        const exact = await calculateWhiteboardResult(source, true);
+        expect(exact.text).not.toContain("y");
+        expect(exact.latex).toContain("\\sqrt");
+        expect(substitutionPlan(original).variables).toEqual(["y"]);
+    });
+
+    it("groups negative and fractional assignments and rejects missing values", async () => {
+        const plan = substitutionPlan("2x+y+z;x=3");
+        expect(() =>
+            substitutionExpression(plan, new Map([["x", "1"]])),
+        ).toThrow();
+        const source = substitutionExpression(
+            plan,
+            new Map([
+                ["x", "-2"],
+                ["y", "1/3"],
+                ["z", "4"],
+            ]),
+        );
+        await expect(calculateWhiteboardFormula(source, true)).resolves.toBe(
+            "1/3",
+        );
+    });
+
+    // Recorded handwritten lower expression displayed 17.7; the equivalent
+    // upper expression subsequently displayed 14.2. Both must reach the same
+    // deterministic calculation through the recognition result pipeline.
+    it.each([
+        [
+            "((9)/(10))*15+((1)/(10))*7",
+            "\\frac{9}{10}\\times15+\\frac{1}{10}\\times7",
+            "14.2",
+        ],
+        [
+            "15*((9)/(10))+((7)/(10))",
+            "15\\times\\frac{9}{10}+\\frac{7}{10}",
+            "14.2",
+        ],
+        [
+            "15*((9)/(10))-((7)/(10))",
+            "15\\times\\frac{9}{10}-\\frac{7}{10}",
+            "12.8",
+        ],
+    ])(
+        "calculates the recorded weighted sum %s",
+        async (source, ink, expected) => {
+            const card = await recognitionCard(
+                { latex: source, formulas: [source], sourceFormulas: [ink] },
+                "calculatorDecimal",
+                calculateWhiteboardResult,
+                4,
+            );
+            expect(card.text).toBe(expected);
+            expect(card.text).not.toBe("17.7");
+            expect(card.calculationSource).toBe(source);
+            expect(card.review).toBe(false);
+        },
+    );
+
+    it("retains a usable original when decimal recognition needs assignments", async () => {
+        const source = "sqrt(9/(9-8*y))";
+        const card = await recognitionCard(
+            {
+                latex: source,
+                formulas: [source],
+                sourceFormulas: ["\\sqrt{\\frac{9}{9-8y}}"],
+            },
+            "calculatorDecimal",
+            async () => {
+                throw Error("Calculation needs review");
+            },
+            4,
+        );
+        expect(card.review).toBe(true);
+        expect(card.calculationSource).toBe(source);
     });
 });

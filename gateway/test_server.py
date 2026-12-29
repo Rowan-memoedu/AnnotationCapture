@@ -1783,6 +1783,23 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(calculator_selection_notation(source), expected)
 
+    def test_weighted_sum_recognition_preserves_each_fraction_and_factor(self):
+        # Recorded lower sum yielded 17.7, while the equivalent upper sum
+        # yielded 14.2. Exercise the OCR response contract through conversion.
+        entries = [r"\frac{9}{10}\times15+\frac{1}{10}\times7",
+                   r"15\times\frac{9}{10}+\frac{7}{10}",
+                   r"15\times\frac{9}{10}-\frac{7}{10}"]
+        self.upstream.content = json.dumps({"f": entries})
+        token = self.login()
+        status, result = self.request("/recognize", {
+            "png": png(), "formulaMode": "shared", "multipleFormulas": True, "outputFormat": "calculator",
+        }, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["sourceFormulas"], entries)
+        self.assertEqual(result["formulas"], ["((9)/(10))*15+((1)/(10))*7",
+                                              "15*((9)/(10))+((7)/(10))",
+                                              "15*((9)/(10))-((7)/(10))"])
+
     def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
         token = self.login()
         self.upstream.content = json.dumps({"formulas": [{"latex": r"34\%"},

@@ -3,7 +3,7 @@ import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
 import {recognitionCard, recognitionRequest} from "./result-card";
 import {rpc} from "./editor";
 
-import {asPng} from "./area";
+import {asPng,prepareCalculationInk} from "./area";
 import {matchPersonalChoice} from "./choice-content";
 import {prepareChoiceInk} from "./choice-ink";
 import {prepareIsolatedInk,confirmIsolatedGlyph} from "./isolated-ink-review";
@@ -41,7 +41,13 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
     if(!mapped) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
         let value;
-        try {value=await rpc("read",{ticket,png,options});}
+        try {
+            const calculationPng=await asPng(await prepareCalculationInk(png,format,image.screen));
+            signal?.throwIfAborted();
+            if(valid && !await valid()) throw Error("笔迹或页面已变化，请重新识别");
+            signal?.throwIfAborted();
+            value=await rpc("read",{ticket,png:calculationPng,options});
+        }
         catch(error) {
             if(choiceClarify || image.screen || !options.multipleFormulas || error.message!==unreadable)
                 throw Error(choiceClarify || error.message);
@@ -108,7 +114,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
         formatWebAnswers(spec,data.answers);
     const displayParts=answers.map(({id,value:text})=>context.fields.find(field=>field.id===id)?.format==="latex"?{text,latex:text}:{text});
     const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
-    return {ticket,answers,identity:begin.identity,displayParts,calculationSource,text:answers.map(a=>a.value).join("\n")};
+    return {ticket,answers,identity:begin.identity,displayParts,calculationSource,outputFormat:format,text:answers.map(a=>a.value).join("\n")};
 }
 async function readChoice(begin,png,format,decimalPlaces) {
     const field=begin.context.fields[0];
