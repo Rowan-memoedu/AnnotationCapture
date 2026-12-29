@@ -294,6 +294,20 @@ setQuestion(93);
             assert.equal(await page.getByRole('textbox',{name:'Answer'}).inputValue(),expected);
             assert.equal(await page.evaluate(()=>window.grades),0);
         }
+        const staleRetry=await worker.evaluate(async lesson=>{
+            const [tab]=await chrome.tabs.query({url:lesson});
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>{
+                const rpc=(action,body={})=>chrome.runtime.sendMessage({scope:'whiteboard',action,...body});
+                const {result:{page}}=await rpc('context');
+                const first=await rpc('begin',{page,offerFill:true});
+                const latest=await rpc('begin',{page,offerFill:true});
+                const rejected=await rpc('begin',{page,offerFill:true,previousTicket:first.result.ticket});
+                const continued=await rpc('begin',{page,offerFill:true,previousTicket:latest.result.ticket});
+                return {rejected:!!rejected.error,latestPreserved:!!continued.result?.ticket};
+            }});
+            return result;
+        },lesson);
+        assert.deepEqual(staleRetry,{rejected:true,latestPreserved:true});
         await page.evaluate(()=>{
             document.getElementById('wrap').hidden=true;
             document.getElementById('finalScreen').hidden=false;

@@ -249,6 +249,8 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
         }
         if(msg.action==="begin") {
             if((await context(sender)).page!==msg.page) throw Error("页面已变化，请重新识别");
+            if(msg.previousTicket!==undefined && active.get(doc)?.ticket!==msg.previousTicket)
+                throw Error("识别结果已过期，请重新识别");
             const ticket=crypto.randomUUID();
             const slot={ticket,page:msg.page,tab:tab.id,window:tab.windowId,account:account?.accountId};
             active.set(doc,slot);
