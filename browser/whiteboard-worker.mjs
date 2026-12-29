@@ -2,6 +2,8 @@ import {graspRoot, openPageAnnotation} from "./grasp-annotation.js";
 import {siteAdapter, siteMatches} from "./sites.mjs";
 import {fingerprint,mergeDraft,record} from "./board-store.mjs";
 import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
+import {getPersonal,personalSettings,savePersonal} from "./board-provider-vault.mjs";
+import {personalRecognize} from "./personal-recognition.js";
 
 const hostFile = "host.js";
 // After an update, existing Academy tabs have lost their isolated world.
@@ -92,11 +94,25 @@ export async function openBoard(tab,mode) {
     }
 }
 const active=new Map();
+let websiteRecognition=false;
 export function installWhiteboard(writeQuestion,nativePort) {
     chrome.runtime.onMessageExternal.addListener((message,sender,respond)=>{
         if(sender.frameId!==0 || !sender.url?.startsWith(graspRoot) || sender.tab?.incognito ||
            message?.board!==1) return;
         (async()=>{
+            if(message.personalRecognition) {
+                const config=await getPersonal(true);
+                if(!config) return {personal:false};
+                await foreground(sender);
+                if(websiteRecognition) return {personal:true,error:"Recognition is already running."};
+                websiteRecognition=true;
+                try {
+                    const body=message.personalRecognition;
+                    const data=await personalRecognize(config,"recognize",body);
+                    return {personal:true,data};
+                } catch(error) {return {personal:true,error:error.message};}
+                finally {websiteRecognition=false;}
+            }
             const session=await current();
             const {linkUntil}=await chrome.storage.session.get("linkUntil");
             const explicit=linkUntil>Date.now() && new URL(sender.url).searchParams.get("whiteboard")==="connect";
@@ -105,7 +121,8 @@ export function installWhiteboard(writeQuestion,nativePort) {
             if(explicit) await chrome.storage.session.remove("linkUntil");
             if(!explicit && (session?.token || session?.blocked)) return {linked:false};
             return {linked:!!(await authorize({grant:message.grant,source:"website"},explicit)).account};
-        })().then(respond,()=>respond({linked:false}));
+        })().then(respond,()=>respond(message.personalRecognition?
+            {personal:true,error:"Personal API is unavailable. Check extension settings."}:{linked:false}));
         return true;
     });
     chrome.action.onClicked.addListener(tab=>openBoard(tab,"paper"));
@@ -131,6 +148,13 @@ export function installWhiteboard(writeQuestion,nativePort) {
             if(msg.action==="host") return configureHost(msg.pattern,msg.enabled);
             if(msg.action==="status") return {...await updatePreferences(),desktop:!!nativePort()};
             if(msg.action==="preferences") return updatePreferences(msg.patch);
+            if(msg.action==="personal-status") return personalSettings();
+            if(msg.action==="personal-save") return savePersonal(msg.config);
+            if(msg.action==="personal-test") {
+                const config=await getPersonal();
+                if(!config) throw Error("Select Personal API and save it first.");
+                return personalRecognize(config,"recognize",{png:msg.png,outputFormat:"latex",multipleFormulas:true});
+            }
             throw Error("不支持的设置操作");
         }
         checkedTab(sender);

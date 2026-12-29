@@ -12,9 +12,8 @@ export async function readInk({page,image,mode,target,preferences}) {
     const {format,decimalPlaces}=image;
     // Bind the current multi-blank or dropdown controls once for either button.
     const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
-    const begin=await rpc("begin",{page,offerFill:true,mapFields});
+    const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields}),asPng(image.png)]);
     const {ticket,context,fieldBoxes,mapped}=begin;
-    const png=await asPng(image.png);
     if(!mapped) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
         const value=await rpc("read",{ticket,png,options});

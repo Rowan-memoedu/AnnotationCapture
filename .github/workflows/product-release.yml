@@ -122,6 +122,7 @@ jobs:
           node scripts/stage-browser.cjs
           node scripts/browser-board-acceptance.cjs
           node scripts/browser-result-acceptance.cjs
+          node scripts/personal-browser-acceptance.cjs
       - run: npm run build:whiteboard
         env:
           ANNOTATION_WHITEBOARD_OUTPUT: ${{ runner.temp }}/editor-build

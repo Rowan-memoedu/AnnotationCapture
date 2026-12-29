@@ -3044,6 +3044,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 selection = value["provider"]
                 if not isinstance(selection, str) or selection not in ("openai", "deepseek"):
                     raise ValueError("Unsupported OCR provider")
+                # Older clients may still carry a saved OpenAI preference.
+                # Once retired, map it to the sole managed provider.
+                if selection == "openai" and "openai" not in self.server.ocr_providers:
+                    selection = "deepseek"
                 if not shared_formula and context is None:
                     provider = self.server.ocr_providers.get(selection)
             if provider is None or not provider.ready:
@@ -3187,7 +3191,9 @@ def main():
     args = parser.parse_args()
     store = AccessStore(args.data_dir)
     if args.command == "serve":
-        with Gateway(("127.0.0.1", args.port), store, Provider()) as server:
+        # The managed service uses DeepSeek. Personal providers run in the
+        # extension; the old OpenAI tunnel must not affect shared recognition.
+        with Gateway(("127.0.0.1", args.port), store, Provider(use_openai=False)) as server:
             server.serve_forever()
     elif args.command == "account-create":
         print(json.dumps(store.create_account(args.label), ensure_ascii=False))

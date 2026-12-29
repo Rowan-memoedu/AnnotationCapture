@@ -1,4 +1,5 @@
 import {interfaceLabels,validLanguage} from "./board-language.mjs";
+import {personalOptions} from "./personal-options.js";
 const language=document.getElementById("language");
 const initial=(await chrome.storage.local.get("whiteboardLanguage")).whiteboardLanguage;
 const english=initial==="en";
@@ -124,7 +125,6 @@ const schema=[
     ["formulaFont","公式字体",{stix2:"STIX Two",newcm:"New Computer Modern"},"stix2"],
     ["outputFormat","默认识别格式",{latex:"LaTeX",inlineMath:"行内公式",markdown:"Markdown 公式",mathAcademy:"Math Academy",calculator:"计算器",calculatorCas:"符号计算",calculatorDecimal:"小数",auto:"自动",text:"纯文本",markdownText:"Markdown",mermaid:"Mermaid"},"latex"],
     ["exitAfterRecognition","识别后自动退出","checkbox",false],
-    ["ocrProvider","图文识别服务",{deepseek:"DeepSeek",openai:"OpenAI"},"deepseek"],
 ];
 function display(state) {
     elem("identity").textContent=(state.label||tr("未登录 · 可离线书写和计算"))+(state.pending && state.account?tr(" · 偏好待同步"):"");
@@ -169,6 +169,7 @@ elem("invitation").onchange=async event=>{
 };
 elem("logout").onclick=()=>request("logout").then(state=>{display(state);info("已退出，暂停自动登录");},showError);
 request("status").then(display,showError);
+personalOptions(request,english);
 async function desktopStatus() {
     const {boardDesktop}=await chrome.storage.session.get("boardDesktop");
     if(boardDesktop && Date.now()-boardDesktop.at<65000) {

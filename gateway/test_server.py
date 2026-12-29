@@ -1874,15 +1874,16 @@ class GatewayTests(unittest.TestCase):
         token = self.login()
         status, session = self.request("/session", token=token)
         self.assertEqual((status, session["ocrProviders"]), (200, ["deepseek"]))
-        self.assertEqual(self.request("/recognize", {"png": png(), "provider": "openai"}, token)[0], 503)
         self.assertEqual(self.request("/recognize", {"png": png(), "provider": "other"}, token)[0], 400)
         self.assertEqual(self.upstream.requests, [])
+        status, retired = self.request("/recognize", {"png": png(), "provider": "openai"}, token)
+        self.assertEqual((status, retired["provider"]), (200, "deepseek"))
         status, recognized = self.request("/recognize", {"png": png(), "provider": "deepseek"}, token)
         self.assertEqual((status, recognized["provider"]), (200, "deepseek"))
         self.upstream.content = '{"regions":[],"panels":[],"blocked":[],"taskbar":[],"chrome":[]}'
         status, layout = self.request("/whitespace", {"png": png(), "provider": "deepseek"}, token)
         self.assertEqual((status, layout["provider"]), (200, "deepseek"))
-        self.assertEqual(len(self.upstream.requests), 2)
+        self.assertEqual(len(self.upstream.requests), 3)
 
     def test_calculator_transcribes_without_evaluating(self):
         token = self.login()

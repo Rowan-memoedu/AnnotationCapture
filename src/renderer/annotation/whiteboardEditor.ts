@@ -1512,7 +1512,7 @@ function setLocked(value: boolean) {
     render();
 }
 
-function encodePng(canvas: HTMLCanvasElement, limit = !overlay) {
+function rasterCanvas(canvas: HTMLCanvasElement, limit = !overlay) {
     const pixels = canvas.width * canvas.height;
     if (limit && pixels > maxPaperSnapshotPixels) {
         // The website's recognition endpoint accepts at most four megapixels.
@@ -1525,7 +1525,13 @@ function encodePng(canvas: HTMLCanvasElement, limit = !overlay) {
             .drawImage(canvas, 0, 0, output.width, output.height);
         canvas = output;
     }
-    const png = canvas.toDataURL("image/png").split(",")[1];
+    return canvas;
+}
+
+function encodePng(canvas: HTMLCanvasElement, limit = !overlay) {
+    const png = rasterCanvas(canvas, limit)
+        .toDataURL("image/png")
+        .split(",")[1];
     if (!png) throw Error("Image unavailable");
     return new Blob(
         [Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0))],
@@ -1539,19 +1545,26 @@ function scene() {
     return { version: 1, items };
 }
 
-function snapshot(transparent = false) {
+async function snapshot(transparent = false) {
     sizePaper();
     paint(false, transparent);
-    const png = encodePng(board);
-    render();
-    return {
-        scene: scene(),
-        png,
+    // toBlob captures the raster immediately and encodes it away from the
+    // interaction thread. Restore guides before waiting for the encoder.
+    const png = new Promise<Blob>((resolve, reject) => {
+        rasterCanvas(board).toBlob((blob) => {
+            if (blob) resolve(blob);
+            else reject(Error("Image unavailable"));
+        }, "image/png");
+    });
+    const result = {
+        scene: structuredClone(scene()),
         empty: !items.some((item) => !hidden(item)),
         geometry: board.getBoundingClientRect().toJSON(),
         overlay,
         revision,
     };
+    render();
+    return { ...result, png: await png };
 }
 
 function snapshotSelection() {
@@ -2043,7 +2056,7 @@ function connect(event: MessageEvent) {
                 geometry();
             } else if (command === "scene") result = scene();
             else if (command === "snapshot")
-                result = snapshot(value?.transparent === true);
+                result = await snapshot(value?.transparent === true);
             else if (command === "snapshotSelection" && !locked)
                 result = snapshotSelection();
             else if (command === "replaceSelection")
