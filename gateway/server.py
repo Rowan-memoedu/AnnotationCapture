@@ -282,6 +282,28 @@ def is_fraction_assembly(text, rows):
         return False
 
 
+def reviewed_fraction_fragments(candidates, reviewed):
+    if len(candidates) != 2 or any(item.get("conditions") or item["rows"] not in ([], [[item["text"]]])
+                                   for item in candidates):
+        return False
+    if reviewed.get("conditions") or reviewed["rows"] not in ([], [[reviewed["text"]]]):
+        return False
+    numerator, denominator = (item["text"] for item in candidates)
+    # Both original readings must survive as the numerator and denominator
+    # of one independently observed fraction, including their signs.
+    try:
+        if not re.match(r"^(?:\\displaystyle\s*)?[+\-−]?\s*\\(?:[dt]?frac)\s*\{", reviewed["text"]):
+            return False
+        versions = [r"\frac{" + numerator + "}{" + denominator + "}"]
+        if numerator.startswith(("-", "−")) and not denominator.startswith(("-", "−")):
+            versions.append(r"-\frac{" + numerator[1:] + "}{" + denominator + "}")
+        elif denominator.startswith(("-", "−")) and not numerator.startswith(("-", "−")):
+            versions.append(r"-\frac{" + numerator + "}{" + denominator[1:] + "}")
+        return calculator_notation(reviewed["text"]) in {calculator_notation(value) for value in versions}
+    except ValueError:
+        return False
+
+
 def answer_reading(content, box_ids, field_count, calculation=False, option_ids=(), *,
                    keep_separate=False, plain_row=False):
     reading = answer_object(content)
@@ -1523,11 +1545,13 @@ class Provider:
             remaining.difference_update(direct)
         if choice_labels and remaining and not choice_spec:
             key, labels = choice_labels
-            # Independently check one complete transcription when the first
-            # reading failed to match. Do not expose the answer options again.
-            if len(candidates) == 1:
-                reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline, trace)
-                if reviewed:
+            # A split numerator and denominator may appear as two candidates.
+            # Neither can match a choice independently, and the blind review
+            # must preserve both as one visible fraction before filling.
+            if len(candidates) == 1 or len(candidates) == 2 and not matches:
+                reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline,
+                                                      trace, require_single=len(candidates) == 2)
+                if reviewed and (len(candidates) == 1 or reviewed_fraction_fragments(candidates, reviewed)):
                     matches = match_choice_content(labels, [reviewed], domain=choice_domain)
                     if len(matches) == 1:
                         direct[key] = next(iter(matches))
@@ -1641,7 +1665,7 @@ class Provider:
                                 return ANSWER_CONDITIONS_CLARIFY
         return result
 
-    def review_numeric_choice(self, png, question, deadline, trace):
+    def review_numeric_choice(self, png, question, deadline, trace, require_single=False):
         timeout = min(10, deadline - time.monotonic())
         if timeout <= 0:
             return None
@@ -1653,12 +1677,23 @@ class Provider:
                 "Inspect the image in detail for small detached marks, especially a dot or short stroke below the midline between digits, "
                 "and distinguish a decimal separator near the baseline from a multiplication dot at mid-height. "
                 "Do not merge digits across a visible separator or invent a mark that is absent. "
+                "When a fraction bar is visible between stacked entries, read the entire numerator and denominator as one fraction. "
+                "Never join separate entries into a fraction if no fraction bar is visible. "
                 "If a term ends at a binomial coefficient, keep it exactly as written. Never complete an omitted factor.",
                 json.dumps({"question": question, "fieldBoxes": []}, ensure_ascii=False),
                 json_output=True, max_tokens=1164, timeout=timeout,
             )
             if trace is not None:
                 trace["choiceReview"] = reviewed
+            if require_single:
+                observed = answer_object(reviewed)
+                if not isinstance(observed.get("candidates"), list) or len(observed["candidates"]) != 1:
+                    return None
+                item = observed["candidates"][0]
+                if observed.get("marked") and (not isinstance(item, dict) or observed["marked"] != item.get("text")):
+                    return None
+                observed.pop("preferred", None)
+                reviewed = json.dumps(observed)
             _, items = answer_reading(reviewed, set(), 1, calculation=True)
             return items[0] if len(items) == 1 else None
         except (ValueError, OSError):
@@ -2030,6 +2065,9 @@ CALCULATOR_TOKEN = re.compile(
 CALCULATOR_MATRIX_ENVIRONMENTS = frozenset(("matrix", "pmatrix", "bmatrix", "Bmatrix", "smallmatrix", "array"))
 CALCULATOR_DISPLAY_ENVIRONMENTS = frozenset(("aligned", "gathered", "split"))
 CALCULATOR_ROW_BREAKS = frozenset((r"\\", r"\cr"))
+CALCULATOR_DELIMITER_SIZES = frozenset(
+    "\\" + size + suffix for size in ("big", "Big", "bigg", "Bigg") for suffix in ("", "l", "r", "m")
+)
 CALCULATOR_GREEK = dict(zip(
     "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi chi psi omega".split(),
     "αβγδεζηθικλμνξπρστυφχψω",
@@ -2044,10 +2082,14 @@ def calculator_notation(latex: str) -> str:
     latex = re.sub(r"(?<=[})\]])\s*\.\s*(?=[\\({\[])", "*", latex)
     latex = re.sub(r"\^\s*(?:\{\s*(?:\\circ|\\degree|°)\s*\}|\\(?:circ|degree)\b|°)", "°", latex)
     tokens = CALCULATOR_TOKEN.findall(latex)
+    for index, token in enumerate(tokens):
+        if token in CALCULATOR_DELIMITER_SIZES and (
+                index + 1 == len(tokens) or tokens[index + 1] not in ("(", ")", "[", "]", *ABSOLUTE_BARS, r"\rvert")):
+            raise ValueError("Unsupported sized delimiter")
     tokens = [token for token in tokens if token not in (
         r"\left", r"\right", r"\limits", r"\nolimits", r"\displaystyle", r"\textstyle",
         r"\,", r"\!", r"\;", r"\:", r"\ ", r"\quad", r"\qquad",
-    )]
+    ) and token not in CALCULATOR_DELIMITER_SIZES]
     index = 0
 
     def take():

@@ -5,7 +5,8 @@ const normalize=value=>value.trim().replace(/^\$+|\$+$/g,"").replace(/\s+/g," ")
 const plainText=value=>normalize(value).replace(/^\\(?:text|mathrm)\{([^{}]*)\}$/,"$1");
 
 function mathSource(value) {
-    const source=normalize(value).replace(/\\(?:left|right)\b/g,"");
+    const source=normalize(value).replace(/\\(?:left|right)\b/g,"")
+        .replace(/\\(?:bigg|Bigg|big|Big)[lrm]?(?=\s*[()[\]])/g,"");
     if(!source || source.length>400 || [...source.matchAll(/\\([a-z]+)/gi)].some(match=>!commands.has(match[1]))) return;
     const bare=source.replace(/\\[a-z]+/gi,"").replace(/[A-Za-z]{2,}/g,word=>["pi","sin","cos","tan","log","ln","sqrt"].includes(word)?"":word);
     if(/[A-Za-z]{2,}/.test(bare) || !/^[\p{L}\d\s.+*/^%±−<>=≤≥(){}\[\]\-]+$/u.test(bare) || /\\(?:text|mathrm)\b/.test(source)) return;

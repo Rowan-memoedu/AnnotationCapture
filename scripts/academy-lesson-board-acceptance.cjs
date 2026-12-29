@@ -36,6 +36,16 @@ function setQuestion(id) {
         node.setAttribute('aria-checked','true');button.disabled=false;
     };
 }
+function setFreeQuestion(id) {
+    const area=document.getElementById('questions');
+    area.innerHTML='<section id="step-q'+id+'"><div class="questionWidget"><p>Write your result.</p>'+
+        '<input type="text" aria-label="Answer"><button class="questionWidget-submitButton" disabled>Submit</button></div></section>';
+    const input=area.querySelector('input'),button=area.querySelector('button');
+    input.oninput=()=>button.disabled=!input.value;
+    button.onclick=()=>window.grades++;
+    window.studentLesson={taskId:83,topicId:55,step:{id:'q'+id,questionWidget:{submitButton:button,answerSubmitted:false,
+        getStudentAnswer:()=>({freeResponseAnswers:input.value?[input.value]:[]})}}};
+}
 setQuestion(93);
 </script>`;
 
@@ -67,6 +77,15 @@ setQuestion(93);
                 if(url.endsWith("/recognize")) {
                     if(!data.png) throw Error("Missing ink");
                     self.reads.push({path:"recognize",ticket:data.operationId});
+                    if(self.glyphReplies?.length) {
+                        const reply=self.glyphReplies.shift();
+                        if(reply===null) return Response.json({error:"invalid_request_or_formula"},{status:400});
+                        const bytes=Uint8Array.from(atob(data.png.split(',')[1]),character=>character.charCodeAt(0));
+                        const header=new DataView(bytes.buffer);
+                        if(header.getUint32(16)!==512 || header.getUint32(20)!==512 || !data.multipleFormulas)
+                            throw Error("Expected independent padded formula view");
+                        return Response.json({latex:reply,formulas:[reply]});
+                    }
                     if(!self.plainInk) return Response.json({error:"invalid_request_or_formula"},{status:400});
                     return Response.json({latex:self.plainInk,detectedType:"text"});
                 }
@@ -199,10 +218,18 @@ setQuestion(93);
         await page.mouse.move(box.x+110,box.y+4,{steps:8});
         await page.waitForTimeout(250);
         await action('header [aria-label="Recognize"]');
-        async function region() {
+        async function region(format) {
             const selector='.inkCapture[data-scope=region] .inkCrop img';
             for(let n=0;n<40 && !await point(selector);n++) await page.waitForTimeout(100);
             await page.waitForTimeout(210);
+            if(format) await worker.evaluate(async({lesson,format})=>{
+                const [tab]=await chrome.tabs.query({url:lesson});
+                await chrome.scripting.executeScript({target:{tabId:tab.id},func:format=>{
+                    const root=chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-annotation-board]'));
+                    const select=root.querySelector('.inkCapture select[aria-label="Output format"]');
+                    select.value=format;select.dispatchEvent(new Event('change',{bubbles:true}));
+                },args:[format]});
+            },{lesson,format});
             const [x,y,w,h]=await point(selector);
             assert.ok(w>20 && h<780 && y>20,"scaled preview leaves room for controls");
             await page.mouse.move(x+w-3,y+h-3);
@@ -247,15 +274,43 @@ setQuestion(93);
         assert.notEqual(reads[0].ticket,reads[1].ticket);
         assert.equal(await page.locator('[aria-checked=true]').count(),0);
         assert.equal(await page.evaluate(()=>window.grades),0);
+        for(const [id,replies,expected] of [[96,[null,'5','5'],'5'],[97,[null,'5','6'],'']]) {
+            await page.evaluate(setId=>setFreeQuestion(setId),id);
+            await page.waitForTimeout(1800);
+            paper=await canvas();
+            assert.equal(await ink(paper),0);
+            await draw(paper);
+            box=await paper.boundingBox();
+            await worker.evaluate(replies=>{self.reads=[];self.glyphReplies=replies;},replies);
+            await page.mouse.move(box.x+100,box.y+90);
+            await page.mouse.move(box.x+100,box.y+4,{steps:8});
+            await page.waitForTimeout(250);
+            await action('header [aria-label="Submit"]');
+            await region('latex');
+            for(let n=0;n<60 && (await worker.evaluate(()=>self.reads.length))<3;n++) await page.waitForTimeout(100);
+            assert.equal(await worker.evaluate(()=>new Set(self.reads.map(r=>r.ticket)).size),3);
+            if(expected) await page.waitForFunction(expected=>document.querySelector('input[aria-label="Answer"]').value===expected,expected);
+            else await page.waitForTimeout(400);
+            assert.equal(await page.getByRole('textbox',{name:'Answer'}).inputValue(),expected);
+            assert.equal(await page.evaluate(()=>window.grades),0);
+        }
         await page.evaluate(()=>{
             document.getElementById('wrap').hidden=true;
             document.getElementById('finalScreen').hidden=false;
         });
         await page.locator('[data-ma-completion]').waitFor({state:"attached"});
+        const paperBounds=async()=>{
+            for(let attempt=0;attempt<30;attempt++) {
+                const bounds=await (await canvas()).boundingBox();
+                if(bounds?.width && bounds?.height) return bounds;
+                await page.waitForTimeout(100);
+            }
+            throw Error('Whiteboard bounds did not stabilize after reflow');
+        };
         for(const width of [1200,840,600]) {
             await page.setViewportSize({width,height:780});
             await page.waitForTimeout(300);
-            const paperBox=await (await canvas()).boundingBox();
+            const paperBox=await paperBounds();
             const limit=width<760?width:paperBox.x;
             for(const selector of ["#finalScreen h1","#finalScreen p","#finalScreen-buttonBar"]) {
                 const bounds=await page.locator(selector).boundingBox();
@@ -267,9 +322,51 @@ setQuestion(93);
             await page.evaluate(()=>scrollTo(0,0));
         }
         assert.equal(await page.evaluate(()=>window.continues),3);
+        // The current Review bundle renders completion into a generated,
+        // absolutely positioned child of the full-width course shell.
+        await page.evaluate(()=>{
+            document.getElementById('finalScreen').remove();
+            const wrap=document.getElementById('wrap');
+            wrap.hidden=false;
+            wrap.style.cssText='width:100%;position:relative;min-height:1100px';
+            document.getElementById('stepsFrame').hidden=true;
+            const result=document.createElement('div');
+            result.id='generated-review-result';
+            result.style.cssText='position:absolute;left:200px;top:80px;width:800px';
+            result.innerHTML=`<div style="width:800px;font-size:30px">Congratulations! You've completed the review.</div>
+                <div style="width:800px">You've been awarded points for this original practice activity.</div>
+                <div style="width:800px;margin-top:770px"><div role="button" style="cursor:pointer;display:inline-block">Continue</div></div>`;
+            result.querySelector('[role=button]').onclick=()=>window.continues++;
+            wrap.append(result);
+        });
+        const review=page.locator('#generated-review-result');
+        await page.locator('[data-ma-completion]').waitFor({state:'attached'});
+        await review.getByRole('button',{name:'THE NEXT TOPIC'}).waitFor();
+        for(const width of [1200,960,600]) {
+            await page.setViewportSize({width,height:780});
+            await page.waitForTimeout(300);
+            const paperBox=await paperBounds();
+            const limit=width<760?width:paperBox.x;
+            for(const selector of ['#generated-review-result','#generated-review-result > div']) {
+                for(const element of await page.locator(selector).all()) {
+                    const bounds=await element.boundingBox();
+                    assert.ok(bounds.x>=-1 && bounds.x+bounds.width<=limit+1,`${selector} fits width ${width}: ${JSON.stringify(bounds)}`);
+                }
+            }
+            const native=review.getByRole('button',{name:'Continue'});
+            await native.scrollIntoViewIfNeeded();
+            await native.click({timeout:5000});
+            const next=review.getByRole('button',{name:'THE NEXT TOPIC'});
+            await next.scrollIntoViewIfNeeded();
+            await next.click({trial:true,timeout:5000});
+            await clickXP();
+            await page.evaluate(()=>scrollTo(0,0));
+        }
+        assert.equal(await page.evaluate(()=>window.continues),6);
         await boardButton.click();
         await clickXP();
         assert.equal(await page.locator("[data-ma-completion]").count(),0);
+        assert.deepEqual(await review.evaluate(el=>[el.style.left,el.style.width]),['200px','800px']);
         console.log("PASS Lesson DOM binding, ordinary and direct filling, same-question ink restore, switch isolation, completion layout, native controls and XP pointer reachability");
     } finally {await dispose();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
