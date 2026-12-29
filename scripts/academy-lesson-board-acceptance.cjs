@@ -124,7 +124,8 @@ setQuestion(93);
             const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:selector=>{
                 const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
                 const el=root.querySelector(selector),rect=el?.getBoundingClientRect();
-                return rect?.width&&rect?.height?[rect.x+rect.width/2,rect.y+rect.height/2]:null;
+                if(!rect?.width || !rect?.height) return null;
+                return selector.endsWith(" img")?[rect.x,rect.y,rect.width,rect.height]:[rect.x+rect.width/2,rect.y+rect.height/2];
             },args:[selector]});
             return result;
         },{lesson,selector});
@@ -134,7 +135,16 @@ setQuestion(93);
                 if(pos) {await page.mouse.click(...pos);return;}
                 await page.waitForTimeout(125);
             }
-            throw Error("Action unavailable: "+selector);
+            const state=await worker.evaluate(async lesson=>{
+                const [tab]=await chrome.tabs.query({url:lesson});
+                const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+                    const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
+                    return [...root.querySelectorAll("dialog,output,.inkResults")].map(el=>[el.className,el.textContent.slice(-128)]);
+                }});
+                return result;
+            },lesson);
+            if(process.env.ANNOTATION_EVIDENCE) await page.screenshot({path:process.env.ANNOTATION_EVIDENCE+"/lesson-error.png"});
+            throw Error("Action unavailable: "+selector+" "+JSON.stringify(state));
         };
         await clickXP();
         await toggle.focus();
@@ -172,10 +182,21 @@ setQuestion(93);
         await page.mouse.move(box.x+110,box.y+4,{steps:8});
         await page.waitForTimeout(250);
         await action('header [aria-label="Recognize"]');
-        // The preferred mode may open a format chooser. Select its default
-        // plain-text format with the real confirm action if shown.
-        const confirm=await point('.inkShelf:not([hidden]) button.primary');
-        if(confirm) await page.mouse.click(...confirm);
+        async function region() {
+            const selector='.inkCapture[data-scope=region] .inkCrop img';
+            for(let n=0;n<40 && !await point(selector);n++) await page.waitForTimeout(100);
+            await page.waitForTimeout(210);
+            const [x,y,w,h]=await point(selector);
+            assert.ok(w>20 && h<780 && y>20,"scaled preview leaves room for controls");
+            await page.mouse.move(x+w-3,y+h-3);
+            await page.mouse.down();
+            await page.mouse.move(x+2,y+2,{steps:10});
+            await page.mouse.up();
+        }
+        await region();
+        const result='.inkResults .ac-capture-result';
+        for(let n=0;n<40 && !await point(result);n++) await page.waitForTimeout(100);
+        await page.mouse.move(...await point(result));
         await action('.inkResults .inkPinActions [aria-label="Edit"]');
         await action('.inkEditor [data-ink-action="fill"]');
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
@@ -186,6 +207,7 @@ setQuestion(93);
         await page.mouse.move(box.x+100,box.y+4,{steps:8});
         await page.waitForTimeout(250);
         await action('header [aria-label="Submit"]');
+        await region();
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
         assert.equal(await page.evaluate(()=>window.grades),0);
         await page.evaluate(()=>{

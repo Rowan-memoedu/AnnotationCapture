@@ -228,9 +228,10 @@ async function checkRepeatedFill(browser) {
         await page.waitForTimeout(280);
         await page.mouse.move(...await button('header [aria-label="'+primary+'"]'));
         await page.waitForTimeout(240);
-        if(primary==="Submit") for(const id of ["field","review","computeFill"])
-            await button('.inkFlyout:not([hidden]) [data-ink-action="'+id+'"]');
-        await page.mouse.click(...await button('.inkFlyout:not([hidden]) [aria-label="Keep decimals"]'));
+        const fly='.inkFlyout:not([hidden])';
+        await page.mouse.move(...await button(fly+' [data-ink-action="full"]'),{steps:10});
+        await page.mouse.click(...await button(fly+' [data-ink-preference="calculatorDecimal"]'));
+        await page.mouse.click(...await button('.inkCapture[data-scope="full"] button.primary'));
         if(primary==="Recognize") {
             await button(".inkResults .ac-capture-result");
             const cdp=await browser.newCDPSession(page);
@@ -242,7 +243,7 @@ async function checkRepeatedFill(browser) {
     }
     await page.waitForFunction(()=>document.querySelector("input").value==="0.33",null,{timeout:6000});
     assert.deepEqual(await values(),["0.33","0.67","1"]);
-    assert.deepEqual(await worker.evaluate(()=>self.decimalRequests),["calculator",2]);
+    assert.deepEqual(await worker.evaluate(()=>self.decimalRequests),[2,2],"same mapped OCR request regardless of intent");
     assert.equal(await page.evaluate(()=>window.graded),0);
 }
 

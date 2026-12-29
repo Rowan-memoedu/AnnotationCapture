@@ -112,12 +112,9 @@ const path=require("node:path");
                 assert.deepEqual(bar,initial,"opening actions cannot move the header");
                 assert.ok(box && box.y-box.height/2>bar.y+bar.height/2,"detached popover");
                 assert.ok(box.x-box.width/2>=b.x && box.x+box.width/2<=b.x+b.width);
-                const read=["region","decimal","precision","screen","calculate","preferred"];
-                const send=["region","decimal","precision","field","review","computeFill","selection"];
-                assert.deepEqual(box.actions,label==="提交"?send:read);
-                assert.deepEqual(box.visible,label==="提交"?send.filter(x=>x!=="selection" && x!=="field"):read);
-                for(const name of label==="提交"?["区域选择","保留小数","设置","识别填答","计算填答"]:
-                    ["区域选择","保留小数","设置","框选网页识别","计算","按偏好识别"]) {
+                assert.deepEqual(box.actions,["region","full"]);
+                assert.deepEqual(box.visible,box.actions);
+                for(const name of ["区域识别","全屏识别"]) {
                     const option=await shadow(shown+' [aria-label="'+name+'"]');
                     assert.ok(option?.width>0 && option.text==="" && !option.disabled,label+" · "+name);
                 }
@@ -165,27 +162,46 @@ const path=require("node:path");
                 if(click) await page.mouse.click(item.x,item.y);
                 await page.waitForTimeout(160);
             };
-            await option("设置",true);
-            const places=shown+' input[type=number]';
-            assert.ok((await shadow(places)).width>0,"settings stay in the popover");
+            const stage=".inkCapture[open]";
+            const places=stage+' input[type=number]';
+            const submenu=async name=>{
+                await option(name);
+                for(const title of ["CAS","小数识别"]) {
+                    const item=await shadow(shown+' [aria-label="'+title+'"]');
+                    assert.ok(item.width>0 && !item.text, name+" · "+title);
+                }
+            };
+            await submenu("区域识别");
+            await submenu("全屏识别");
+            await option("小数识别",true);
+            const input=await shadow(places);
+            assert.ok(input?.width>0,"precision appears outside the preview");
+            await page.mouse.click(input.x,input.y);
             await page.keyboard.press("ControlOrMeta+a");
             await page.keyboard.type("0");
-            await page.keyboard.press("Enter");
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Escape");
+            await page.mouse.move(b.x+110,b.y+100);
+            await page.mouse.move(b.x+110,b.y+5);
+            await page.waitForTimeout(290);
             await touch("识别");
             await checkFlyout("识别");
-            await option("设置",true);
+            await submenu("全屏识别");
+            await option("小数识别",true);
             assert.equal((await shadow(places)).value,"0","one precision for both commands, including zero");
             await page.keyboard.press("Escape");
-            assert.equal(await shadow(shown),null);
-            await page.keyboard.press("ArrowDown");
-            await checkFlyout("识别");
-            await option("区域选择",true);
-            assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
+            await page.mouse.move(b.x+100,b.y+110);
+            await page.mouse.move(b.x+100,b.y+5);
+            await page.waitForTimeout(270);
+            await touch("识别");
+            await option("区域识别",true);
+            assert.equal((await shadow(stage+' [aria-label="识别类型"]')).count,11);
+            assert.ok((await shadow(stage+'[data-scope=region] .inkCrop')).width>0);
             await page.keyboard.press("Escape");
             await page.mouse.move(b.x+b.width/2,b.y+300,{steps:12});
             await page.waitForTimeout(410);
             assert.equal((await shadow(".inkEdgeTray")).shown,false,"return from the shelf into the canvas");
-            assert.equal((await shadow('[aria-label="区域选择"]')).x,0,"close the shelf too");
+            assert.equal(await shadow(shown),null,"close the shelf too");
             if(canvas===paper) {
                 const tap=async selector=>{
                     const {x,y,width}=await shadow(selector);
@@ -198,8 +214,14 @@ const path=require("node:path");
                 try {
                     await tap('.inkEdgeTab[data-edge=top]');
                     await tap('header [aria-label="提交"]');
-                    await tap(shown+' [aria-label="设置"]');
-                    assert.ok((await shadow(places)).width>0,"tap survives finger-up before click");
+                    await tap(shown+' [aria-label="区域识别"]');
+                    assert.ok((await shadow(shown+' [aria-label="CAS"]')).width>0,"tap survives finger-up before click");
+                    await page.keyboard.press("Escape");
+                    await page.keyboard.press("Escape");
+                    await page.keyboard.press("ArrowDown");
+                    await page.keyboard.press("ArrowDown");
+                    assert.ok((await shadow(shown+' [aria-label="CAS"]')).width>0,"keyboard expands both levels");
+                    await page.keyboard.press("Escape");
                     await page.keyboard.press("Escape");
                 } finally {
                     await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});
@@ -208,7 +230,7 @@ const path=require("node:path");
             await page.mouse.move(b.x+100,b.y+5,{steps:7});
             await page.waitForTimeout(200);
             await touch("识别",true);
-            assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
+            assert.equal((await shadow('.inkCapture[data-scope=region] [aria-label="识别类型"]')).count,11);
             await page.keyboard.press("Home");
             await page.keyboard.press("Escape");
             await page.mouse.move(b.x+100,b.y+90);

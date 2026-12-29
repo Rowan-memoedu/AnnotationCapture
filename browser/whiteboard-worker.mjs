@@ -173,7 +173,13 @@ export function installWhiteboard(writeQuestion,nativePort) {
             }
             if(site && msg.offerFill) {
                 const original=await question(sender).catch(()=>null);
-                if(original?.snapshot) return {ticket,context:original.snapshot.context,identity:await fingerprint(original.snapshot)};
+                if(original?.snapshot) {
+                    const {snapshot,fieldBoxes}=original;
+                    const {context}=snapshot;
+                    const mapped=!!msg.mapFields && (context.fields.length>1 || context.fields[0]?.format==="dropdown");
+                    if(mapped) slot.snapshot=snapshot;
+                    return {ticket,context,fieldBoxes,mapped,identity:await fingerprint(snapshot)};
+                }
             }
             return {ticket};
         }

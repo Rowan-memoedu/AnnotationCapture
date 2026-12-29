@@ -38,7 +38,8 @@ export function edgeTray(tray, edge, label) {
             hint.hidden=false;
             const w=hint.offsetWidth, h=hint.offsetHeight;
             hint.style.left=Math.max(5,Math.min(innerWidth-w-5,box.left+(box.width-w)/2))+"px";
-            const flyout=tray.querySelector(".inkFlyout:not([hidden])");
+            const flyout=tray.querySelector(".inkFlyout:not([hidden]) .inkPreferences:not([hidden])") ||
+                tray.querySelector(".inkFlyout:not([hidden])");
             hint.style.top=Math.max(4,Math.min(innerHeight-h-4,edge==="top"?(flyout?.getBoundingClientRect().bottom ?? pos.bottom)+6:
                 Math.min(pos.top,box.top,tray.querySelector(".inkShelf:not([hidden]),.whiteboardShapeOptions:not([hidden])")?.getBoundingClientRect().top??Infinity)-h-6))+"px";
         },event.type==="focusin"?0:320);
