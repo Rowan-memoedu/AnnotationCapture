@@ -12,14 +12,28 @@ export async function readInk({page,image,mode,target,preferences}) {
     const {format,decimalPlaces}=image;
     // Bind the current multi-blank or dropdown controls once for either button.
     const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
-    const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields}),asPng(image.png)]);
-    const {ticket,context,fieldBoxes,mapped}=begin;
+    const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields,mapChoice:!image.screen}),asPng(image.png)]);
+    let {ticket,context,fieldBoxes,mapped}=begin;
+    let choiceClarify;
+    if(begin.choiceOnly) {
+        const choice=await readChoice(begin,png);
+        if(choice.identity) return choice;
+        choiceClarify=choice.warning;
+        // An ambiguous choice can still be copied as ordinary transcription.
+        // Never enable filling from a general OCR result after that decision.
+        const retry=await rpc("begin",{page,offerFill:true});
+        if(retry.identity!==begin.identity) throw Error("题目或原有答案已更改，请重新识别");
+        ({ticket,context,fieldBoxes,mapped}=retry);
+    }
     if(!mapped) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
-        const value=await rpc("read",{ticket,png,options});
+        let value;
+        try {value=await rpc("read",{ticket,png,options});}
+        catch(error) {throw Error(choiceClarify || error.message);}
         if(!value.latex) throw Error("未识别到可用的公式");
         const card=await recognitionCard(value,format,calculateWhiteboardResult,
             decimalPlaces,preferences.academyStudy===true);
+        if(choiceClarify) return {...card,review:true,warning:choiceClarify};
         if(!card.review && context?.fields.length && context.fields.every(f=>["latex","text"].includes(f.format)))
             card.identity=begin.identity;
         if(!card.review && context?.fields.length===1 && context.fields[0].format==="choice" && card.displayParts.length===1) {
@@ -73,9 +87,24 @@ export async function readInk({page,image,mode,target,preferences}) {
     const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
     return {ticket,answers,identity:begin.identity,displayParts,calculationSource,text:answers.map(a=>a.value).join("\n")};
 }
+async function readChoice(begin,png) {
+    const field=begin.context.fields[0];
+    const data=await rpc("read",{ticket:begin.ticket,png,options:{targetIds:[field.id],includeCalculation:false}});
+    if(data.status==="clarify") return {warning:data.message || "请填写题目中的单个有效选项"};
+    if(data.status!=="ready" || data.answers?.length!==1) throw Error("识别结果与原题控件不一致");
+    const answer=data.answers[0];
+    if(answer.id!==field.id || !field.options.includes(answer.value)) throw Error("识别结果与原题控件不一致");
+    return {identity:begin.identity,choice:field,answers:[answer],text:answer.value,displayParts:[{text:answer.value}]};
+}
 export function choiceAnswer(field,text) {
-    const value=text.trim();
-    if(!/^[a-z]$/i.test(value)) return;
+    let value=text.trim();
+    for(const [left,right] of [["$","$"],["\\(","\\)"],["\\[","\\]"],["(",")"],["[","]"],["<",">"],
+        ["⟨","⟩"],["\\boxed{","}"],["\\text{","}"],["\\mathrm{","}"]]) {
+        if(value.startsWith(left) && value.endsWith(right) && value.length>left.length+right.length) value=value.slice(left.length,-right.length).trim();
+    }
+    const label=/^([a-z])\s*[).]?$/i.exec(value);
+    if(!label) return;
+    value=label[1];
     const matches=field.options?.filter(option=>option.toLowerCase()===value.toLowerCase()) || [];
     if(matches.length===1) return matches[0];
 }

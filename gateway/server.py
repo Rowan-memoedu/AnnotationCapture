@@ -84,7 +84,7 @@ ANSWER_READING_PROMPT = (
     "and preferred (zero-based candidate index when the candidate clearly contains the complete answer to all requested fields). "
     "For radio choice fields, transcribe a written option ID, and do not infer an option from an intermediate calculation. "
     "An isolated option letter is a complete answer even without a formula. If it is enclosed by a hand-drawn "
-    "answer mark (circle, parentheses, brackets or chevrons), report the letter itself. "
+    "answer mark (circle, parentheses, brackets or chevrons), or followed by an option-marker parenthesis or period, report the letter itself. "
     "For dropdowns, transcribe the written value or complete formula, not an option from the printed prompt. "
     "Two neighboring fractions with separate bars and no connecting operator are separate entries. Never insert multiplication between them. "
     "When different formulas have their own conditions, give each formula its own candidate with only its own conditions. "
@@ -144,7 +144,8 @@ CHOICE_INK_REVIEW_PROMPT = (
     "Read the handwritten ink to identify a single explicitly written option identifier. "
     "The supplied option IDs are only the allowed vocabulary; never select one by solving a question. "
     "An isolated letter, or one letter surrounded by a handwritten circle, parentheses, brackets or chevrons, "
-    "is a complete option identifier. Read the glyph inside any such mark. Preserve its case. "
+    "is a complete option identifier. A single letter followed by an option-marker parenthesis or period is also a complete identifier. "
+    "Read the glyph itself. Preserve its case. A letter attached to a number or expression is not a standalone option identifier. "
     "Ignore the printed material, do not interpret variables in mathematics as option identifiers, and do not "
     "use one of several conflicting letters unless the ink explicitly marks it as the final answer. "
     'Return exactly one JSON object {"option":"the written identifier"}, or {"option":""} if absent, illegible or ambiguous.'
@@ -242,9 +243,10 @@ def written_choice(value, options):
         if value.startswith(left) and value.endswith(right):
             value = value[len(left):-len(right)].strip()
             break
-    if not re.fullmatch(r"[A-Za-z]", value):
+    label = re.fullmatch(r"([A-Za-z])\s*[).]?", value)
+    if not label:
         return None
-    matches = [option for option in options if option.casefold() == value.casefold()]
+    matches = [option for option in options if option.casefold() == label[1].casefold()]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -1249,6 +1251,28 @@ class Provider:
     def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None, decimal_places=None):
         boxes = boxes or []
         empty = target_fields(context)
+        if len(context["fields"]) == len(empty) == 1 and not calculation and not boxes:
+            field = next(iter(empty.values()))
+            if (field["format"] == "choice" and context.get("targetIds") == [field["id"]]
+                    and context["question"] == f"[[{field['id']}]]"
+                    and all(re.fullmatch(r"[A-Za-z]", option) for option in field["options"])):
+                # A bare, explicitly targeted radio field requests label transcription only.
+                # The client retains the full original question for the separate write check.
+                reading = self._formula_completion(
+                    png, CHOICE_INK_REVIEW_PROMPT, json.dumps({"options": field["options"]}),
+                    json_output=True, max_tokens=128,
+                )
+                if trace is not None:
+                    trace["choiceReview"] = reading
+                try:
+                    result = answer_object(reading)
+                    if result.keys() == {"option"} and isinstance(result["option"], str):
+                        option = written_choice(result["option"], field["options"])
+                        if option:
+                            return fill_result(json.dumps({field["id"]: option}), context)
+                except (ValueError, TypeError):
+                    pass
+                return CHOICE_CLARIFY
         dropdowns = {key: field for key, field in empty.items() if field["format"] == "dropdown"}
         stem, field_rows, positions = answer_field_layout(
             context["question"], {key for key, field in empty.items() if field["format"] != "choice"},

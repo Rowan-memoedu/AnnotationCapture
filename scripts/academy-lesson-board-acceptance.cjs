@@ -26,7 +26,8 @@ function setQuestion(id) {
     const area=document.getElementById('questions');
     area.innerHTML='<section id="step-q'+id+'"><div class="questionWidget"><p>Choose the larger number.</p>'+
         '<table class="questionWidget-choicesTable"><tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-'+id+'-a">A</div></td><td>2</td></tr>'+
-        '<tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-'+id+'-b">B</div></td><td>5</td></tr></table>'+
+        '<tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-'+id+'-b">B</div></td><td>5</td></tr>'+
+        '<tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-'+id+'-c">C</div></td><td>3</td></tr></table>'+
         '<button class="questionWidget-submitButton" disabled>Submit</button></div></section>';
     const button=area.querySelector('button');
     button.onclick=()=>window.grades++;
@@ -58,15 +59,24 @@ setQuestion(93);
         });
         await setup.close();
         await worker.evaluate(()=>{
+            self.reads=[];
+            self.plainInk="B)";
+            self.choiceInk="b";
             self.fetch=async(url,{body}={})=>{
+                const data=JSON.parse(body);
                 if(url.endsWith("/recognize")) {
-                    if(!JSON.parse(body).png) throw Error("Missing ink");
-                    return Response.json({latex:"B",detectedType:"text"});
+                    if(!data.png) throw Error("Missing ink");
+                    self.reads.push({path:"recognize",ticket:data.operationId});
+                    if(!self.plainInk) return Response.json({error:"invalid_request_or_formula"},{status:400});
+                    return Response.json({latex:self.plainInk,detectedType:"text"});
                 }
                 if(url.endsWith("/answer-fields")) {
-                    const data=JSON.parse(body);
-                    if(!data.png || data.context.fields[0].format!=="choice") throw Error("Wrong binding");
-                    return Response.json({status:"ready",answers:[{id:"s1",value:"b"}]});
+                    const field=data.context.fields[0];
+                    if(!data.png || field.format!=="choice" || field.current!=="" || data.context.question!=="[[s1]]" ||
+                        data.context.targetIds.join()!=="s1" || data.includeCalculation || data.fieldBoxes.length) throw Error("Wrong choice-only binding");
+                    self.reads.push({path:"answer-fields",ticket:data.operationId});
+                    return self.choiceInk?Response.json({status:"ready",answers:[{id:"s1",value:self.choiceInk}]}):
+                        Response.json({status:"clarify",message:"Select a single option."});
                 }
                 throw Error("Unexpected fixture service");
             };
@@ -105,7 +115,7 @@ setQuestion(93);
             for(let i=0;i<data.length;i+=4) if(data[i]>data[i+1]+50 && data[i+3]>60) red++;
             return red;
         });
-        const draw=async board=>{
+        const draw=async (board,letter="B")=>{
             const box=await board.boundingBox();
             const x=box.x+95,y=box.y+130;
             await page.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.hasAttribute("data-annotation-board"),[x,y],{timeout:5000}).catch(async error=>{
@@ -113,7 +123,9 @@ setQuestion(93);
                 throw Error("Canvas pointer target not ready: "+JSON.stringify(observed),{cause:error});
             });
             await page.mouse.move(x,y);await page.mouse.down();
-            for(const [dx,dy] of [[0,45],[28,45],[38,26],[0,22],[30,0],[0,0]])
+            const strokes=letter==="C"?[[-14,-7],[-28,-6],[-39,2],[-45,16],[-40,30],[-28,40],[-13,41],[0,34]]:
+                [[0,45],[28,45],[38,26],[0,22],[30,0],[0,0]];
+            for(const [dx,dy] of strokes)
                 await page.mouse.move(x+dx,y+dy,{steps:6});
             await page.mouse.up();
             await page.waitForTimeout(300);
@@ -181,7 +193,7 @@ setQuestion(93);
         await page.waitForTimeout(1800);
         paper=await canvas();
         assert.ok(await ink(paper)>10,"return to the original question restores its draft");
-        const box=await paper.boundingBox();
+        let box=await paper.boundingBox();
         await page.mouse.move(box.x+110,box.y+110);
         await page.mouse.move(box.x+110,box.y+4,{steps:8});
         await page.waitForTimeout(250);
@@ -203,14 +215,36 @@ setQuestion(93);
         await action('.inkEditor [data-ink-action="fill"]');
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
         assert.equal(await page.evaluate(()=>window.grades),0);
-        // Clear the native choice and exercise the standard direct submit too.
-        await page.evaluate(()=>setQuestion(93));
+        // General OCR is unable to read the isolated glyph. Direct submit must
+        // use the explicit option-only route, retaining the original binding.
+        await page.evaluate(()=>setQuestion(95));
+        await page.waitForTimeout(1800);
+        paper=await canvas();
+        assert.equal(await ink(paper),0);
+        await draw(paper,"C");
+        box=await paper.boundingBox();
+        await worker.evaluate(()=>{self.plainInk="";self.choiceInk="c";self.reads=[];});
         await page.mouse.move(box.x+100,box.y+90);
         await page.mouse.move(box.x+100,box.y+4,{steps:8});
         await page.waitForTimeout(250);
         await action('header [aria-label="Submit"]');
         await region();
-        await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
+        await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-c'));
+        assert.deepEqual(await worker.evaluate(()=>self.reads.map(r=>r.path)),["answer-fields"]);
+        // Ambiguous option ink keeps the general transcription available
+        // through a new transaction and cannot write a guessed option.
+        await page.evaluate(()=>setQuestion(95));
+        await worker.evaluate(()=>{self.reads=[];self.choiceInk="";self.plainInk="C16";});
+        await page.mouse.move(box.x+100,box.y+90);
+        await page.mouse.move(box.x+100,box.y+4,{steps:8});
+        await page.waitForTimeout(250);
+        await action('header [aria-label="Recognize"]');
+        await region();
+        for(let n=0;n<40 && (await worker.evaluate(()=>self.reads.length))<2;n++) await page.waitForTimeout(100);
+        const reads=await worker.evaluate(()=>self.reads);
+        assert.deepEqual(reads.map(r=>r.path),["answer-fields","recognize"]);
+        assert.notEqual(reads[0].ticket,reads[1].ticket);
+        assert.equal(await page.locator('[aria-checked=true]').count(),0);
         assert.equal(await page.evaluate(()=>window.grades),0);
         await page.evaluate(()=>{
             document.getElementById('wrap').hidden=true;

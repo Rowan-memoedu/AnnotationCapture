@@ -24,6 +24,14 @@ function languageModel(config) {
 
 function prompt(path,body) {
     if (path==="answer-fields") {
+        const field=body.context?.fields?.length===1 && body.context.fields[0];
+        if(field?.format==="choice" && body.context.question===`[[${field.id}]]` && !body.includeCalculation) {
+            return 'Read a single explicitly handwritten option letter, including one enclosed or followed by a parenthesis or period. '+
+                'Never solve a question or choose from intermediate work. A letter attached to a number or expression is not a standalone option identifier. '+
+                'For multiple conflicting letters, report ambiguity unless one is explicitly marked as final. '+
+                'Return JSON {"a":[["field ID","exact option ID"]]} only for a clearly written allowed letter; otherwise {"status":"clarify"}. '+
+                JSON.stringify({id:field.id,options:field.options});
+        }
         return 'Transcribe only the visible handwriting. Never solve the question. Match each value to its exact field ID by the question context and visible positions. '+
             'Return JSON {"a":[["field ID","value"]]} with one pair per written answer and exact option values. '+
             (body.includeCalculation?'Include the calculator expression as a third string in each pair if safe, never calculate the answer. ':'')+
