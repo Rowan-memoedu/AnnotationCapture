@@ -13,6 +13,7 @@ const sites = [
 export const siteMatches = sites.flatMap(({ hosts }) =>
     hosts.map((host) => `https://${host}/*`),
 );
+export const allWebOrigins = ["https://*/*", "http://*/*"];
 
 export function siteAdapter(tabUrl) {
     if (!tabUrl) return undefined;

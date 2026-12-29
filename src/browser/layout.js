@@ -18,6 +18,7 @@ export function layout(isAcademy,root,host) {
         host.removeAttribute("data-ma-narrow");
         host.removeAttribute("data-ma-diagnostic");
         host.removeAttribute("data-ma-completion");
+        host.removeAttribute("data-generic-narrow");
         host.style.removeProperty("--ink-header");
         for(const restore of original.splice(0).reverse()) restore();
     }
@@ -45,7 +46,8 @@ export function layout(isAcademy,root,host) {
         }
     }
     function finalScreen() {
-        const screen=isAcademy && document.getElementById("finalScreen");
+        if(!isAcademy) return null;
+        const screen=document.getElementById("finalScreen");
         return screen?.getClientRects().length && getComputedStyle(screen).visibility!=="hidden" ? screen : null;
     }
     function refresh() {
@@ -75,6 +77,10 @@ export function layout(isAcademy,root,host) {
         }
         if(diagnostic) {
             arrangeDiagnostic(w,width);
+            return;
+        }
+        if(!isAcademy) {
+            arrangeGeneric(w,width);
             return;
         }
         if(!content) return;
@@ -233,6 +239,39 @@ export function layout(isAcademy,root,host) {
         const header=document.getElementById("progressBar")?.closest("#header,header");
         if(header?.getClientRects().length && getComputedStyle(header).position==="fixed")
             host.style.setProperty("--ink-header",Math.ceil(header.getBoundingClientRect().bottom)+"px");
+    }
+    function arrangeGeneric(w,width) {
+        const html=document.documentElement, body=document.body;
+        // Keep the page in its own DOM. Fixed app shells, headers and media
+        // often use viewport units instead of the body's containing block.
+        const fixed=Array.from(body.querySelectorAll(":scope > *, :scope > * > *, :scope > * > * > *"))
+            .filter(node=>node!==host && getComputedStyle(node).position==="fixed")
+            .filter(node=>{
+                const rect=node.getBoundingClientRect();
+                return rect.left<=2 && rect.right>=w-2;
+            });
+        if(w<760) {
+            host.setAttribute("data-generic-narrow","");
+            set(html,"scroll-padding-bottom","46dvh");
+            set(body,"padding-bottom","calc(46dvh + "+getComputedStyle(body).paddingBottom+")");
+            for(const node of fixed) {
+                const rect=node.getBoundingClientRect();
+                if(rect.top<2 && rect.bottom>=innerHeight-2) set(node,"max-height","54dvh");
+            }
+            return;
+        }
+        const available=w-width;
+        set(html,"max-width",available+"px");
+        set(html,"margin-inline-start",left?width+"px":"0px");
+        set(html,"margin-inline-end",left?"0px":width+"px");
+        set(body,"max-width","100%");
+        for(const node of fixed) {
+            set(node,"box-sizing","border-box");
+            set(node,"width",available+"px");
+            set(node,"max-width",available+"px");
+            set(node,"left",left?width+"px":"0px");
+            set(node,"right","auto");
+        }
     }
     function arrangeDiagnostic(w,width) {
         // Diagnostics are a separate native activity layer above the hidden

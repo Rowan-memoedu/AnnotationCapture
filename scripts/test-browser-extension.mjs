@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { academyQuestion } from "../browser/math-academy/question.mjs";
 import { siteAdapter, siteMatches } from "../browser/sites.mjs";
 import { mergeDraft } from "../browser/board-store.mjs";
-import { documentAddress } from "../browser/whiteboard-worker.mjs";
+import { activateBoard, documentAddress } from "../browser/whiteboard-worker.mjs";
 
 const manifest = JSON.parse(
     readFileSync(new URL("../browser/manifest.json", import.meta.url)),
@@ -21,6 +21,30 @@ test("empty fragments preserve document identity without loosening meaningful ro
     assert.equal(documentAddress(page+"#question#"),page+"#question#");
     assert.notEqual(documentAddress(page+"?attempt=2#"),documentAddress(page));
     assert.equal(documentAddress(undefined),undefined);
+});
+
+test("native shortcut dispatch rejects a stale or background document before opening", async () => {
+    const symbol=Symbol.for("annotation.whiteboard.host");
+    const address="https://example.test/#question";
+    let opened=0;
+    globalThis.location={href:address};
+    globalThis.document={hidden:false,hasFocus:()=>true};
+    globalThis[symbol]=Promise.resolve({open:async()=>{opened++;},report:()=>{}});
+    try {
+        assert.equal(await activateBoard("page",address,Date.now()-1),false);
+        assert.equal(await activateBoard("page",address+"#",Date.now()+1000),false);
+        document.hidden=true;
+        assert.equal(await activateBoard("page",address,Date.now()+1000),false);
+        document.hidden=false;
+        document.hasFocus=()=>false;
+        assert.equal(await activateBoard("page",address,Date.now()+1000),false);
+        assert.equal(opened,0);
+        document.hasFocus=()=>true;
+        assert.equal(await activateBoard("page",address,Date.now()+1000),true);
+        assert.equal(opened,1);
+    } finally {
+        delete globalThis[symbol];delete globalThis.location;delete globalThis.document;
+    }
 });
 
 test("revision guarded local autosave never overwrites a newer tab or an unknown scene", () => {
@@ -158,9 +182,25 @@ test("the worker reconnects after the native host closes and keeps only the late
         const until = Date.now() + 10000;
         const annotate = () => channels[1].onMessage.emit({ action: "annotatePage", id: "page", until });
         const questionUrl = url;
-        for (url of [undefined, questionUrl, "https://memoedu.github.io/other/", graspRoot.slice(0, -1) + "-copy/"]) {
+        for (url of [undefined, "chrome://settings/"]) {
             await annotate();
             assert.equal(channels[1].messages.at(-1).result, false);
+        }
+        // General pages and MA now share the native Alt+W route. Injection
+        // failure (restricted page or missing site permission) falls back.
+        for (url of [questionUrl,"https://memoedu.github.io/other/","https://example.test/"]) {
+            const request=annotate();
+            await setImmediate();
+            const inject=executions.pop();
+            assert.deepEqual(inject.details,{target:{tabId:1},files:["host.js"]});
+            inject.resolve([{documentId:"board-document"}]);
+            await setImmediate();
+            const activate=executions.pop();
+            assert.deepEqual(activate.details.target,{tabId:1,documentIds:["board-document"]});
+            assert.deepEqual(activate.details.args,["page",url,until]);
+            activate.resolve([{result:url===questionUrl}]);
+            await request;
+            assert.equal(channels[1].messages.at(-1).result,url===questionUrl);
         }
         url = graspRoot + "pwa-free-study/#/";
         const opening = annotate();
