@@ -48,8 +48,8 @@
     "protocol": 1
   },
   "gateway": {
-    "source": "29b7d90a1e38daebec42a1e94ef7d981e54275b3",
-    "sha256": "c1acdfaf92760b113333a0a7cd12f8ec2d24802fc4c1b164739154c0eade9648",
-    "deploymentSha256": "d680d76a3b13923f3e8a41fe718cc93f2b7dadef9a1f048730bd7006c82fc411"
+    "source": "3f17a1fd1f8767cd3146fc5d76296b5fc399d7b8",
+    "sha256": "53fb88a62d883abf366b36a33bec9b8e1813a55071ffced5cd672ea1370344bc",
+    "deploymentSha256": "cb9bbaa4882c2e39243e737c2fd5ae5520bad1847681f5f2224fb0f9e5e60bfc"
   }
 }
