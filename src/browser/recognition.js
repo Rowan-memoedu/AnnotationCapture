@@ -6,6 +6,8 @@ import {rpc} from "./editor";
 import {asPng} from "./area";
 import {matchPersonalChoice} from "./choice-content";
 import {prepareChoiceInk} from "./choice-ink";
+import {prepareIsolatedInk,confirmIsolatedGlyph} from "./isolated-ink-review";
+const unreadable="无法辨认，请缩小选区或调整原稿";
 export async function calculate(expression,decimalPlaces,cas=true) {
     const result=await calculateWhiteboardResult(expression,cas,decimalPlaces,true);
     return result.text;
@@ -31,7 +33,18 @@ export async function readInk({page,image,mode,target,preferences}) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
         let value;
         try {value=await rpc("read",{ticket,png,options});}
-        catch(error) {throw Error(choiceClarify || error.message);}
+        catch(error) {
+            if(choiceClarify || image.screen || !options.multipleFormulas || error.message!==unreadable)
+                throw Error(choiceClarify || error.message);
+            const views=await prepareIsolatedInk(png);
+            value=await confirmIsolatedGlyph(views,async view=>{
+                const retry=await rpc("begin",{page,offerFill:true});
+                if(retry.identity!==begin.identity) throw Error("题目或原有答案已更改，请重新识别");
+                try {return await rpc("read",{ticket:retry.ticket,png:view,options});}
+                catch(reviewError) {if(reviewError.message!==unreadable) throw reviewError;}
+            });
+            if(!value) throw error;
+        }
         if(!value.latex) throw Error("未识别到可用的公式");
         const card=await recognitionCard(value,format,calculateWhiteboardResult,
             decimalPlaces,preferences.academyStudy===true);
