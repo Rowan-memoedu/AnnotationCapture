@@ -122,10 +122,15 @@ with tempfile.TemporaryDirectory(prefix=".annotation-install-", dir=apps) as sta
                                            dataRoot=str(cache), archiveRoot=str(archive_root))), encoding="utf-8")
         subprocess.run(["/usr/bin/open", "-g", "-j", "-a", str(target), "--args", "--background",
                         "--userData", str(cache), "--archiveRoot", str(archive_root), "--updateReceipt", str(request)], check=True)
-        for attempt in range(100):
+        # macOS may require more than one user-authorized Keychain request
+        # before Electron finishes startup. Keep the transaction open while
+        # those requests are resolved instead of starting rollback mid-auth.
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
             if (ticket / "healthy.json").exists():
                 break
             time.sleep(0.25)
+        check((ticket / "healthy.json").is_file(), "Application startup health receipt missing after 180 seconds")
         health = json.loads((ticket / "healthy.json").read_text())
         check(health["version"] == meta["version"] and running(), "Installed application failed its startup health check")
         check(health["dataRoot"] == str(cache) and health["archiveRoot"] == str(archive_root),

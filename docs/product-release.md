@@ -32,7 +32,7 @@ npm exec --yes --package=pnpm@10.17.0 -- pnpm install --frozen-lockfile
 npm run release:mac
 ```
 
-`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。安装器通过 macOS 请求当前实例正常退出，打开的批注走现有归档流程。进程退出后自动安装并重新启动，保留上一个程序包以及用户数据。新程序返回当前版本与运行进程的健康回执后，安装器登记成功。
+`scripts/sync-mac-candidate.sh <源提交> <产品版本>` 用于已检出该提交的 Mac mini。它验证测试、ZIP 中的标识、架构、版本和代码签名，再安装到 `~/Applications/AnnotationCapture.app`。重复执行时复用同提交的候选包。安装器通过 macOS 请求当前实例正常退出，打开的批注走现有归档流程。进程退出后自动安装并重新启动，保留上一个程序包以及用户数据。启动健康回执最多等待三分钟，以便完成 macOS 系统钥匙串访问认证。新程序返回当前版本与运行进程的健康回执后，安装器登记成功；超时仍走原有回退流程。
 
 在 Mac 桌面解锁时，从当前安装的 AnnotationCapture 发起截屏。苹果屏幕共享可以用来远程操作系统设置，批注工具有独立的录屏权限。更换临时签名的本机验收包后，即使旧开关仍显示开启，新安装包也可能提示需要授权。在「系统设置 → 隐私与安全性 → 录屏与系统录音」中移除旧条目，点「＋」，从用户的「应用程序」目录选中当前的 `~/Applications/AnnotationCapture.app`。如安装器已将旧包移入隔离目录，文件选择器的最近使用记录可能仍指向旧包。重新打开应用后，确认批注画布能显示当前桌面。
 
