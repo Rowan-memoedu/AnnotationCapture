@@ -37,6 +37,7 @@ export const labels=interfaceLabels({
     "将未匹配的原稿放回当前视口原位置？": "Put unmatched ink back at its recorded viewport position?",
     "识别结果与原式": "Recognition result and expression",
     "填入": "Fill",
+    "请填写题目中的单个有效选项": "Enter one valid option from the question",
     "复制": "Copy",
     "已复制": "Copied",
     "贴在屏幕上": "Pin on screen",

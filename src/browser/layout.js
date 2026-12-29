@@ -1,6 +1,6 @@
 export function layout(isAcademy,root,host) {
     const original=[];
-    let left=false,expand=false,manual,view,headerSize;
+    let left=false,expand=false,manual,view,headerSize,completion;
     const set=(node,key,value)=>{
         if(!node) return;
         const {style}=node;
@@ -17,6 +17,7 @@ export function layout(isAcademy,root,host) {
         host.removeAttribute("data-ma-column");
         host.removeAttribute("data-ma-narrow");
         host.removeAttribute("data-ma-diagnostic");
+        host.removeAttribute("data-ma-completion");
         host.style.removeProperty("--ink-header");
         for(const restore of original.splice(0).reverse()) restore();
     }
@@ -43,16 +44,24 @@ export function layout(isAcademy,root,host) {
             if(Math.abs(delta)>1) window.scrollBy({top:delta,behavior:"instant"});
         }
     }
+    function finalScreen() {
+        const screen=isAcademy && document.getElementById("finalScreen");
+        return screen?.getClientRects().length && getComputedStyle(screen).visibility!=="hidden" ? screen : null;
+    }
+    function refresh() {
+        if(view==="paper" && completion!==finalScreen()) show(view);
+    }
     function arrange(mode) {
         reset();
         view=mode;
+        completion=finalScreen();
         root.classList.toggle("left",left);
         root.classList.toggle("pageMode",mode==="page");
         const mount=document.fullscreenElement || document.documentElement;
         const diagnostic=isAcademy && /^\/tasks\/\d+\/diagnostics\/\d+\/?$/.test(location.pathname);
         const wrap=isAcademy && document.querySelector("#wrap");
         const content=wrap && (wrap.querySelector("#content") || wrap.querySelector(":scope > #stepsFrame"));
-        const embedded=mode==="paper" && !diagnostic && content && content.getClientRects().length && content.parentElement===wrap && mount.contains(wrap) &&
+        const embedded=mode==="paper" && !diagnostic && !completion && content && content.getClientRects().length && content.parentElement===wrap && mount.contains(wrap) &&
             typeof wrap.moveBefore==="function" && document.documentElement.clientWidth>=760;
         mountAt(embedded?wrap:mount);
         if(mode!=="paper") return;
@@ -60,6 +69,10 @@ export function layout(isAcademy,root,host) {
         const max=Math.max(280,w-(isAcademy?Math.min(776,w*.67):220));
         const width=Math.min(w,Math.floor(max),Math.max(300,Math.round(manual || w*(isAcademy ? .39 : .34))));
         root.style.setProperty("--width",width+"px");
+        if(completion) {
+            arrangeCompletion(completion,w,width);
+            return;
+        }
         if(diagnostic) {
             arrangeDiagnostic(w,width);
             return;
@@ -174,6 +187,53 @@ export function layout(isAcademy,root,host) {
         for(const block of content.querySelectorAll(".lessonContent,#lessonContent,#lessonFrame,#topicFrame,.questionWidget,.stepContent"))
             set(block,"max-width",Math.max(320,available-48)+"px");
     }
+    function arrangeCompletion(screen,w,width) {
+        const narrow=w<760,available=narrow?w:w-width;
+        host.setAttribute("data-ma-completion","");
+        if(narrow) {
+            host.setAttribute("data-ma-narrow","");
+            set(document.body,"padding-bottom","calc(46dvh + "+getComputedStyle(document.body).paddingBottom+")");
+            set(document.documentElement,"scroll-padding-bottom","46dvh");
+        }
+        set(document.body,"min-width","0px");
+        // The result is sometimes a sibling of the normal steps rather than
+        // their child. Fit the actual result and its containing blocks, even
+        // when #content is hidden. Keep the original elements and handlers.
+        for(let block=screen;block && block!==document.body && block!==document.documentElement;block=block.parentElement) {
+            const positioned=block.parentElement===document.body;
+            set(block,"box-sizing","border-box");
+            set(block,"min-width","0px");
+            set(block,"max-width",positioned?available+"px":"100%");
+            set(block,"margin-inline",positioned?"0px":"auto");
+            if(positioned) {
+                set(block,"width",available+"px");
+                if(["fixed","absolute"].includes(getComputedStyle(block).position)) {
+                    set(block,"left","0px");
+                    set(block,"right","auto");
+                }
+            }
+        }
+        set(screen,"width","100%");
+        set(screen,"padding-inline","min(24px, 3vw)");
+        set(screen,"white-space","normal");
+        for(const block of screen.querySelectorAll(":scope > *,#finalScreen-buttonBar,h1,h2,p")) {
+            set(block,"box-sizing","border-box");
+            set(block,"max-width","100%");
+            set(block,"min-width","0px");
+            set(block,"white-space","normal");
+            set(block,"overflow-wrap","anywhere");
+        }
+        const buttons=screen.querySelector("#finalScreen-buttonBar");
+        if(buttons) {
+            set(buttons,"display","flex");
+            set(buttons,"flex-wrap","wrap");
+            set(buttons,"gap","8px");
+            for(const button of buttons.children) set(button,"max-width","100%");
+        }
+        const header=document.getElementById("progressBar")?.closest("#header,header");
+        if(header?.getClientRects().length && getComputedStyle(header).position==="fixed")
+            host.style.setProperty("--ink-header",Math.ceil(header.getBoundingClientRect().bottom)+"px");
+    }
     function arrangeDiagnostic(w,width) {
         // Diagnostics are a separate native activity layer above the hidden
         // course shell. Identify it by its actual visible question and progress.
@@ -219,6 +279,6 @@ export function layout(isAcademy,root,host) {
         host.style.setProperty("--ink-header",header+"px");
         if(question.scrollWidth>question.clientWidth+1) set(question,"overflow-x","auto");
     }
-    return {show,reset,resize:x=>{manual=left?x:innerWidth-x;show(view);},
+    return {show,reset,refresh,resize:x=>{manual=left?x:innerWidth-x;show(view);},
         toggle:()=>{if(isAcademy) expand=!expand;else left=!left;show(view);return isAcademy?expand:left;}};
 }

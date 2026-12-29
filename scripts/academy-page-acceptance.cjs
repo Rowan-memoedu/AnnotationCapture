@@ -633,6 +633,79 @@ const { chromium } = require("./acceptance-chromium.cjs");
             }
         }
         await twoBlanks.close();
+        // A new Lesson uses prefixed step markers, a nested topic model and
+        // keeps its question widget inside the step wrapper, unlike Review.
+        const lesson = await browser.newPage();
+        const lessonURL = "https://mathacademy.com/tasks/83/topics/55/lesson";
+        const choiceHTML = id => `<section id="step-q${id}"><div class="questionWidget"><p>Choose the larger number.</p>
+            <table class="questionWidget-choicesTable"><tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-${id}-a">A</div></td><td>2</td></tr>
+            <tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-${id}-b">B</div></td><td>5</td></tr></table>
+            <button class="questionWidget-submitButton" disabled>Submit</button></div></section>`;
+        await lesson.route(lessonURL, req => req.fulfill({contentType:"text/html",body:
+            '<section id="step-t31">Introduction</section><section id="step-e32">Example</section>' + choiceHTML(93)}));
+        await lesson.goto(lessonURL);
+        await lesson.addScriptTag({content: "window.academyQuestion = "+academyQuestion.toString()});
+        await lesson.evaluate(() => {
+            const element = document.querySelector(".questionWidget");
+            const submitButton = element.querySelector("button");
+            const question = {id:93};
+            const source = {element,question,submitButton,active:true,selectedChoice:null};
+            const step = {id:"q93",question,unlocked:true,renamedWidget:source};
+            const reading = {id:"e32",unlocked:true};
+            const activity = {taskId:83,lesson:{topic:{id:55}},step:reading,steps:[reading,step]};
+            Object.defineProperty(window,"renamedLesson",{value:activity,configurable:true});
+            window.grades=0;
+            submitButton.onclick=()=>window.grades++;
+            for (const node of element.querySelectorAll(".questionWidget-choiceLetterCircle")) {
+                node.onclick=()=>{
+                    for(const item of element.querySelectorAll(".questionWidget-choiceLetterCircle")) item.removeAttribute("aria-checked");
+                    node.setAttribute("aria-checked","true");
+                    source.selectedChoice=node.id.endsWith("-a")?1:2;
+                    submitButton.disabled=false;
+                };
+            }
+        });
+        const bindLesson = () => lesson.evaluate(() => academyQuestion(null,[],false,{partial:true,dropdown:true}));
+        const lessonInitial = await bindLesson();
+        assert.ok(lessonInitial.snapshot,lessonInitial.error);
+        assert.equal(lessonInitial.snapshot.step,"q93");
+        const fillLesson = snapshot => lesson.evaluate(snapshot => academyQuestion(snapshot,[{id:"s1",value:"b"}],true,{partial:true}),snapshot);
+        await lesson.evaluate(()=>{window.duplicateLesson={...window.renamedLesson};});
+        assert.equal((await fillLesson(lessonInitial.snapshot)).filled,undefined);
+        await lesson.evaluate(()=>{delete window.duplicateLesson;window.renamedLesson.lesson.topic.id=59;});
+        assert.equal((await bindLesson()).snapshot,undefined,"a mismatched activity must not fall back to native DOM");
+        await lesson.evaluate(()=>{window.renamedLesson.lesson.topic.id=55;});
+        assert.equal((await fillLesson(lessonInitial.snapshot)).filled,1);
+        assert.equal(await lesson.evaluate(()=>window.grades),0);
+        await lesson.evaluate(()=>{delete window.renamedLesson;});
+        // A module-private activity exposes only native controls. The same
+        // exact step, choice IDs and selection state must still be proven.
+        const fromDOM = await bindLesson();
+        assert.ok(fromDOM.snapshot,fromDOM.error);
+        assert.equal(fromDOM.snapshot.step,"q93");
+        assert.equal(fromDOM.snapshot.context.fields[0].current,"b");
+        assert.equal((await fillLesson(lessonInitial.snapshot)).filled,undefined,"protect an existing answer");
+        await lesson.evaluate(()=>{document.querySelector("button").disabled=true;});
+        assert.equal((await bindLesson()).snapshot,undefined);
+        assert.equal((await lesson.evaluate(()=>academyQuestion(null,[],false,{identityOnly:true}))).step,"q93",
+            "a temporary selection state cannot erase the verified draft identity");
+        await lesson.evaluate(()=>{
+            document.querySelector('[aria-checked]').removeAttribute("aria-checked");
+            document.querySelector("button").disabled=true;
+        });
+        const identity = await lesson.evaluate(()=>academyQuestion(null,[],false,{identityOnly:true}));
+        assert.equal(identity.step,"q93");
+        assert.equal(identity.question,93);
+        const domInitial=await bindLesson();
+        await lesson.evaluate(html=>{
+            document.body.insertAdjacentHTML("beforeend",html);
+            for(const node of document.querySelectorAll("#step-q94 .questionWidget-choiceLetterCircle")) node.onclick=()=>{};
+        },choiceHTML(94));
+        assert.equal((await fillLesson(domInitial.snapshot)).filled,undefined,"two visible questions are ambiguous");
+        await lesson.evaluate(()=>document.getElementById("step-q94").remove());
+        assert.equal((await fillLesson(domInitial.snapshot)).filled,1);
+        assert.equal(await lesson.evaluate(()=>window.grades),0);
+        await lesson.close();
         {
         // Bundle aliases change independently of the visible review widget.
         const review = await browser.newPage();
