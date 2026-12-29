@@ -373,6 +373,19 @@ class GatewayTests(unittest.TestCase):
         with patch("urllib.request.getproxies", return_value={"https": "http://127.0.0.1:3128"}):
             self.assertIsNone(Provider({"ANNOTATION_LLM_BASE_URL": "https://api.deepseek.com"}).connections)
 
+    def test_shared_ink_uses_one_short_structured_instruction(self):
+        self.upstream.content = '{"f":[{"latex":"b+2","conditions":["b=4"]},"y"]}'
+        result = self.provider.recognize_multiple_formulas(png(), "latex")
+        self.assertEqual(result["formulas"], [r"\begin{gathered}b+2\\b=4\end{gathered}", "y"])
+        self.assertEqual(len(self.upstream.requests), 1)
+        body = self.upstream.requests[0]["body"]
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        system, user = body["messages"]
+        # Keep the list instruction within the measured one-KiB text budget.
+        self.assertLessEqual(len(system["content"].encode()), 1024)
+        self.assertIn('"conditions"', system["content"])
+        self.assertEqual([part["type"] for part in user["content"]], ["text", "image_url"])
+
     def test_compact_formulas_share_grouping_and_validation_with_legacy_output(self):
         def read(response, fmt="latex"):
             with patch.object(self.provider, "_formula_completion", return_value=json.dumps(response)):
