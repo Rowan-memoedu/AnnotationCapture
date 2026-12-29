@@ -568,7 +568,7 @@ function draw(item: Item, highlighted = false, surface = context) {
     }
 }
 
-function paint(guides = true) {
+function paint(guides = true, transparent = false) {
     if (overlay)
         context.setTransform(
             board.width / sceneSize.width,
@@ -578,7 +578,7 @@ function paint(guides = true) {
             0,
             0,
         );
-    if (overlay && guides)
+    if (overlay && (guides || transparent))
         context.clearRect(0, 0, sceneSize.width, sceneSize.height);
     else {
         context.fillStyle = "white";
@@ -1539,9 +1539,9 @@ function scene() {
     return { version: 1, items };
 }
 
-function snapshot() {
+function snapshot(transparent = false) {
     sizePaper();
-    paint(false);
+    paint(false, transparent);
     const png = encodePng(board);
     render();
     return {
@@ -1549,6 +1549,7 @@ function snapshot() {
         png,
         empty: !items.some((item) => !hidden(item)),
         geometry: board.getBoundingClientRect().toJSON(),
+        overlay,
         revision,
     };
 }
@@ -2041,7 +2042,8 @@ function connect(event: MessageEvent) {
                 reportGeometry = value === true;
                 geometry();
             } else if (command === "scene") result = scene();
-            else if (command === "snapshot") result = snapshot();
+            else if (command === "snapshot")
+                result = snapshot(value?.transparent === true);
             else if (command === "snapshotSelection" && !locked)
                 result = snapshotSelection();
             else if (command === "replaceSelection")

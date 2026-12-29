@@ -174,6 +174,25 @@ const path=require("node:path");
             await submenu("区域识别");
             await submenu("全屏识别");
             await option("小数识别",true);
+            async function checkBackground() {
+                const show=stage+' [data-capture-toggle=show]';
+                const include=stage+' [data-capture-toggle=include]';
+                for(let i=0;i<50 && !(await shadow(show))?.width;i++) await page.waitForTimeout(80);
+                const toggle=await shadow(show);
+                assert.equal(toggle?.text,"忽略网页","the actual tab is shown by default");
+                assert.equal((await shadow(include)).text,"网页纳入识别");
+                assert.ok(await shadow(stage+' .inkCrop[data-page=live]'));
+                if(process.env.ANNOTATION_EVIDENCE) await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,
+                    canvas===paper?"split-background.png":"overlay-background.png")});
+                await page.mouse.click(toggle.x,toggle.y);
+                const restore=await shadow(show);
+                assert.equal(restore.text,"显示网页");
+                assert.equal((await shadow(include)).hidden,true);
+                await page.mouse.click(restore.x,restore.y);
+                assert.equal((await shadow(include)).hidden,false);
+                assert.equal((await shadow(include)).text,"网页纳入识别");
+            }
+            await checkBackground();
             const input=await shadow(places);
             assert.ok(input?.width>0,"precision appears outside the preview");
             await page.mouse.click(input.x,input.y);
@@ -195,6 +214,7 @@ const path=require("node:path");
             await page.waitForTimeout(270);
             await touch("识别");
             await option("区域识别",true);
+            await checkBackground();
             assert.equal((await shadow(stage+' [aria-label="识别类型"]')).count,11);
             assert.ok((await shadow(stage+'[data-scope=region] .inkCrop')).width>0);
             await page.keyboard.press("Escape");
