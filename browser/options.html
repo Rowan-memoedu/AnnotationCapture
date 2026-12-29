@@ -37,6 +37,26 @@
             </details>
             <p id="notice" role="status"></p>
         </section>
+        <section id="personal-api">
+            <h2>识别服务</h2>
+            <label class="option"><strong>服务来源</strong>
+                <select id="api-mode"><option value="shared">账号服务 · DeepSeek</option><option value="personal">个人 API</option></select>
+            </label>
+            <div id="api-config" hidden>
+                <label>厂商<select id="api-provider"></select></label>
+                <label>接口地址<input id="api-endpoint" type="url" autocomplete="off" spellcheck="false"></label>
+                <label>模型<input id="api-model" autocomplete="off" spellcheck="false"></label>
+                <label>API Key<input id="api-key" type="password" autocomplete="new-password" spellcheck="false"></label>
+                <label class="api-check"><input id="api-website" type="checkbox">允许 GraspMemoEdu 使用个人 API</label>
+                <div class="api-actions">
+                    <button id="api-save" type="button">保存配置</button>
+                    <button id="api-test" type="button">测试识别</button>
+                    <button id="api-remove" type="button">清除密钥</button>
+                </div>
+                <p>密钥加密保存在本机浏览器。个人 API 按厂商计费。</p>
+            </div>
+            <p id="api-status" role="status"></p>
+        </section>
         <section>
             <h2>书写和识别</h2>
             <div id="prefs"></div>

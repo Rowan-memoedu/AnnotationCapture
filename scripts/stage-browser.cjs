@@ -28,6 +28,10 @@ const bundle = (entry, target, extra = {}) => esbuild.build({
     charset: "utf8", legalComments: "eof", loader: {".svg":"text"}, ...extra,
 });
 async function stage() {
+await bundle("browser/personal-recognition.js", "personal-recognition.js", {format:"esm",platform:"browser"});
+await bundle("src/browser/personal-options.js", "personal-options.js", {format:"esm",platform:"browser"});
+fs.copyFileSync(require.resolve("tom-select/dist/css/tom-select.default.css"),path.join(out,"tom-select.css"));
+fs.writeFileSync(path.join(out,"options.html"),read("browser/options.html").replace("</head>",'<link rel="stylesheet" href="tom-select.css">\n</head>'));
 await bundle("src/renderer/annotation/whiteboardEditor.ts", "editor.js");
 await bundle("src/browser/host.js", "host.js", {
     loader: {".css":"text", ".svg":"text"},
@@ -38,7 +42,8 @@ const html = read("src/renderer/whiteboard.html")
     .replace("</head>", '<link rel="stylesheet" href="editor.css">\n</head>')
     .replace('./annotation/whiteboardEditor.ts','./editor.js');
 fs.writeFileSync(path.join(out, "whiteboard.html"), html);
-const notice = ["@webext-core/isolated-element", "perfect-freehand"].map(name =>
+const notice = ["@webext-core/isolated-element", "perfect-freehand", "ai", "@ai-sdk/openai",
+    "@ai-sdk/google", "@ai-sdk/anthropic", "@ai-sdk/openai-compatible", "tom-select"].map(name =>
     name + "\n" + read("node_modules/" + name + "/LICENSE"));
 notice.push(read("scripts/build-inputs/calculator/vendor/calculator/LICENSES.txt"));
 fs.writeFileSync(path.join(out, "THIRD_PARTY_NOTICES.txt"), notice.join("\n\n"));

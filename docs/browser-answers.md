@@ -44,6 +44,12 @@ Windows 隔离验收统一用 `scripts/acceptance-chromium.cjs` 启动浏览器�
 
 站点函数在原网页的主执行环境运行。函数须能独立执行，使用函数内定义的 DOM 查询和网页 API。
 
+### 识别服务
+
+设置中选择「账号服务 · DeepSeek」即可沿用邀请码或 GraspMemoEdu 账号分配的识别额度。选择「个人 API」可分别保存 DeepSeek、OpenAI、Gemini、Anthropic 或 OpenAI-compatible 的接口地址、视觉模型及密钥，也可测试识别是否可用。密钥由 Web Crypto AES-GCM 加密保存于扩展自己的浏览器数据库，非导出加密密钥随浏览器配置保留。这里的加密依赖浏览器配置的访问保护；移除密钥或重新创建配置后须重新录入。密钥不会通过白板账号同步。
+
+允许 GraspMemoEdu 使用个人 API 时，网站的当前页面可调用扩展识别。只有启用个人 API 后才调用相应厂商，调用失败直接显示错误，保持账号服务额度独立。厂商 SDK 来自 Vercel AI SDK，厂商选择使用 Tom Select；保留上游 Apache-2.0 许可。
+
 - 绑定时，返回 `snapshot`，其中包含控件识别信息和 `context`。题面用 `[[s1]]` 等标记引用控件。按顺序给字段编号 `s1`、`s2` 等，并返回 `format`（`latex`、`text`、`choice` 或 `dropdown`）、已有值 `current`，以及选择控件的 `options`。下拉框还返回与选项 ID 同序的 `optionLabels`。适配器可返回 `fillContext`、视口尺寸和空位的视口坐标。扩展将空位坐标转换为屏幕坐标，桌面按显示器缩放及笔迹范围投影到识别图，用蓝色框标出空位。
 - 填写时，接收原 `snapshot` 与一批 `{id, value}`。写入前核对题目、控件和已有值，写入后回读实际值。在详细模式下返回 `filled`、`readback` 和准备、写入、确认耗时。原站提交和判题由用户触发。
 - 扩展将填写限定在绑定时的浏览器连接、标签页、站点和页面文档。桌面端向已有识别网关发送统一的题面和字段信息。Math Academy 的 MathQuill LaTeX 转换只用于该站点。

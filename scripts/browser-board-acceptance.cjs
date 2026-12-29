@@ -250,7 +250,14 @@ const path=require("node:path");
             await page.mouse.move(b.x+100,b.y+5,{steps:7});
             await page.waitForTimeout(200);
             await touch("识别",true);
-            assert.equal((await shadow('.inkCapture[data-scope=region] [aria-label="识别类型"]')).count,11);
+            const selector='.inkCapture[data-scope=region] [aria-label="识别类型"]';
+            const until=Date.now()+1800;
+            let format;
+            do {
+                format=await shadow(selector);
+                if(!format) await page.waitForTimeout(30);
+            } while(!format && Date.now()<until);
+            assert.equal(format?.count,11,JSON.stringify({errors,status:await shadow("output")}));
             await page.keyboard.press("Home");
             await page.keyboard.press("Escape");
             await page.mouse.move(b.x+100,b.y+90);

@@ -26,6 +26,12 @@ details {margin-block:.8rem;}
 #prefs label {display:flex; align-items:center; justify-content:space-between; gap:1rem;min-height:2.7rem;}
 #prefs input[type=checkbox] {width:1.2rem;height:1.2rem;}
 #notice {color:var(--accent);}
+#api-config {padding: .7rem 0;}
+#api-config > label {display:grid;grid-template-columns:minmax(6rem, 1fr) minmax(0, 2fr);gap:1rem;align-items:center;margin:.65rem 0;}
+#api-config > label.api-check {display:flex;}
+#api-config input:not([type=checkbox]) {width:100%;box-sizing:border-box;}
+.api-actions {display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end;margin-top:1rem;}
+#api-status {color:var(--accent);min-height:1.4em;}
 h1 { margin: 0 0 1.25rem; font-size: 1.5rem; }
 
 .option {
