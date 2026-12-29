@@ -4,6 +4,7 @@ import {personalRecognize} from "../src/browser/personal-recognition.js";
 import {validateEndpoint} from "../browser/board-provider-vault.mjs";
 import {matchPersonalChoice} from "../src/browser/choice-content.js";
 import {normalizeChoiceInk} from "../src/browser/choice-ink.js";
+import {singleInkBounds,confirmIsolatedGlyph} from "../src/browser/isolated-ink-review.js";
 import {calculateSelectedFormula} from "./build-inputs/calculator/calculator-engine.js";
 
 test("personal endpoint validation rejects credential and non-HTTPS remote URLs",()=>{
@@ -111,6 +112,8 @@ test("personal choice OCR returns independent ink and locally matches option con
         assert.equal(await check(["Positive","Negative","Neither"],"negative"),"b");
         assert.equal(await check(["$b$","$x$","$y$"],"b"),"a");
         assert.equal(await check(["$2x+2$","$2(x+1)$","$x+2$"],"2x+2"),undefined);
+        assert.equal(await check(["$7\\big(2-9v^2\\big)$","$7\\Bigl(2+9v^2\\Bigr)$","$7v$"],"14-63v^2"),"a");
+        assert.equal(await check(["$7\\bigv$","$v+1$","$v+2$"],"7v"),undefined);
         assert.equal(await matchPersonalChoice(field,{ink:["2x+6","2x+3"]},calculate,explicit),undefined);
     } finally {globalThis.fetch=oldFetch;}
 });
@@ -130,4 +133,24 @@ test("choice ink review preserves isolated small marks without adding marks to c
     assert.equal(result.review[dot],0);
     const gap=((25+12)*result.width+23+12)*4;
     assert.equal(result.review[gap],255);
+});
+
+test("isolated formula review requires one connected glyph and two consistent transcriptions",async()=>{
+    const width=80,height=70,pixels=new Uint8ClampedArray(width*height*4).fill(255);
+    const mark=(x,y)=>{const at=(y*width+x)*4;pixels[at+1]=pixels[at+2]=0;};
+    for(let y=10;y<55;y++) for(let x=20;x<25;x++) mark(x,y);
+    for(let y=10;y<14;y++) for(let x=10;x<25;x++) mark(x,y);
+    assert.deepEqual(singleInkBounds(pixels,width,height),{left:10,top:10,width:15,height:45});
+    for(let y=10;y<55;y++) mark(52,y);
+    assert.equal(singleInkBounds(pixels,width,height),undefined);
+    assert.equal(singleInkBounds(new Uint8ClampedArray(pixels.length).fill(255),width,height),undefined);
+    const results=[{latex:"6",formulas:["6"],sourceFormulas:["6"]},{latex:"6",formulas:["6"],sourceFormulas:["6"]}];
+    let count=0;
+    assert.equal(await confirmIsolatedGlyph(["primary","review"],async()=>results[count++]),results[0]);
+    for(const alternate of [undefined,{latex:"8",formulas:["8"]},{latex:"6\n8",formulas:["6","8"]},
+        {latex:"6",formulas:["6"],sourceFormulas:["3+3"]},{latex:"8",formulas:["8"],sourceFormulas:["6"]}]) {
+        count=0;
+        assert.equal(await confirmIsolatedGlyph(["primary","review"],async()=>count++===0?results[0]:alternate),undefined);
+    }
+    assert.equal(await confirmIsolatedGlyph(undefined,async()=>{throw Error("No model call expected");}),undefined);
 });

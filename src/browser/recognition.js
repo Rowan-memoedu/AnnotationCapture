@@ -6,16 +6,28 @@ import {rpc} from "./editor";
 import {asPng} from "./area";
 import {matchPersonalChoice} from "./choice-content";
 import {prepareChoiceInk} from "./choice-ink";
+import {prepareIsolatedInk,confirmIsolatedGlyph} from "./isolated-ink-review";
+const unreadable="无法辨认，请缩小选区或调整原稿";
 export async function calculate(expression,decimalPlaces,cas=true) {
     const result=await calculateWhiteboardResult(expression,cas,decimalPlaces,true);
     return result.text;
 }
-export async function readInk({page,image,mode,target,preferences}) {
+export async function readInk({page,image,mode,target,preferences,signal,valid}) {
     const {format,decimalPlaces}=image;
     // Bind the current multi-blank or dropdown controls once for either button.
     const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
     const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields,mapChoice:!image.screen}),asPng(image.png)]);
     let {ticket,context,fieldBoxes,mapped}=begin;
+    const retryRead=async()=>{
+        signal?.throwIfAborted();
+        if(valid && !await valid()) throw Error("笔迹或页面已变化，请重新识别");
+        signal?.throwIfAborted();
+        const next=await rpc("begin",{page,offerFill:true,previousTicket:ticket});
+        signal?.throwIfAborted();
+        if(next.identity!==begin.identity) throw Error("题目或原有答案已更改，请重新识别");
+        ticket=next.ticket;
+        return next;
+    };
     let choiceClarify;
     if(begin.choiceMapped) {
         const choice=await readChoice(begin,png,format,decimalPlaces);
@@ -23,15 +35,24 @@ export async function readInk({page,image,mode,target,preferences}) {
         choiceClarify=choice.warning;
         // An ambiguous choice can still be copied as ordinary transcription.
         // Never enable filling from a general OCR result after that decision.
-        const retry=await rpc("begin",{page,offerFill:true});
-        if(retry.identity!==begin.identity) throw Error("题目或原有答案已更改，请重新识别");
+        const retry=await retryRead();
         ({ticket,context,fieldBoxes,mapped}=retry);
     }
     if(!mapped) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
         let value;
         try {value=await rpc("read",{ticket,png,options});}
-        catch(error) {throw Error(choiceClarify || error.message);}
+        catch(error) {
+            if(choiceClarify || image.screen || !options.multipleFormulas || error.message!==unreadable)
+                throw Error(choiceClarify || error.message);
+            const views=await prepareIsolatedInk(png);
+            value=await confirmIsolatedGlyph(views,async view=>{
+                await retryRead();
+                try {return await rpc("read",{ticket,png:view,options});}
+                catch(reviewError) {if(reviewError.message!==unreadable) throw reviewError;}
+            });
+            if(!value) throw error;
+        }
         if(!value.latex) throw Error("未识别到可用的公式");
         const card=await recognitionCard(value,format,calculateWhiteboardResult,
             decimalPlaces,preferences.academyStudy===true);

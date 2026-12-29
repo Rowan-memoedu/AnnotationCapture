@@ -1,6 +1,7 @@
 export function layout(isAcademy,root,host) {
     const original=[];
     let left=false,expand=false,manual,view,headerSize,completion;
+    const completionText=/(?:completed the (?:lesson|review|task)|has been halted due to poor performance)/;
     const set=(node,key,value)=>{
         if(!node) return;
         const {style}=node;
@@ -48,10 +49,35 @@ export function layout(isAcademy,root,host) {
     function finalScreen() {
         if(!isAcademy) return null;
         const screen=document.getElementById("finalScreen");
-        return screen?.getClientRects().length && getComputedStyle(screen).visibility!=="hidden" ? screen : null;
+        const visible=node=>node?.getClientRects().length && getComputedStyle(node).visibility!=="hidden";
+        if(visible(screen)) return screen;
+        const body=document.body;
+        if(!body || !completionText.test(body.textContent)) return null;
+        // Recent site bundles assign generated IDs to completion elements.
+        // The native summary, title and Continue/Done action identify their
+        // smallest common container even when the steps frame is hidden.
+        const heading=/^(?:Congratulations! You've completed the (?:lesson|review|task)\.|(?:This lesson|The review|This task) has been halted due to poor performance(?: and has been assigned a penalty)?\.)$/;
+        const roots=new Set();
+        const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+        for(let text=walker.nextNode();text;text=walker.nextNode()) {
+            if(!heading.test(text.textContent.replace(/\s+/g," ").trim()) || !visible(text.parentElement)) continue;
+            for(let node=text.parentElement;node && node!==body;node=node.parentElement) {
+                if(!/(?:You've been awarded|No XP were awarded\.|assigned a penalty|has been halted due to poor performance)/.test(node.textContent)) continue;
+                const native=[...node.querySelectorAll("button,a[href],[role=button],input[type=button],div,span")].find(control=>
+                    /^(Continue|Done)$/i.test((control.matches("input")?control.value:control.textContent).trim()) &&
+                    visible(control) && (control.matches("button,a[href],[role=button],input[type=button]") || getComputedStyle(control).cursor==="pointer"));
+                if(native) {roots.add(node);break;}
+            }
+        }
+        return roots.size===1?[...roots][0]:null;
     }
-    function refresh() {
-        if(view==="paper" && completion!==finalScreen()) show(view);
+    function refresh(records) {
+        if(view!=="paper" || !isAcademy) return;
+        const named=document.getElementById("finalScreen");
+        if(records && !records.some(({type,target})=>type!=="attributes" ||
+            !host.contains(target) && ((completion && target.contains(completion)) ||
+                (named && target.contains(named)) || completionText.test(target.textContent)))) return;
+        if(completion!==finalScreen()) show(view);
     }
     function arrange(mode) {
         reset();
@@ -220,6 +246,16 @@ export function layout(isAcademy,root,host) {
             }
         }
         set(screen,"width","100%");
+        if(["fixed","absolute"].includes(getComputedStyle(screen).position)) {
+            const top=screen.offsetTop;
+            set(screen,"left","0px");
+            set(screen,"right","auto");
+            if(narrow) {
+                set(screen,"position","relative");
+                set(screen,"top","auto");
+                set(screen,"margin-top",Math.max(0,top)+"px");
+            }
+        }
         set(screen,"padding-inline","min(24px, 3vw)");
         set(screen,"white-space","normal");
         for(const block of screen.querySelectorAll(":scope > *,#finalScreen-buttonBar,h1,h2,p")) {

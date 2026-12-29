@@ -46,6 +46,9 @@ const labels=interfaceLabels({
     "下次桌面连接时将打开设置，最长约 30 秒": "Settings will open at the next desktop connection, within 30 seconds.",
     "请重新加载扩展以启用快捷键": "Reload the extension to enable keyboard shortcuts",
     "Alt+W 默认打开": "Alt+W opens by default",
+    "全界面批注允许点击网页控件": "Allow page controls during full-page annotation",
+    "可操作选项、下拉框、按钮和导航。填空区域仍用于手写。": "Use answer choices, dropdowns, buttons and navigation. Answer blanks remain available for handwriting.",
+    "网页点击特化适配": "Page control adapter",
     "全界面批注": "Full-page annotation",
     "侧边白板": "Side whiteboard",
     "批注快捷键 · ": "Annotation shortcut · ",
@@ -89,7 +92,7 @@ language.options[0].disabled=true;
 document.documentElement.lang=english?"en":"zh-CN";
 document.title=tr(document.title);
 labels.apply(document,english);
-for(const element of document.querySelectorAll("p:not(:has(*)),#focus-description,#all-sites-description"))
+for(const element of document.querySelectorAll("p:not(:has(*)),#focus-description,#all-sites-description,#page-click-description"))
     element.textContent=tr(element.textContent);
 const toggle = document.getElementById("focus-mode");
 const status = document.getElementById("save-status");
@@ -232,6 +235,32 @@ chrome.storage.onChanged.addListener((changes,area)=>{
     if(area==="local" && changes.whiteboardShortcutMode)
         shortcutSelect.value=normalizeShortcutMode(changes.whiteboardShortcutMode.newValue);
 });
+
+const pageClicks=elem("page-clicks");
+const pageClickSite=elem("page-click-site");
+async function refreshPageClicks() {
+    const {whiteboardPageClicks,whiteboardPageClickSite}=await chrome.storage.local.get({
+        whiteboardPageClicks:false,whiteboardPageClickSite:"math-academy"
+    });
+    pageClicks.checked=whiteboardPageClicks===true;
+    pageClickSite.value=whiteboardPageClickSite==="math-academy"?"math-academy":"";
+    pageClicks.disabled=false;
+    pageClickSite.disabled=!pageClicks.checked;
+}
+pageClicks.onchange=async()=>{
+    try {
+        await chrome.storage.local.set({whiteboardPageClicks:pageClicks.checked,
+            whiteboardPageClickSite:pageClickSite.value||"math-academy"});
+    } catch(error) {showError(error);}
+    finally {await refreshPageClicks();}
+};
+pageClickSite.onchange=()=>chrome.storage.local.set({whiteboardPageClickSite:pageClickSite.value})
+    .catch(showError);
+chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area==="local" && (changes.whiteboardPageClicks || changes.whiteboardPageClickSite))
+        void refreshPageClicks().catch(showError);
+});
+void refreshPageClicks().catch(showError);
 
 try {
     const { academyFocusMode } = await chrome.storage.local.get({ academyFocusMode: true });
