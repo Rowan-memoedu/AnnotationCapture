@@ -156,7 +156,17 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
                 const x=box.x+box.width/2,y=box.y+box.height/2;
                 const target=document.elementFromPoint(x,y);
                 return allowed?element.contains(target):target?.hasAttribute("data-annotation-board");
-            },{selector,allowed});
+            },{selector,allowed},{timeout:6000}).catch(async error=>{
+                const state=await page.evaluate(selector=>{
+                    const box=document.querySelector(selector).getBoundingClientRect();
+                    const hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+                    return {box:box.toJSON(),hit:hit?.outerHTML.slice(0,300),scroll:scrollY};
+                },selector);
+                throw Error("Unexpected hit "+selector+" allowed="+allowed+" "+JSON.stringify({
+                    state,page:await inspect("iframe.page"),paper:await inspect("iframe.paper"),
+                    setting:await worker.evaluate(()=>chrome.storage.local.get(["whiteboardPageClicks","whiteboardPageClickSite"]))
+                }),{cause:error});
+            });
             const box=await el.boundingBox();
             return [box.x+box.width/2,box.y+box.height/2];
         }
@@ -239,6 +249,9 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         },lesson);
         assert.equal(accepted,true);
         await page.keyboard.press("Alt+w");
+        // The browser command is dispatched asynchronously. Give it a chance
+        // to read the current shortcut preference before changing that setting.
+        await page.waitForTimeout(300);
         await visible("iframe.page");
         assert.ok(await ink()>10);
         await worker.evaluate(()=>chrome.storage.local.set({whiteboardShortcutMode:"paper"}));
@@ -247,6 +260,7 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
             return chrome.tabs.sendMessage(tab.id,{board:"shortcut",mode:"paper",until:Date.now()+1500},{frameId:0});
         },lesson),true);
         await visible("iframe.paper");
+        await page.waitForTimeout(200);
         await open("page");
         await setting.uncheck();
         await page.bringToFront();
