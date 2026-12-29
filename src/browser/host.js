@@ -7,7 +7,7 @@ import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
 import {layout} from "./layout";
-import {readInk,calculate,writeAnswers,chooseArea,cropImage,pinnedAnswers} from "./recognition";
+import {readInk,calculate,writeAnswers,chooseArea,cropImage,pinnedAnswers,choiceAnswer} from "./recognition";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
 
@@ -272,14 +272,32 @@ async function mount() {
         };
         pins.pin({...card,typeset,fill:card.identity?()=>fill():undefined,fillPart:card.identity?fill:undefined,insert:()=>active().call("insert",card.text).catch(error=>message(error.message)),edit:()=>{
             formats.hidden=true;
-            result(card.text,{...card,answers:undefined});
-            editor.focus({preventScroll:true});
+            const board=active();
+            if(card.choice && card.identity && board && from===page) {
+                const request=operation;
+                void board.call("revision").then(revision=>{
+                    if(request!==operation || from!==page || board!==active()) return;
+                    result(card.text,{...card,page:from,mode,revision,pinned:card});
+                    editor.focus({preventScroll:true});
+                }).catch(error=>message(error.message));
+            } else {
+                result(card.text,{...card,answers:undefined});
+                editor.focus({preventScroll:true});
+            }
         }});
     }
     async function send(text,op=binding) {
         if(!op?.answers || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision || op!==binding)
             throw Error("笔迹或页面已变化，请重新识别");
-        const count=await writeAnswers(op,text,preferences.overwriteWebAnswers,english());
+        let pending=op;
+        if(op.pinned) {
+            const value=choiceAnswer(op.pinned.choice,text);
+            if(!value) throw Error("请填写题目中的单个有效选项");
+            pending=await pinnedAnswers(page,op.pinned,target.value);
+            if(binding!==op || page!==op.page) return;
+            text=value;
+        }
+        const count=await writeAnswers(pending,text,preferences.overwriteWebAnswers,english());
         if(binding!==op) return;
         binding=undefined;
         message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
@@ -487,8 +505,14 @@ async function mount() {
     handle.onkeydown=e=>{
         if(e.key==="ArrowLeft" || e.key==="ArrowRight") views.resize(handle.getBoundingClientRect().left+(e.key==="ArrowLeft"?-24:24));
     };
-    const observer=new MutationObserver(position);
-    observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+    const observer=new MutationObserver(records=>{
+        const contentChanged=records.some(record=>record.type!=="attributes");
+        const completion=document.getElementById("finalScreen");
+        if(contentChanged || (completion && records.some(record=>record.target.contains(completion)))) views.refresh();
+        if(contentChanged) position();
+    });
+    observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,
+        attributeFilter:["hidden","class","style"]});
     const resize=new ResizeObserver(position);
     resize.observe(document.body);
     window.addEventListener("scroll",position,{capture:true,passive:true,signal});

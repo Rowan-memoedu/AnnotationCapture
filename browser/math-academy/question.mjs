@@ -45,43 +45,121 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
     // Some Lesson and Review bundles no longer publish the activity or widget
     // under stable names. Match the task, topic, current step AND its own UI.
     // Never call getters on the window or depend on the generated bundle names.
-    const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
-    function boundActivity() {
-        const path = /^\/tasks\/(\d+)\/topics\/(\d+)\/(?:lesson|review)\/?$/.exec(location.pathname);
+    const data = (object, key) => object == null ? undefined : Object.getOwnPropertyDescriptor(object, key)?.value;
+    function routeIdentity(value, path, requireIds) {
+        if (!value || !path) return false;
+        const model = data(value,path[3]);
+        const task = [data(value,"taskId"),data(model,"taskId"),data(data(value,"task"),"id")].filter(id=>id!=null);
+        const topic = [data(value,"topicId"),data(model,"topicId"),data(data(value,"topic"),"id"),
+            data(data(model,"topic"),"id")].filter(id=>id!=null);
+        return (!requireIds || task.length && topic.length) && task.every(id=>String(id)===path[1]) &&
+            topic.every(id=>String(id)===path[2]);
+    }
+    function boundActivity(named) {
+        const path = /^\/tasks\/(\d+)\/topics\/(\d+)\/(lesson|review)\/?$/.exec(location.pathname);
         if (!path) return;
         const candidates = new Set();
-        for (const key of Object.keys(window)) {
-            try {
-                const value = data(window, key);
-                if (!value || typeof value !== "object" || String(data(value, "taskId")) !== path[1] ||
-                    String(data(value, "topicId")) !== path[2]) continue;
-                const step = data(value, "step");
-                const steps = data(value, "steps");
-                if (step && Array.isArray(steps) && steps.includes(step)) candidates.add(value);
-            } catch { /* Inaccessible cross-origin frame. */ }
+        const conflicts = new Set();
+        function consider(value) {
+            if (!value || typeof value !== "object") return;
+            const model = data(value, path[3]);
+            const steps = data(value, "steps") ?? data(model, "steps");
+            if (!Array.isArray(steps) || !steps.length) return;
+            if (routeIdentity(value,path,true)) candidates.add(value);
+            else if (!routeIdentity(value,path,false) && steps.some(step=>bindStep(value,step))) conflicts.add(value);
         }
-        if (candidates.size !== 1) return;
+        consider(named);
+        for (const key of Object.getOwnPropertyNames(window)) {
+            try { consider(data(window, key)); }
+            catch { /* Inaccessible cross-origin frame. */ }
+        }
+        if (conflicts.size || candidates.size !== 1) return {ambiguous: conflicts.size>0 || candidates.size>1};
         const [activity] = candidates;
-        if (activity.done) return;
-        // A scroll cursor may still point to an explanation or a graded
-        // question. Look for the unique live widget owned by this activity.
-        // An empty answer can legitimately leave its Submit button disabled.
-        const owned = activity.steps.map(step => bindStep(activity, step)).filter(Boolean);
+        const model = data(activity, path[3]);
+        if (activity.done || model?.done) return {activity};
+        const steps = data(activity, "steps") ?? data(model, "steps");
+        const cursor = activity.step ?? model?.step;
+        const owned = steps.map(step => bindStep(activity, step)).filter(Boolean);
         const pending = owned.filter(({widget}) => !widget.answerSubmitted);
-        if (pending.length) return pending.length === 1 ? pending[0] : undefined;
-        return owned.find(({step}) => step === activity.step);
+        if (pending.length) return pending.length === 1 ? pending[0] : {activity, ambiguous:true};
+        return owned.find(({step}) => step === cursor) ?? {activity};
     }
 
     function bindStep(activity, step) {
-        if (!step?.question || step.unlocked !== true) return;
-        const root = stepRoot(step, false);
-        if (!visible(root) || !root.matches(".questionWidget") || root.closest("[inert]")) return;
-        const buttons = [...root.querySelectorAll(".questionWidget-submitButton")].filter(visible);
-        if (buttons.length !== 1) return;
-        const widgets = Object.values(step).filter(value => value && value.element === root &&
-            value.question === step.question && value.submitButton === buttons[0]);
-        if (widgets.length !== 1) return;
-        return {activity, step, root, widget: ownedWidget(root, step.question, widgets[0], buttons[0])};
+        if (!step?.question || step.unlocked === false) return;
+        // Lesson steps can wrap the widget while Review uses the widget as
+        // the step root. A question ID is also a stable native step marker.
+        const roots = new Set([stepRoot(step, false), document.getElementById("step-q" + step.question.id)]
+            .filter(root => visible(root) && !root.closest("[inert]")));
+        if (roots.size !== 1) return;
+        const [stepElement] = roots;
+        const widgets = new Set(Object.values(Object.getOwnPropertyDescriptors(step)).map(entry => entry.value)
+            .filter(value => value && typeof value === "object" && value.question === step.question &&
+                value.element instanceof HTMLElement && stepElement.contains(value.element) &&
+                value.element.matches(".questionWidget") && visible(value.element) &&
+                (step.unlocked === true || value.active === true) &&
+                value.submitButton instanceof HTMLElement && visible(value.submitButton) &&
+                stepElement.contains(value.submitButton) && value.submitButton.matches(".questionWidget-submitButton")));
+        if (widgets.size !== 1) return;
+        const [source] = widgets;
+        const root = source.element;
+        const buttons = [...stepElement.querySelectorAll(".questionWidget-submitButton")].filter(visible);
+        if (buttons.length !== 1 || buttons[0] !== source.submitButton) return;
+        return {activity, step, root, widget: ownedWidget(root, step.question, source, source.submitButton)};
+    }
+
+    // Some Lesson builds keep the activity in a module closure. The native
+    // question and choice IDs still identify the same step. Only bind this
+    // explicit shape when there is exactly one visible, ungraded question,
+    // all choice controls agree on its ID, and native selection and Submit
+    // state can be read back. A conflicting activity must never use this path.
+    function boundLessonChoices() {
+        if (!/^\/tasks\/\d+\/topics\/\d+\/lesson\/?$/.test(location.pathname) ||
+            visible(document.getElementById("finalScreen"))) return;
+        const candidates = [];
+        let pendingSteps = 0;
+        for (const stepElement of document.querySelectorAll('[id^="step-q"]')) {
+            const id = /^step-q(\d+)$/.exec(stepElement.id)?.[1];
+            if (!id || !visible(stepElement) || stepElement.closest("[inert]")) continue;
+            const buttons = [...stepElement.querySelectorAll(".questionWidget-submitButton")].filter(visible);
+            if (!buttons.some(button=>button.textContent.trim().toLowerCase()==="submit")) continue;
+            pendingSteps++;
+            if (buttons.length !== 1 || document.getElementById(stepElement.id)!==stepElement) continue;
+            const roots = stepElement.matches(".questionWidget") ? [stepElement] :
+                [...stepElement.querySelectorAll(".questionWidget")].filter(visible);
+            if (roots.length !== 1) continue;
+            const [root] = roots;
+            const [submitButton] = buttons;
+            const tables = [...root.querySelectorAll(".questionWidget-choicesTable")].filter(visible);
+            if (tables.length !== 1) continue;
+            const choices = [...tables[0].querySelectorAll(".questionWidget-choiceLetterCircle")];
+            const valid = choices.length >= 2 && choices.every((el, index) => {
+                const letter = String.fromCharCode(97 + index);
+                return visible(el) && el.id === `questionWidget-choiceLetterCircle-${id}-${letter}` &&
+                    document.getElementById(el.id) === el && el.textContent.trim().toLowerCase() === letter && typeof el.onclick === "function" &&
+                    !el.closest("[inert],[aria-disabled=true]");
+            });
+            if (!valid) continue;
+            const read = () => {
+                const marked = choices.filter(el => el.matches('[aria-checked="true"],[aria-selected="true"],.selected,.questionWidget-choiceLetterCircleSelected') ||
+                    (el.style.backgroundColor && !/^(transparent|rgba\([^)]*, 0\))$/.test(el.style.backgroundColor) && el.style.color));
+                const enabled = !submitButton.matches(":disabled,[disabled],[aria-disabled=true],.disabledButton") &&
+                    getComputedStyle(submitButton).pointerEvents !== "none";
+                if (marked.length > 1 || enabled !== (marked.length === 1))
+                    throw loading("网页选择状态尚不明确，请核对选项");
+                return {selectedChoice: marked[0]?.id.split("-").pop() ?? null};
+            };
+            // A graded or intermittently rendered card must not mask another
+            // question. Reject the entire ambiguous binding below.
+            candidates.push({step:{id:"q"+id,question:{id:Number(id)}},root,
+                widget:{element:root,submitButton,getStudentAnswer:read,answerSubmitted:false,domChoices:choices,stepElement}});
+        }
+        if (pendingSteps !== 1 || candidates.length !== 1) return;
+        const [candidate] = candidates;
+        if(!options.identityOnly) {
+            try { candidate.widget.getStudentAnswer(); } catch { return; }
+        }
+        return candidate;
     }
 
     function boundDiagnostic(path) {
@@ -116,7 +194,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         return {
             source, element: root, submitButton, body: source.body,
             get answerSubmitted() {
-                return source.active !== true || source.body?.locked === true ||
+                return source.active === false || (source.active !== true && source.answerSubmitted !== false) || source.body?.locked === true ||
                     !!question.answer || source.answerSubmitted === true;
             },
             getStudentAnswer() {
@@ -191,18 +269,25 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const assessment = assessmentPage
             ? (typeof test === "undefined" ? window.test : test)
             : undefined;
-        const binding = diagnosticPath ? boundDiagnostic(diagnosticPath) :
-            !lessonPage && !reviewPage && !multistep && !assessmentPage ? boundActivity() : undefined;
-        const activity = diagnosticPath ? binding?.activity : multistep ?? binding?.activity ?? (/\/review\/?$/.test(location.pathname)
-            ? reviewPage
-            : lessonPage ?? reviewPage);
+        const named = /\/review\/?$/.test(location.pathname) ? reviewPage : lessonPage;
+        const topicPath = /^\/tasks\/(\d+)\/topics\/(\d+)\/(lesson|review)\/?$/.exec(location.pathname);
+        const namedMismatch = named && topicPath && !routeIdentity(named,topicPath,false);
+        const direct = named && !namedMismatch && answeringStep(named, false);
+        const binding = diagnosticPath ? boundDiagnostic(diagnosticPath) : namedMismatch ? {ambiguous:true} :
+            !multistep && !assessmentPage && (typeof direct?.questionWidget?.getStudentAnswer !== "function" || !stepRoot(direct,false))
+                ? boundActivity(named) : undefined;
+        const fallback = !binding?.activity && !binding?.ambiguous && !named && !diagnosticPath &&
+            !multistep && !assessmentPage ? boundLessonChoices() : undefined;
+        const activity = diagnosticPath ? binding?.activity : multistep ?? binding?.activity ??
+            (namedMismatch ? undefined : /\/lesson\/?$/.test(location.pathname) ? lessonPage : /\/review\/?$/.test(location.pathname) ? reviewPage : lessonPage ?? reviewPage);
         const quiz = assessment?.question;
-        const step = assessmentPage ? quiz : binding?.step ?? answeringStep(activity, Boolean(multistep));
+        const step = assessmentPage ? quiz : binding?.step ?? fallback?.step ??
+            (binding?.ambiguous || binding?.activity && !named ? undefined : answeringStep(activity, Boolean(multistep)));
         const questionId = multistep ? step?.number : step?.id;
-        const root = diagnosticPath ? binding?.root : quiz ? document.getElementById("question-" + questionId) : stepRoot(step, Boolean(multistep));
+        const root = binding?.root ?? fallback?.root ?? (quiz ? document.getElementById("question-" + questionId) : stepRoot(step, Boolean(multistep)));
         const part = multistep && step?.question;
         const quizParser = quiz?.freeResponseParser;
-        const nativeWidget = binding?.widget ?? step?.questionWidget;
+        const nativeWidget = binding?.widget ?? fallback?.widget ?? step?.questionWidget;
         const editors = quizParser?.editors ?? nativeWidget?.freeResponseParser?.editors ??
             (!nativeWidget ? part?.freeResponseEditors : undefined);
         const widget = quiz
@@ -817,6 +902,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         const boundWidget = step.questionWidget;
         const stillCurrent = () => {
             const current = currentQuestion();
+            if (widget.domChoices) {
+                const live = current.widget;
+                return current.step?.id === step.id && current.root === root && current.activity === activity &&
+                    live?.stepElement === widget.stepElement && live.submitButton === widget.submitButton &&
+                    live.domChoices?.length === widget.domChoices.length &&
+                    live.domChoices.every((node,i) => node === widget.domChoices[i]) && !live.answerSubmitted;
+            }
             return current.step === step && current.root === root && !widget.answerSubmitted &&
                 (quiz ? current.assessment === assessment && assessment.questionDiv === root
                     : current.activity === activity && step.questionWidget === boundWidget &&

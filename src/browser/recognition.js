@@ -26,6 +26,15 @@ export async function readInk({page,image,mode,action,target,preferences}) {
             decimalPlaces(preferences),preferences.academyStudy===true);
         if(!card.review && context?.fields.length && context.fields.every(f=>["latex","text"].includes(f.format)))
             card.identity=begin.identity;
+        if(!card.review && context?.fields.length===1 && context.fields[0].format==="choice" && card.displayParts.length===1) {
+            const field=context.fields[0];
+            const value=choiceAnswer(field,card.displayParts[0].text);
+            if(value) {
+                card.identity=begin.identity;
+                card.choice=field;
+                card.answers=[{id:field.id,value}];
+            }
+        }
         return card;
     }
     const spec={context,fieldBoxes,siteId:"math-academy",partial:true};
@@ -63,6 +72,12 @@ export async function readInk({page,image,mode,action,target,preferences}) {
         formatWebAnswers(spec,data.answers);
     const displayParts=answers.map(({id,value:text})=>context.fields.find(field=>field.id===id)?.format==="latex"?{text,latex:text}:{text});
     return {ticket,answers,identity:begin.identity,displayParts,text:answers.map(a=>a.value).join("\n")};
+}
+export function choiceAnswer(field,text) {
+    const value=text.trim();
+    if(!/^[a-z]$/i.test(value)) return;
+    const matches=field.options?.filter(option=>option.toLowerCase()===value.toLowerCase()) || [];
+    if(matches.length===1) return matches[0];
 }
 export async function pinnedAnswers(page,card,preferredId,index) {
     const {ticket,identity,context}=await rpc("begin",{page,fill:true});
