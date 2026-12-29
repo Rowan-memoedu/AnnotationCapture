@@ -4,6 +4,8 @@ import {recognitionCard, recognitionRequest} from "./result-card";
 import {rpc} from "./editor";
 
 import {asPng} from "./area";
+import {matchPersonalChoice} from "./choice-content";
+import {prepareChoiceInk} from "./choice-ink";
 export async function calculate(expression,decimalPlaces,cas=true) {
     const result=await calculateWhiteboardResult(expression,cas,decimalPlaces,true);
     return result.text;
@@ -15,8 +17,8 @@ export async function readInk({page,image,mode,target,preferences}) {
     const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields,mapChoice:!image.screen}),asPng(image.png)]);
     let {ticket,context,fieldBoxes,mapped}=begin;
     let choiceClarify;
-    if(begin.choiceOnly) {
-        const choice=await readChoice(begin,png);
+    if(begin.choiceMapped) {
+        const choice=await readChoice(begin,png,format,decimalPlaces);
         if(choice.identity) return choice;
         choiceClarify=choice.warning;
         // An ambiguous choice can still be copied as ordinary transcription.
@@ -87,14 +89,35 @@ export async function readInk({page,image,mode,target,preferences}) {
     const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
     return {ticket,answers,identity:begin.identity,displayParts,calculationSource,text:answers.map(a=>a.value).join("\n")};
 }
-async function readChoice(begin,png) {
+async function readChoice(begin,png,format,decimalPlaces) {
     const field=begin.context.fields[0];
-    const data=await rpc("read",{ticket:begin.ticket,png,options:{targetIds:[field.id],includeCalculation:false}});
-    if(data.status==="clarify") return {warning:data.message || "请填写题目中的单个有效选项"};
+    const options={targetIds:[field.id],includeCalculation:format==="calculatorCas" || format==="calculatorDecimal"};
+    if(format==="calculatorDecimal") options.decimalPlaces=decimalPlaces;
+    const prepared=await prepareChoiceInk(png);
+    if(prepared.reviewPng) options.reviewPng=prepared.reviewPng;
+    const data=await rpc("read",{ticket:begin.ticket,png:prepared.png,options});
+    if(data.status==="transcribed") {
+        const declared=[...begin.context.question.matchAll(/\bto\s+\$?(\d+)\$?\s+decimal places?\b/gi)].map(match=>Number(match[1]));
+        const precision=new Set(declared);
+        const digits=precision.size===1 && declared[0]<=14?declared[0]:options.decimalPlaces;
+        let value=await matchPersonalChoice(field,data,calculate,choiceAnswer,digits);
+        if(data.review) {
+            const alternate=await matchPersonalChoice(field,data.review,calculate,choiceAnswer,digits);
+            if(value && alternate && value!==alternate) return {warning:"两次笔迹识别匹配到不同选项，请核对后重新圈选"};
+            value ||= alternate;
+        }
+        if(!value) return {warning:"请圈选与一个选项等价的最终答案"};
+        data.status="ready";
+        data.answers=[{id:field.id,value}];
+    }
+    if(data.status==="clarify") return {warning:data.message || "请圈选与一个选项等价的最终答案"};
     if(data.status!=="ready" || data.answers?.length!==1) throw Error("识别结果与原题控件不一致");
     const answer=data.answers[0];
     if(answer.id!==field.id || !field.options.includes(answer.value)) throw Error("识别结果与原题控件不一致");
-    return {identity:begin.identity,choice:field,answers:[answer],text:answer.value,displayParts:[{text:answer.value}]};
+    const label=field.optionLabels?.[field.options.indexOf(answer.value)] || answer.value;
+    const formula=label.startsWith("$") && label.endsWith("$");
+    const text=formula?label.slice(1,-1):label;
+    return {identity:begin.identity,choice:field,answers:[answer],text,displayParts:[formula?{text,latex:text}:{text}]};
 }
 export function choiceAnswer(field,text) {
     let value=text.trim();

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {personalRecognize} from "../src/browser/personal-recognition.js";
 import {validateEndpoint} from "../browser/board-provider-vault.mjs";
+import {matchPersonalChoice} from "../src/browser/choice-content.js";
+import {normalizeChoiceInk} from "../src/browser/choice-ink.js";
+import {calculateSelectedFormula} from "./build-inputs/calculator/calculator-engine.js";
 
 test("personal endpoint validation rejects credential and non-HTTPS remote URLs",()=>{
     assert.equal(validateEndpoint("https://api.example.com/v1/"),"https://api.example.com/v1");
@@ -79,4 +82,52 @@ test("compact OCR validates the same image, ordering, calculation and field cons
         finish="length";
         await assert.rejects(read({f:"1"}),/Personal API/);
     } finally {globalThis.fetch=oldFetch;}
+});
+
+test("personal choice OCR returns independent ink and locally matches option content",async()=>{
+    const oldFetch=globalThis.fetch;
+    const config={provider:"deepseek",endpoint:"https://api.deepseek.com/v1",model:"test",apiKey:"fixture"};
+    const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+    let sent;
+    globalThis.fetch=async(input,init)=>{
+        sent=await new Request(input,init).json();
+        return Response.json({id:"id",object:"chat.completion",created:0,model:"test",
+            choices:[{index:0,message:{role:"assistant",content:JSON.stringify({ink:["2(x+3)"]})},finish_reason:"stop"}]});
+    };
+    const field={id:"s1",format:"choice",current:"",options:["a","b","c"],optionLabels:["$2x+6$","$2x+3$","$x+6$"]};
+    const calculate=async (expression,decimalPlaces,cas)=>(await calculateSelectedFormula({expression,decimalPlaces,cas,exact:true})).text;
+    // Label entry is secondary and only allowed as a standalone token.
+    const explicit=(field,value)=>field.options.includes(value.toLowerCase())?value.toLowerCase():undefined;
+    try {
+        const transcription=await personalRecognize(config,"answer-fields",{png,context:{question:"[[s1]]",fields:[field],targetIds:["s1"]}});
+        assert.equal(transcription.status,"transcribed");
+        assert.deepEqual(transcription.ink,["2(x+3)"]);
+        assert.ok(!JSON.stringify(sent).includes("2x+6"));
+        assert.equal(await matchPersonalChoice(field,transcription,calculate,explicit),"a");
+        const check=(optionLabels,ink,more={})=>matchPersonalChoice({...field,optionLabels},{ink:[ink],...more},calculate,explicit);
+        assert.equal(await check(["$1/3$","$1/2$","$2/3$"],"0.5"),"b");
+        assert.equal(await check(["$\\sqrt{8}$","$2\\sqrt{2}$","$3$"],"2\\sqrt{2}"),undefined);
+        assert.equal(await check(["$x=3$","$x=2$","$x=4$"],"2x=4"),"b");
+        assert.equal(await check(["Positive","Negative","Neither"],"negative"),"b");
+        assert.equal(await check(["$b$","$x$","$y$"],"b"),"a");
+        assert.equal(await check(["$2x+2$","$2(x+1)$","$x+2$"],"2x+2"),undefined);
+        assert.equal(await matchPersonalChoice(field,{ink:["2x+6","2x+3"]},calculate,explicit),undefined);
+    } finally {globalThis.fetch=oldFetch;}
+});
+
+test("choice ink review preserves isolated small marks without adding marks to continuous ink",()=>{
+    const width=80,height=50,pixels=new Uint8ClampedArray(width*height*4).fill(255);
+    function mark(x,y){const p=(y*width+x)*4;pixels[p+1]=0;pixels[p+2]=0;}
+    for(let y=6;y<42;y++) for(let x=5;x<9;x++) mark(x,y);
+    assert.equal(normalizeChoiceInk(pixels,width,height),undefined);
+    for(let y=35;y<38;y++) for(let x=35;x<38;x++) mark(x,y);
+    for(let y=6;y<42;y++) for(let x=62;x<66;x++) mark(x,y);
+    const result=normalizeChoiceInk(pixels,width,height);
+    assert.ok(result);
+    assert.equal(result.width,width+24);
+    const dot=((36+12)*result.width+36+12)*4;
+    assert.equal(result.primary[dot],0);
+    assert.equal(result.review[dot],0);
+    const gap=((25+12)*result.width+23+12)*4;
+    assert.equal(result.review[gap],255);
 });

@@ -40,7 +40,7 @@ NUMERIC_FUNCTIONS = {
 }
 
 
-def algebra_expression(source, symbols, guards, resolve_name=None):
+def algebra_expression(source, symbols, guards, resolve_name=None, choice_symbolic=False):
     source = source.strip().replace("^", "**")
     tree = ast.parse(source, mode="eval")
     if len(list(ast.walk(tree))) > 100:
@@ -115,13 +115,29 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
                         values[1].is_positive is not True or (values[1] - 1).is_zero is not False):
                     raise ValueError("Unsupported logarithm argument")
             return NUMERIC_FUNCTIONS[node.func.id](*values)
+        if (choice_symbolic and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
+                not node.keywords and node.func.id in NUMERIC_FUNCTIONS and
+                (len(node.args) == 1 or node.func.id == "log" and len(node.args) == 2)):
+            name = node.func.id
+            values = tuple(map(child, node.args))
+            if name in {"log", "ln"}:
+                guards.append((values[0], ">"))
+                if len(values) == 2:
+                    guards.extend(((values[1], ">"), (values[1] - 1, "!=")))
+            if name in {"tan", "sec"}:
+                guards.append((cos(values[0]), "!="))
+            if name in {"cot", "csc"}:
+                guards.append((sin(values[0]), "!="))
+            if name in {"asin", "acos"}:
+                guards.append((1 - Abs(values[0]), ">="))
+            return NUMERIC_FUNCTIONS[name](*values)
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and
                 node.func.id in {"sqrt", "abs", "exp"} and len(node.args) == 1 and not node.keywords):
             value = child(node.args[0])
             if node.func.id == "abs":
                 return Abs(value)
             if node.func.id == "exp":
-                if resolve_name is not None and Abs(value) <= 100:
+                if choice_symbolic or resolve_name is not None and Abs(value) <= 100:
                     return exp(value)
                 raise ValueError("Unsupported exponential value")
             guards.append((value, ">="))
@@ -138,6 +154,8 @@ def algebra_expression(source, symbols, guards, resolve_name=None):
                 guards.append((right, "!="))
                 return left / right
             if isinstance(node.op, ast.Pow) and resolve_name is not None and left == E and Abs(right) <= 100:
+                return exp(right)
+            if isinstance(node.op, ast.Pow) and choice_symbolic and left == E:
                 return exp(right)
             if (isinstance(node.op, ast.Pow) and resolve_name is not None and
                     isinstance(left, Rational) and right.is_Integer and abs(right) <= 10000 and
@@ -269,11 +287,23 @@ def match_choice_values(values, options, decimal_places):
     if len(places) != len(values):
         return None
     values = tuple(round_choice_value(value, place) for value, place in zip(values, places))
-    matches = matching_choice_options(values, {key: numeric_components(option, {}) for key, option in options.items()})
+    targets = {key: numeric_components(option, {}) for key, option in options.items()}
+    matches = matching_choice_options(values, targets)
+    review = False
+    if len(matches) == len(values) == 1 and values[0].is_zero is False:
+        value = values[0]
+        for key, target in targets.items():
+            if key == matches[0] or len(target) != 1 or target[0].is_zero is not False:
+                continue
+            ratio = simplify(Abs(target[0] / value))
+            if simplify(target[0] + value).is_zero is True or ratio in {Integer(10)**power for power in (-3, -2, -1, 1, 2, 3)}:
+                review = True
+                break
     return {
         "option": matches[0] if len(matches) == 1 else None,
         "value": " ± ".join(map(str, values)),
         "display": " ± ".join(display_choice_value(value, place) for value, place in zip(values, places)),
+        "reviewRequired": review,
     }
 
 
@@ -289,6 +319,90 @@ def matching_choice_options(values, options):
             raise ValueError("Could not compare the choice exactly")
         matches.append(key)
     return matches
+
+
+def choice_formula(source, symbols):
+    guards = []
+    relation = RELATION.split(source)
+    if len(relation) == 1:
+        value = algebra_expression(source, symbols, guards, choice_symbolic=True)
+        comparison = None
+    elif len(relation) == 3:
+        left, comparison, right = relation
+        value = (algebra_expression(left, symbols, guards, choice_symbolic=True) -
+                 algebra_expression(right, symbols, guards, choice_symbolic=True))
+        if comparison in ("<", "<="):
+            value = -value
+            comparison = ">" if comparison == "<" else ">="
+    else:
+        raise ValueError("Unsupported comparison")
+    restrictions = []
+    for guard, operator in guards:
+        valid = (not guard.is_zero if guard.is_zero is not None else None) if operator == "!=" else (
+            guard.is_positive if operator == ">" else guard.is_nonnegative)
+        if valid is True:
+            continue
+        if valid is False:
+            raise ValueError("Expression outside its domain")
+        restrictions.append((guard, operator))
+    return value, comparison, restrictions
+
+
+def equivalent_guard(left, right):
+    value, kind = left
+    other, other_kind = right
+    if kind != other_kind:
+        return False
+    if simplify(value - other).is_zero is True:
+        return True
+    ratio = simplify(value / other)
+    if ratio.is_number and (ratio.is_zero is False if kind == "!=" else ratio.is_positive is True):
+        return True
+    variables = value.free_symbols | other.free_symbols
+    if kind == "!=" and len(variables) == 1:
+        variable = next(iter(variables))
+        excluded = solveset(value, variable, domain=S.Reals)
+        return isinstance(excluded, FiniteSet) and excluded == solveset(other, variable, domain=S.Reals)
+    return False
+
+
+def same_choice_formula(left, right):
+    value, comparison, guards = left
+    other, other_comparison, other_guards = right
+    if comparison != other_comparison or not all(any(equivalent_guard(guard, item) for item in other_guards) for guard in guards) or not all(
+            any(equivalent_guard(guard, item) for item in guards) for guard in other_guards):
+        return False
+    if simplify(value - other).is_zero is True:
+        return True
+    if comparison is None or value.is_zero is True or other.is_zero is True:
+        return False
+    ratio = simplify(value / other)
+    return ratio.is_number and ratio.is_real is True and (
+        ratio.is_zero is False if comparison in ("=", "!=") else ratio.is_positive is True)
+
+
+def match_choice_content(entries, options, domain=()):
+    symbols = {}
+    common = [(algebra_expression(expression, symbols, [], choice_symbolic=True), "!=") for expression in domain]
+
+    def parse(source):
+        value, comparison, guards = choice_formula(source, symbols)
+        return value, comparison, [guard for guard in guards if not any(equivalent_guard(guard, declared) for declared in common)]
+
+    parsed = {}
+    for key, value in options.items():
+        try:
+            parsed[key] = parse(value)
+        except (ValueError, SyntaxError, ZeroDivisionError):
+            continue
+    matches = set()
+    for entry in entries:
+        try:
+            expression = parse(entry)
+            matches.update(key for key, option in parsed.items() if same_choice_formula(expression, option))
+        except (ValueError, SyntaxError, ZeroDivisionError):
+            continue
+    return sorted(matches)
 
 
 def match_dropdown_values(entries, fields):
@@ -334,6 +448,8 @@ if __name__ == "__main__":
             result = solve_conditions(request)
         elif request.get("operation") == "dropdowns":
             result = match_dropdown_values(request["entries"], request["fields"])
+        elif request.get("operation") == "choice-content":
+            result = match_choice_content(request["entries"], request["options"], request.get("domain", ()))
         else:
             result = match_numeric_choice(**request)
         print(json.dumps(result))

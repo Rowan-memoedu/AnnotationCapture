@@ -683,6 +683,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     throw Error("选项与网页答案无法对应");
                 responses.set(key, letter);
             }
+            const choiceLabels = [...letters.values()].map(el => choiceLabel(el, Boolean(quiz)));
             add(
                 choice,
                 "choice",
@@ -699,10 +700,30 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     else el.click();
                 },
                 [...letters.keys()],
+                choiceLabels.every(label => label && label.length <= 2048) ? choiceLabels : undefined,
             );
         }
         if (!controls.length || controls.length > 48)
             throw Error("当前控件尚不支持自动填写");
+        function choiceLabel(letter, quizLayout) {
+            const content = node => [...node.childNodes].map(render).join("").trim();
+            if (!quizLayout) {
+                const row = letter.closest("tr");
+                if (!row || !choice.contains(row) || row.querySelectorAll(".questionWidget-choiceLetterCircle").length !== 1)
+                    return "";
+                const cells = [...row.cells].filter(cell => !cell.contains(letter));
+                return cells.map(content).filter(Boolean).join(" ");
+            }
+            // Quiz choices use independent rows instead of the lesson table.
+            // Only walk through a container owned by exactly this choice.
+            for (let node = letter; node.parentElement && root.contains(node.parentElement); node = node.parentElement) {
+                const parent = node.parentElement;
+                if (parent.querySelectorAll(".choiceLetterCircle").length !== 1) break;
+                const value = [...parent.childNodes].filter(child => child !== node).map(render).join("").trim();
+                if (value) return value;
+            }
+            return "";
+        }
         // The site's LaTeX parser declares a global class named Node.
         function render(node) {
             if (node.nodeType === window.Node.TEXT_NODE)

@@ -262,12 +262,10 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
                 if(original?.snapshot) {
                     const {snapshot,fieldBoxes}=original;
                     const {context}=snapshot;
-                    const choiceOnly=!!msg.mapChoice && context.fields.length===1 &&
-                        context.fields[0].format==="choice" && context.fields[0].options.every(option=>/^[a-z]$/i.test(option));
-                    const mapped=choiceOnly || !!msg.mapFields && (context.fields.length>1 || context.fields[0]?.format==="dropdown");
+                    const choiceMapped=!!msg.mapChoice && context.fields.length===1 && context.fields[0].format==="choice";
+                    const mapped=choiceMapped || !!msg.mapFields && (context.fields.length>1 || context.fields[0]?.format==="dropdown");
                     if(mapped) slot.snapshot=snapshot;
-                    if(choiceOnly) slot.choiceOnly=true;
-                    return {ticket,context,fieldBoxes,mapped,choiceOnly,identity:await fingerprint(snapshot)};
+                    return {ticket,context,fieldBoxes,mapped,choiceMapped,identity:await fingerprint(snapshot)};
                 }
             }
             return {ticket};
@@ -282,17 +280,10 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
             const fields=!!op.snapshot;
             if(fields) {
                 const {targetIds,layout}=options;
-                const context=op.snapshot.context;
-                body.context=op.choiceOnly?{question:`[[${context.fields[0].id}]]`,fields:[{...context.fields[0],current:""}]}:
-                    {...context,...(targetIds?{targetIds}:{})};
-                if(op.choiceOnly) {
-                    body.context.targetIds=[context.fields[0].id];
-                    body.fieldBoxes=[];
-                    body.includeCalculation=false;
-                }
+                body.context={...op.snapshot.context,...(targetIds?{targetIds}:{})};
                 // Keep the original snapshot unchanged for write-time validation.
                 // The layout suffix is also needed for ink written on blank paper.
-                if(layout && !op.choiceOnly) {
+                if(layout) {
                     if(typeof layout!=="string" || !layout.startsWith("\nVisible empty control centers ") ||
                        body.context.question.length+layout.length>16000) throw Error("答题框位置无效");
                     body.context.question+=layout;

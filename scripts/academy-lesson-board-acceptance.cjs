@@ -60,7 +60,7 @@ setQuestion(93);
         await setup.close();
         await worker.evaluate(()=>{
             self.reads=[];
-            self.plainInk="B)";
+            self.plainInk="5";
             self.choiceInk="b";
             self.fetch=async(url,{body}={})=>{
                 const data=JSON.parse(body);
@@ -72,8 +72,9 @@ setQuestion(93);
                 }
                 if(url.endsWith("/answer-fields")) {
                     const field=data.context.fields[0];
-                    if(!data.png || field.format!=="choice" || field.current!=="" || data.context.question!=="[[s1]]" ||
-                        data.context.targetIds.join()!=="s1" || data.includeCalculation || data.fieldBoxes.length) throw Error("Wrong choice-only binding");
+                    if(!data.png || field.format!=="choice" || field.optionLabels.join()!=="2,5,3" ||
+                        !data.context.question.includes("Choose the larger number.") || data.context.targetIds.join()!=="s1")
+                        throw Error("Missing actual choice content");
                     self.reads.push({path:"answer-fields",ticket:data.operationId});
                     return self.choiceInk?Response.json({status:"ready",answers:[{id:"s1",value:self.choiceInk}]}):
                         Response.json({status:"clarify",message:"Select a single option."});
@@ -115,7 +116,7 @@ setQuestion(93);
             for(let i=0;i<data.length;i+=4) if(data[i]>data[i+1]+50 && data[i+3]>60) red++;
             return red;
         });
-        const draw=async (board,letter="B")=>{
+        const draw=async (board,value="5")=>{
             const box=await board.boundingBox();
             const x=box.x+95,y=box.y+130;
             await page.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.hasAttribute("data-annotation-board"),[x,y],{timeout:5000}).catch(async error=>{
@@ -123,8 +124,8 @@ setQuestion(93);
                 throw Error("Canvas pointer target not ready: "+JSON.stringify(observed),{cause:error});
             });
             await page.mouse.move(x,y);await page.mouse.down();
-            const strokes=letter==="C"?[[-14,-7],[-28,-6],[-39,2],[-45,16],[-40,30],[-28,40],[-13,41],[0,34]]:
-                [[0,45],[28,45],[38,26],[0,22],[30,0],[0,0]];
+            const strokes=value==="3"?[[15,0],[25,7],[25,14],[15,20],[25,26],[25,36],[15,44],[0,43]]:
+                [[-25,0],[-26,21],[-10,21],[0,29],[0,37],[-13,45],[-26,40]];
             for(const [dx,dy] of strokes)
                 await page.mouse.move(x+dx,y+dy,{steps:6});
             await page.mouse.up();
@@ -215,13 +216,13 @@ setQuestion(93);
         await action('.inkEditor [data-ink-action="fill"]');
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
         assert.equal(await page.evaluate(()=>window.grades),0);
-        // General OCR is unable to read the isolated glyph. Direct submit must
-        // use the explicit option-only route, retaining the original binding.
+        // The handwritten content 3 corresponds to the third option, not the
+        // third letter. Direct submit uses the actual native option contents.
         await page.evaluate(()=>setQuestion(95));
         await page.waitForTimeout(1800);
         paper=await canvas();
         assert.equal(await ink(paper),0);
-        await draw(paper,"C");
+        await draw(paper,"3");
         box=await paper.boundingBox();
         await worker.evaluate(()=>{self.plainInk="";self.choiceInk="c";self.reads=[];});
         await page.mouse.move(box.x+100,box.y+90);
@@ -234,7 +235,7 @@ setQuestion(93);
         // Ambiguous option ink keeps the general transcription available
         // through a new transaction and cannot write a guessed option.
         await page.evaluate(()=>setQuestion(95));
-        await worker.evaluate(()=>{self.reads=[];self.choiceInk="";self.plainInk="C16";});
+        await worker.evaluate(()=>{self.reads=[];self.choiceInk="";self.plainInk="2, 3";});
         await page.mouse.move(box.x+100,box.y+90);
         await page.mouse.move(box.x+100,box.y+4,{steps:8});
         await page.waitForTimeout(250);
