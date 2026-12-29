@@ -14,20 +14,8 @@ export async function asPng(blob) {
 
 async function decode(source) {
     const image=new Image();
-    if(typeof source==="string") {
-        image.src=source;
-        await image.decode();
-        return image;
-    }
-    const url=URL.createObjectURL(source);
-    try {
-        image.src=url;
-        await image.decode();
-    } catch {
-        // Some host pages disallow blob URLs in their content security policy.
-        image.src=await asPng(source);
-        await image.decode();
-    } finally {URL.revokeObjectURL(url);}
+    image.src=await asPng(source);
+    await image.decode();
     return image;
 }
 
