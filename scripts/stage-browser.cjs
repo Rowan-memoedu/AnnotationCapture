@@ -14,8 +14,9 @@ for (const [file, digest] of Object.entries(require("./calculator-source.json").
 // Stage only versioned files. The installed copy is never an input.
 fs.mkdirSync(out, {recursive: true});
 if (fs.realpathSync(out).toLowerCase() !== out.toLowerCase()) throw Error("Invalid browser output");
-for (const file of execFileSync("git", ["ls-files", "--cached", "-z", "--", "browser"],
-    {cwd:root, encoding:"utf8"}).split("\0").filter(Boolean)) {
+const browserSources=execFileSync("git", ["ls-files", "--cached", "-z", "--", "browser"],
+    {cwd:root, encoding:"utf8"}).split("\0").filter(Boolean);
+for (const file of browserSources) {
     if (!/^browser\/[a-z0-9./-]+\.(?:m?js|json|html|css|svg|png)$/i.test(file) || fs.lstatSync(source(file)).isSymbolicLink())
         throw Error("Unexpected extension resource: " + file);
     const target = path.join(out, file.slice(8));
@@ -28,10 +29,9 @@ const bundle = (entry, target, extra = {}) => esbuild.build({
     charset: "utf8", legalComments: "eof", loader: {".svg":"text"}, ...extra,
 });
 async function stage() {
-await bundle("browser/personal-recognition.js", "personal-recognition.js", {format:"esm",platform:"browser"});
+await bundle("src/browser/personal-recognition.js", "personal-recognition.js", {format:"esm",platform:"browser"});
 await bundle("src/browser/personal-options.js", "personal-options.js", {format:"esm",platform:"browser"});
 fs.copyFileSync(require.resolve("tom-select/dist/css/tom-select.default.css"),path.join(out,"tom-select.css"));
-fs.writeFileSync(path.join(out,"options.html"),read("browser/options.html").replace("</head>",'<link rel="stylesheet" href="tom-select.css">\n</head>'));
 await bundle("src/renderer/annotation/whiteboardEditor.ts", "editor.js");
 await bundle("src/browser/host.js", "host.js", {
     loader: {".css":"text", ".svg":"text"},
@@ -47,6 +47,10 @@ const notice = ["@webext-core/isolated-element", "perfect-freehand", "ai", "@ai-
     name + "\n" + read("node_modules/" + name + "/LICENSE"));
 notice.push(read("scripts/build-inputs/calculator/vendor/calculator/LICENSES.txt"));
 fs.writeFileSync(path.join(out, "THIRD_PARTY_NOTICES.txt"), notice.join("\n\n"));
+for(const file of browserSources) {
+    if(!fs.readFileSync(source(file)).equals(fs.readFileSync(path.join(out,file.slice(8)))))
+        throw Error("Build changed a tracked extension source file: "+file);
+}
 console.log("Browser extension", JSON.parse(read("browser/manifest.json")).version, out);
 }
 stage().catch(error => {console.error(error); process.exitCode = 1;});

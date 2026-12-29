@@ -5,7 +5,9 @@ import { installWhiteboard, restoreAcademyDock } from "./whiteboard-worker.mjs";
 import { desktopSync } from "./board-account.mjs";
 
 let port;
-if (chrome.action) installWhiteboard(writeQuestion, () => port);
+export function startWhiteboard(personalRecognize) {
+    if (chrome.action) installWhiteboard(writeQuestion, () => port, personalRecognize);
+}
 let binding;
 let bindingGeneration = 0;
 let reconnectTimer;
