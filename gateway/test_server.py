@@ -392,6 +392,7 @@ class GatewayTests(unittest.TestCase):
                 return self.provider.recognize_multiple_formulas(png(), fmt)
 
         self.assertEqual(read({"f": "X+x"}), read({"formulas": [{"latex": "X+x"}]}))
+        self.assertEqual(read({"f": "X+x", "fractions": []}), read({"f": "X+x"}))
         parts = ["a+1", {"latex": "b+2", "conditions": ["b=3"]}, "4", {"latex": "+3", "continues": True}]
         expanded = [{"latex": v} if isinstance(v, str) else v for v in parts]
         for fmt in ("latex", "calculator", "markdown", "inlineMath"):
@@ -399,7 +400,9 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(read({"f": ["A", "A", "1,2"]})["formulas"], ["A", "A", "1,2"])
         for bad in ({"f": "3", "formulas": []}, {"f": True}, {"f": [None]}, {"f": ["x"] * 13},
                     {"f": [""]}, {"f": ["UNREADABLE"]}, {"f": [{"latex": "a", "conditions": 1}]},
-                    {"f": [{"latex": "b", "continues": True}]}, {"f": []}):
+                    {"f": [{"latex": "b", "continues": True}]}, {"f": []},
+                    {"f": "3", "fractions": "3"}, {"f": "3", "fractions": [["3"]]},
+                    {"f": "3", "fractions": [["3", 2]]}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 read(bad)
 
@@ -1799,6 +1802,25 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["formulas"], ["((9)/(10))*15+((1)/(10))*7",
                                               "15*((9)/(10))+((7)/(10))",
                                               "15*((9)/(10))-((7)/(10))"])
+
+    def test_fraction_reading_precedes_formulas_and_checks_flat_numeric_disagreement(self):
+        entry = r"\frac{9}{10}\times15+\frac{1}{10}\times7"
+        fractions = [["9", "10"], ["1", "10"]]
+        self.upstream.content = json.dumps({"fractions": fractions, "f": entry})
+        result = self.provider.recognize_multiple_formulas(png(), "calculator")
+        self.assertEqual(result["formulas"], ["((9)/(10))*15+((1)/(10))*7"])
+        self.assertNotIn("fractions", result)
+        prompt = self.upstream.requests[-1]["body"]["messages"][0]["content"]
+        self.assertLess(prompt.index('"fractions"'), prompt.index('"f"'))
+        self.upstream.content = json.dumps({"fractions": fractions, "f": entry.replace("{1}", "{6}")})
+        with self.assertRaisesRegex(ValueError, "Fraction reading disagrees"):
+            self.provider.recognize_multiple_formulas(png(), "calculator")
+        for formula, reading in (
+            (r"\frac{\frac{1}{2}}{3}", [["1", "2"], [r"\frac{1}{2}", "3"]]),
+            (r"\frac{x+1}{2}", [["x+1", "2"]]),
+        ):
+            self.upstream.content = json.dumps({"fractions": reading, "f": formula})
+            self.assertEqual(self.provider.recognize_multiple_formulas(png(), "latex")["formulas"], [formula])
 
     def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
         token = self.login()
