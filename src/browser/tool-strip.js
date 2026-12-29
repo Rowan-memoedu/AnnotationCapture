@@ -11,7 +11,7 @@ import {captureResultSlot} from "../renderer/annotation/captureResult";
 // The same local capture icons and commands serve both browser hosts.
 // Keep the popover inside the tray for focus, Escape and pointer ownership,
 // but out of layout so a hover cannot move the primary click target.
-export function actionFlyout(strip, trigger, {local, preferences, save, report, region, decimal}) {
+function actionFlyout(strip, trigger, {local, preferences, save, report, region, decimal}) {
     const root=trigger.closest(".inkEdgeTray");
     const pane=document.createElement("div");
     pane.className="inkFlyout";
@@ -96,7 +96,196 @@ export function actionFlyout(strip, trigger, {local, preferences, save, report, 
             settings.focus({preventScroll:true});
         }
     });
+    area.dataset.inkAction="region";
+    round.dataset.inkAction="decimal";
+    settings.dataset.inkAction="precision";
     return {pane,area,round,settings,add,option};
+}
+
+// Both hosts supply effects, never a list of buttons. The same conditions
+// drive the rendered surface and the cross-host acceptance matrix.
+export const boardActions = Object.freeze({
+    submit:["region","decimal","precision","field","review","computeFill","selection"],
+    recognize:["region","decimal","precision","screen","calculate","preferred"],
+    more:["expression","language","settings","export"],
+    result:["fill","copy","pin","insert","exact","decimal","back"],
+});
+
+function requireEffects(effects,keys) {
+    for(const key of keys) if(typeof effects[key]!=="function") throw Error("Missing board action: "+key);
+}
+
+function assertGroup(name,pane) {
+    const actual=[...pane.querySelectorAll("[data-ink-action]")].map(b=>b.dataset.inkAction);
+    if(actual.join()!==boardActions[name].join()) throw Error("Invalid board actions: "+name);
+}
+
+function visible(element,value) {
+    if(element.hidden===!!value) element.hidden=!value;
+}
+
+function command(parent,name,icon,label,run,report) {
+    requireEffects({[name]:run},[name]);
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=label;
+    button.addEventListener("click",async e=>{
+        if(!e.isTrusted || button.disabled || button.hidden) return;
+        try {await run();}
+        catch(error) {report(error.message);}
+    });
+    toolIcon(button,icon);
+    button.dataset.inkAction=name;
+    parent.append(button);
+    return button;
+}
+
+export function boardCommands(strip,{submit,recognize,more,local,preferences,save,report,run}) {
+    requireEffects(run,["submitRegion","submitDecimal","region","decimal","review","computeFill",
+        "selection","screen","calculate","preferred","expression","language","settings","export"]);
+    const common={local,preferences,save,report};
+    const sending=actionFlyout(strip,submit,{...common,region:run.submitRegion,decimal:run.submitDecimal});
+    const reading=actionFlyout(strip,recognize,{...common,region:run.region,decimal:run.decimal});
+    const target=document.createElement("select");
+    const label=local("答题框","Answer field");
+    target.setAttribute("aria-label",label);
+    const field=sending.option(["position","答题框"],"Answer field",label,target);
+    target.onchange=()=>field.setAttribute("aria-pressed",String(!!target.value));
+    const review=sending.add(["scan","识别填答"],"Review answers",run.review);
+    const computeFill=sending.add(["formula","计算填答"],"Calculate and fill",run.computeFill);
+    const selection=sending.add(["free_select","提交选区"],"Submit selection",run.selection);
+    const screen=reading.add(["screen","框选网页识别"],"Read screen region",run.screen);
+    const calculate=reading.add(["formula","计算"],"Calculate",run.calculate);
+    const preferred=reading.add(["ocr","按偏好识别"],"Use default format",run.preferred);
+    for(const [name,b] of Object.entries({field,review,computeFill,selection,screen,calculate,preferred}))
+        b.dataset.inkAction=name;
+    sending.pane.dataset.inkGroup="submit";
+    reading.pane.dataset.inkGroup="recognize";
+    const add=(name,icon,zh,en)=>command(more,name,icon,local(zh,en),run[name],report);
+    add("expression","text","输入原式","Enter expression");
+    add("language","translate","白板语言","Whiteboard language");
+    add("settings","setting","设置","Settings");
+    add("export","save","导出原稿","Export ink");
+
+    assertGroup("submit",sending.pane);
+    assertGroup("recognize",reading.pane);
+    assertGroup("more",more);
+    function fields(count,reset=false) {
+        if(!reset && target.length===count+1) return;
+        target.replaceChildren(new Option(local("自动定位","Automatic"),""));
+        for(let i=1;i<=count;i++) target.add(new Option(local("第 "+i+" 空","Field "+i),"s"+i));
+        target.onchange();
+    }
+    function update({canSubmit,canCalculate,canSubmitCalculation,canFill,hasSelection}) {
+        visible(sending.area,canSubmit);
+        for(const b of [sending.round,sending.settings]) visible(b,canSubmit && canCalculate && canSubmitCalculation);
+        visible(selection,canSubmit && hasSelection);
+        visible(field,canFill && target.length>1);
+        visible(review,canFill);
+        visible(computeFill,canFill && canCalculate);
+        for(const b of [reading.round,reading.settings,calculate]) visible(b,canCalculate);
+        if((!sending.pane.hidden && !canSubmit) || [sending,reading].some(group=>
+            group.pane.querySelector('button[hidden][aria-expanded="true"]'))) strip.hide();
+    }
+    return {target,fields,update,screen,sending,reading};
+}
+
+export function resultEditor(parent,{local,report,preferences,save,typeset,calculate,fill,pin,insert,back}) {
+    requireEffects({typeset,calculate,fill,pin,insert,back},["typeset","calculate","fill","pin","insert","back"]);
+    const panel=document.createElement("div");
+    panel.className="inkEditor";
+    panel.hidden=true;
+    parent.append(panel);
+    const preview=document.createElement("div");
+    preview.className="inkResultPreview";
+    const editor=document.createElement("textarea");
+    editor.rows=2;
+    editor.maxLength=8192;
+    editor.setAttribute("aria-label",local("识别结果与原式","Recognition result and expression"));
+    panel.append(preview,editor);
+    let binding,timer,epoch=0;
+    const add=(name,icon,zh,en,run)=>command(panel,name,icon,local(zh,en),run,report);
+    const write=add("fill","paste","填入","Fill",async()=>{
+        if(!binding) return;
+        const op=binding;
+        write.disabled=true;
+        try {
+            if(await fill(op,editor.value) && op===binding) write.hidden=true;
+        } finally {write.disabled=false;}
+    });
+    write.classList.add("primary");
+    add("copy","copy","复制","Copy",async()=>{
+        await navigator.clipboard.writeText(editor.value);
+        report(local("已复制","Copied"));
+    });
+    add("pin","ding","贴在屏幕上","Pin on screen",()=>{
+        const text=editor.value;
+        if(!text.trim()) return;
+        pin(text===binding?.text?binding:{text,displayParts:[editedPart(text)]});
+        back();
+    });
+    add("insert","draw","写回","Insert",()=>insert(editor.value));
+    const exact=add("exact","formula","精确值","Exact",()=>evaluate());
+    const decimals=document.createElement("input");
+    decimals.type="number";
+    decimals.min="0";decimals.max="14";
+    decimals.title=local("小数位数","Decimal places");
+    decimals.setAttribute("aria-label",decimals.title);
+    panel.append(decimals);
+    const reset=()=>{decimals.value=String(decimalPlaces(preferences()));};
+    decimals.onchange=async()=>{
+        try {await save({calculatorDecimalPlaces:precision()});}
+        catch(error) {reset();report(error.message);}
+    };
+    const decimal=add("decimal","number","小数","Decimal",()=>evaluate(precision()));
+    add("back","down","返回批注","Back to annotation",back);
+    assertGroup("result",panel);
+    function precision() {
+        const n=decimals.valueAsNumber;
+        if(!Number.isInteger(n)||n<0||n>14) throw Error(local("小数位数应在 0–14 之间","Choose 0–14 decimal places"));
+        return n;
+    }
+    function editedPart(text) {
+        return /\\[a-zA-Z]+/.test(text)?{text,latex:text}:{text};
+    }
+    const tr=text=>local(text,{"正在排版公式…":"Typesetting…","公式无法排版":"Could not typeset this formula"}[text]||text);
+    function showPreview(parts) {
+        preview.replaceChildren(...parts.map(part=>resultPreview(part,typeset,tr)));
+        preview.hidden=!parts.length;
+    }
+    editor.oninput=()=>{
+        epoch++;
+        clearTimeout(timer);
+        timer=setTimeout(()=>showPreview(editor.value?[editedPart(editor.value)]:[]),190);
+    };
+    async function evaluate(places) {
+        const source=editor.value.trim();
+        const now=++epoch;
+        const output=await calculate(source,places);
+        if(now!==epoch || panel.hidden) return;
+        clearTimeout(timer);
+        editor.value=output;
+        showPreview([editedPart(output)]);
+        report(source+" = "+output);
+    }
+    function close() {
+        clearTimeout(timer);
+        epoch++;
+        binding=undefined;
+        panel.hidden=true;
+    }
+    function open(text,op,{canFill=false,canCalculate=true}={}) {
+        close();
+        reset();
+        editor.value=text;
+        binding=op;
+        write.hidden=!canFill;
+        for(const el of [exact,decimal,decimals]) visible(el,canCalculate);
+        showPreview(op?.displayParts || (text?[editedPart(text)]:[]));
+        editor.rows=Math.max(2,Math.min(7,text.split("\n").length));
+        panel.hidden=false;
+    }
+    return {editor,panel,open,close,reset};
 }
 
 export function decimalPlaces(preferences) {

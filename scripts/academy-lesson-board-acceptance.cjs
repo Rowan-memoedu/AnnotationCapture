@@ -177,7 +177,7 @@ setQuestion(93);
         const confirm=await point('.inkShelf:not([hidden]) button.primary');
         if(confirm) await page.mouse.click(...confirm);
         await action('.inkResults .inkPinActions [aria-label="Edit"]');
-        await action('.result button[title="Fill"]');
+        await action('.inkEditor [data-ink-action="fill"]');
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
         assert.equal(await page.evaluate(()=>window.grades),0);
         // Clear the native choice and exercise the standard direct submit too.

@@ -2,6 +2,12 @@
 
 每个产品版本对应一个 AnnotationCapture 源提交。Windows 和 Mac 读取同一份桌面源码，网站读取同一次构建导出的独立白板。产品版本与各组件的实际版本分别保存在[公开清单](https://raw.githubusercontent.com/Rowan-memoedu/AnnotationCapture/release-channel/current.json)。维护者可在 `release-channel` 分支的 Git 历史中查到每次切换。
 
+### 网站与扩展的同版检查
+
+1. 在同一提交构建扩展和白板。检查 `boardCommands`、`resultEditor` 与结果卡的分栏和全界面行为。识别、预览填入、网站判题分别验证。宿主差异限于真实能力，如可写答题框、计算许可、网页截图授权及原站判题。
+2. 运行 `node scripts/build-whiteboard-runtime.cjs --check-site <已发布静态目录>`。不一致时，先从已推送的扩展候选提交重新打包网站，完成网站的浏览器验收及 Pages 发布。两仓分别保留来源提交和测试证据。
+3. 在扩展候选提交上重新核对已发布文件，确认一致后合并。产品工作流的 editor 作业从 Pages 主分支只读获取两个文件，逐字节核对运行库与字号适配后的样式，再用独立浏览器验证真实扩展。任一失败都阻止晋升。站点无关的提交无需重新发布网站。
+
 ## 合并后发生什么
 
 - 产品发布工作流比较上一次晋升的提交与当前 `main`。桌面、白板或扩展改动会构建 Windows x64、Mac arm64 和网站的沙箱白板。当前 Mac 通道做本机验收，公开构建任务只交付 Mac 验证回执。共享白板的脚本、样式和许可来自同一提交。

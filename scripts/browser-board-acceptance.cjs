@@ -80,6 +80,8 @@ const path=require("node:path");
                 const rect=node.getBoundingClientRect();
                 return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,shown:node.hasAttribute("data-revealed"),
                     width:rect.width,height:rect.height,text:node.textContent,
+                    actions:[...node.querySelectorAll("button[data-ink-action]")].map(b=>b.dataset.inkAction),
+                    visible:[...node.querySelectorAll("button[data-ink-action]")].filter(b=>b.offsetWidth).map(b=>b.dataset.inkAction),
                     hidden:node.hidden,count:node.options?.length,disabled:node.disabled,value:node.value};
             },args:[selector]});
             return result;
@@ -110,7 +112,12 @@ const path=require("node:path");
                 assert.deepEqual(bar,initial,"opening actions cannot move the header");
                 assert.ok(box && box.y-box.height/2>bar.y+bar.height/2,"detached popover");
                 assert.ok(box.x-box.width/2>=b.x && box.x+box.width/2<=b.x+b.width);
-                for(const name of ["区域选择","保留小数","设置"]) {
+                const read=["region","decimal","precision","screen","calculate","preferred"];
+                const send=["region","decimal","precision","field","review","computeFill","selection"];
+                assert.deepEqual(box.actions,label==="提交"?send:read);
+                assert.deepEqual(box.visible,label==="提交"?send.filter(x=>x!=="selection" && x!=="field"):read);
+                for(const name of label==="提交"?["区域选择","保留小数","设置","识别填答","计算填答"]:
+                    ["区域选择","保留小数","设置","框选网页识别","计算","按偏好识别"]) {
                     const option=await shadow(shown+' [aria-label="'+name+'"]');
                     assert.ok(option?.width>0 && option.text==="" && !option.disabled,label+" · "+name);
                 }
@@ -203,6 +210,16 @@ const path=require("node:path");
             await touch("识别",true);
             assert.equal((await shadow('[aria-label="识别类型"]')).count,11);
             await page.keyboard.press("Home");
+            await page.keyboard.press("Escape");
+            await page.mouse.move(b.x+100,b.y+90);
+            await page.mouse.move(b.x+100,b.y+4,{steps:7});
+            await page.waitForTimeout(260);
+            await touch("更多",true);
+            const shelf=await shadow(".inkShelf:not([hidden])");
+            assert.deepEqual(shelf.actions,["expression","language","settings","export"]);
+            await touch("输入原式",true);
+            assert.deepEqual((await shadow(".inkEditor:not([hidden])")).visible,
+                ["copy","pin","insert","exact","decimal","back"]);
             await page.keyboard.press("Escape");
             await page.mouse.move(b.x+115,b.y+b.height-4);
             await page.waitForTimeout(410);
