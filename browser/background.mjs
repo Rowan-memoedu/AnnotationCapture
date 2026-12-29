@@ -269,15 +269,16 @@ async function installKeyboard(tab) {
     });
 }
 
-const taskMatches = siteMatches.map(match => match.replace(/\*$/, "tasks/*"));
+const nextTopicMatches = siteMatches.flatMap(match =>
+    [match.replace(/\*$/, "tasks/*"), match.replace(/\*$/, "learn*")]);
 let focusModeRevision = 0;
 
 async function installNextTopic(tab, documentId) {
     const site = siteAdapter(tab.url);
-    if (!site?.nextTopic || tab.id === undefined) return;
+    if (!site?.nextTopic || tab.id === undefined) return false;
     const revision = focusModeRevision;
     const { academyFocusMode } = await chrome.storage.local.get({ academyFocusMode: true });
-    if (revision !== focusModeRevision) return;
+    if (revision !== focusModeRevision) return false;
     await chrome.scripting.executeScript({
         target: documentId ? { tabId: tab.id, documentIds: [documentId] } : { tabId: tab.id },
         injectImmediately: true,
@@ -285,6 +286,7 @@ async function installNextTopic(tab, documentId) {
         func: site.nextTopic,
         args: [academyFocusMode !== false, Boolean(documentId)],
     });
+    return true;
 }
 
 function installInOpenTabs(matches, install) {
@@ -404,13 +406,15 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if (message === "academy-task-document") {
         if (sender.tab.active) void rememberTask(sender).catch(() => {});
-        void installNextTopic({ id: sender.tab.id, url: sender.url }, sender.documentId).catch(() => {});
+        installNextTopic({ id: sender.tab.id, url: sender.url }, sender.documentId)
+            .then(respond, () => respond(false));
+        return true;
     }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.academyFocusMode) return;
     focusModeRevision++;
-    installInOpenTabs(taskMatches, installNextTopic);
+    installInOpenTabs(nextTopicMatches, installNextTopic);
 });
 chrome.tabs.onActivated.addListener(wake);
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
@@ -440,7 +444,7 @@ chrome.alarms.onAlarm.addListener(wake);
 function installOpenTabFeatures() {
     chrome.alarms.create("reconnect", { periodInMinutes: 1 });
     installInOpenTabs(siteMatches, installKeyboard);
-    installInOpenTabs(taskMatches, installNextTopic);
+    installInOpenTabs(nextTopicMatches, installNextTopic);
     installInOpenTabs(siteMatches, restoreAcademyDock);
     wake();
 }

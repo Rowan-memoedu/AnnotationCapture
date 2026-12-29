@@ -8,10 +8,29 @@ const extension = path.resolve(process.env.ANNOTATION_EXTENSION_SOURCE || "brows
 const evidence = process.env.ANNOTATION_EVIDENCE;
 const host = "https://www.mathacademy.com";
 const lesson = "/tasks/1/topics/2/lesson";
-const reviewHelp = `
+const reviewHelp = current => `
     <div class="questionWidget-helpButton">?</div>
     <script>
         const events = [];
+        ${current ? `
+        class acT {
+            static taskId = Number(location.pathname.split("/")[2]);
+            static JT(...args) { events.push(args); return Promise.resolve(null); }
+        }
+        class abf {
+            taskType = "Review";
+            context = { type: "question", id: 67 };
+            show() {
+                this.alV = document.createElement("div");
+                this.alV.id = "helpMenu-reviewTopic";
+                this.alV.textContent = "Review topic to brush up";
+                this.alV.onclick = this.zF.bind(this);
+                document.body.append(this.alV);
+            }
+            hide() { this.alV.remove(); }
+            zF() { events.push("original"); }
+        }
+        ` : `
         const TaskEvent = { postSync: async (...args) => events.push(args) };
         class HelpMenu {
             taskType = "Review";
@@ -26,7 +45,8 @@ const reviewHelp = `
             hide() { this.reviewTopicItem.remove(); }
             onMouseDownReviewTopic() { events.push("original"); }
         }
-        document.querySelector(".questionWidget-helpButton").onmouseover = () => new HelpMenu().show();
+        `}
+        document.querySelector(".questionWidget-helpButton").onmouseover = () => new ${current ? "abf" : "HelpMenu"}().show();
     </script>`;
 const points = value => `<table><tr><td id="dailyGoalPoints">
     ${value}
@@ -60,7 +80,7 @@ async function main() {
             return route.fulfill({ contentType: "text/html", body:
                 '<style>button{display:none}body{height:200vh}</style>' +
                 '<input id="answer" placeholder="Answer"><a href="#next">Continue</a>' +
-                (url.pathname.match(/\/review\/?$/) ? reviewHelp : "") });
+                (url.pathname.match(/\/review\/?$/) ? reviewHelp(url.hostname === "mathacademy.com") : "") });
         });
         const panel = page.locator("#annotationcapture-daily-xp");
         const mainButton = panel.locator("#board");
@@ -176,7 +196,7 @@ async function main() {
         await check("1203XP");
         assert.ok(await output.evaluate(el => el.firstChild === window.firstText), "Unchanged XP keeps its text node");
         await clickXP();
-        home = { body: points("1199/100 XP") };
+        home = { body: '<div id="overallXPFrame">99999 XP</div><div id="dailyGoalFrame"><div>Today</div><table><tr><td>1199/100 XP</td></tr></table></div>' };
         await clickXP();
         await check("1199XP");
         await clickXP();
