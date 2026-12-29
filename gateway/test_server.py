@@ -74,6 +74,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         content = next(self.server.replies) if hasattr(self.server, "replies") else getattr(self.server, "content", "\\frac{X+x}{2}")
         body = json.dumps({"choices": [{"finish_reason": self.server.finish_reason, "message": {"content": content, "reasoning_content": "must remain private"}}]}).encode()
         self.send_response(self.server.status)
+        if self.server.status != 200:
+            self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -325,6 +327,101 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual([c.kwargs["timeout"] for c in first.call_args_list], [8, 8])
         self.assertEqual([c.kwargs["timeout"] for c in second.call_args_list], [13, 8, 13])
         self.assertTrue(second.call_args.kwargs["json_output"])
+
+    def test_deepseek_reuses_completed_responses_and_discards_failed_connections(self):
+        from http.client import HTTPConnection
+        created = []
+
+        def connect(host, *, timeout, context):
+            self.assertEqual(host, "api.deepseek.com")
+            conn = HTTPConnection("127.0.0.1", self.upstream.server_port, timeout=timeout)
+            created.append(conn)
+            return conn
+
+        with patch("urllib.request.getproxies", return_value={}), \
+                patch.object(Upstream, "protocol_version", "HTTP/1.1"), \
+                patch("server.HTTPSConnection", side_effect=connect):
+            provider = Provider({**self.environment, "ANNOTATION_LLM_BASE_URL": "https://api.deepseek.com",
+                                 "ANNOTATION_LLM_MODEL": "deepseek-flash"})
+            self.addCleanup(provider.connections.close)
+            self.upstream.content = '{"f":"3+5"}'
+            for timeout in (8, 13):
+                result = provider.recognize_multiple_formulas(png(), "latex", timeout=timeout)
+                self.assertEqual(result["formulas"], ["3+5"])
+                self.assertEqual(created[0].sock.gettimeout(), timeout)
+            self.assertEqual(len(created), 1)
+            self.assertEqual(len(self.upstream.requests), 2)
+            self.assertTrue(all(req["body"]["thinking"] == {"type": "disabled"} for req in self.upstream.requests))
+            with self.assertRaises(ValueError):
+                provider._compat_completion("https://other.example/chat/completions", {}, timeout=1)
+            for code in (302, 429):
+                self.upstream.status = code
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    provider.recognize_multiple_formulas(png(), "latex")
+                self.assertEqual(error.exception.code, code)
+                error.exception.close()
+                self.assertIsNone(created[-1].sock)
+            self.assertEqual(len(self.upstream.requests), 4)
+            self.assertEqual(len(created), 2)
+            self.upstream.status = 200
+            provider.recognize_multiple_formulas(png(), "latex")
+            created[-1].close()
+            provider.recognize_multiple_formulas(png(), "latex")
+            self.assertEqual(len(created), 4)
+            provider.connections.close()
+            self.assertIsNone(created[-1].sock)
+        with patch("urllib.request.getproxies", return_value={"https": "http://127.0.0.1:3128"}):
+            self.assertIsNone(Provider({"ANNOTATION_LLM_BASE_URL": "https://api.deepseek.com"}).connections)
+
+    def test_compact_formulas_share_grouping_and_validation_with_legacy_output(self):
+        def read(response, fmt="latex"):
+            with patch.object(self.provider, "_formula_completion", return_value=json.dumps(response)):
+                return self.provider.recognize_multiple_formulas(png(), fmt)
+
+        self.assertEqual(read({"f": "X+x"}), read({"formulas": [{"latex": "X+x"}]}))
+        parts = ["a+1", {"latex": "b+2", "conditions": ["b=3"]}, "4", {"latex": "+3", "continues": True}]
+        expanded = [{"latex": v} if isinstance(v, str) else v for v in parts]
+        for fmt in ("latex", "calculator", "markdown", "inlineMath"):
+            self.assertEqual(read({"f": parts}, fmt), read({"formulas": expanded}, fmt))
+        self.assertEqual(read({"f": ["A", "A", "1,2"]})["formulas"], ["A", "A", "1,2"])
+        for bad in ({"f": "3", "formulas": []}, {"f": True}, {"f": [None]}, {"f": ["x"] * 13},
+                    {"f": [""]}, {"f": ["UNREADABLE"]}, {"f": [{"latex": "a", "conditions": 1}]},
+                    {"f": [{"latex": "b", "continues": True}]}, {"f": []}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                read(bad)
+
+    def test_compact_row_requires_unambiguous_layout_and_maps_by_visible_order(self):
+        fields = [{"id": field, "current": "", "format": "latex"} for field in ("s1", "s2")]
+        centers = [["s1", 700, 200], ["s2", 300, 200]]
+        context = dict(question="[[s1]]\n[[s2]]" + FIELD_LAYOUT_PREFIX + json.dumps(centers) + FIELD_LAYOUT_SUFFIX,
+                       fields=fields)
+        self.upstream.content = '{"row":["-4","7"]}'
+        result = self.provider.recognize_fields(png(), context, calculation=True)
+        self.assertEqual({item["id"]: item["value"] for item in result["answers"]}, {"s2": "-4", "s1": "7"})
+        self.assertEqual(len(self.upstream.requests), 1)
+        for invalid in (["1"], ["2", "3", "4"], ["x=3", "4"], ["", "7"], ["1", None]):
+            self.upstream.content = json.dumps({"row": invalid})
+            self.assertEqual(self.provider.recognize_fields(png(), context)["status"], "clarify")
+        self.upstream.content = '{"row":["1","2"]}'
+        with self.assertRaises(ValueError):
+            self.provider.recognize_fields(png(), context, boxes=[["s2", 100, 100, 200, 200]])
+        with self.assertRaises(ValueError):
+            self.provider.recognize_fields(png(), {**context, "question": "[[s1]] [[s2]]"})
+
+    def test_three_separate_cells_need_positions_and_do_not_trigger_an_order_guess(self):
+        fields = [{"id": key, "current": "", "format": "latex"} for key in ("s1", "s2", "s3")]
+        centers = [["s1", 800, 150], ["s2", 500, 150], ["s3", 200, 150]]
+        context = dict(question="[[s1]]\n[[s2]]\n[[s3]]" + FIELD_LAYOUT_PREFIX + json.dumps(centers)
+                       + FIELD_LAYOUT_SUFFIX, fields=fields)
+        candidates = [{"text": v, "rows": [[v]], "at": [x, 500]} for v, x in (("3", 500), ("6", 100), ("9", 850))]
+        self.upstream.content = json.dumps(handwritten(candidates=candidates))
+        result = self.provider.recognize_fields(png(), context)
+        self.assertEqual({item["id"]: item["value"] for item in result["answers"]},
+                         {"s1": "9", "s2": "3", "s3": "6"})
+        candidates[1].pop("at")
+        self.upstream.content = json.dumps(handwritten(candidates=candidates))
+        self.assertEqual(self.provider.recognize_fields(png(), context)["status"], "clarify")
+        self.assertEqual(len(self.upstream.requests), 2)
 
     def test_selection_retries_malformed_output_once_and_reports_exhausted_timeout(self):
         token = self.login()

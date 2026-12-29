@@ -39,8 +39,11 @@ export async function readInk({page,image,mode,target,preferences}) {
     const crop=image.crop;
     if (mode==="page" && crop && fieldBoxes) {
         const {left,top,width,height,scale}=crop;
+        // Use the user's original selection to choose the field. Guide coordinates
+        // must instead be relative to the actual pixels sent to the provider.
+        const area=image.selection||crop;
         preferred ||= positionedWebAnswerField(spec,{bounds:{x:0,y:0},scaleFactor:scale},
-            {x:left,y:top,width,height});
+            {x:area.left,y:area.top,width:area.width,height:area.height});
         const clamp=x=>Math.min(1000,Math.max(0,Math.round(1000*x)));
         for (const box of fieldBoxes) {
             const x=box.x*scale-left, y=box.y*scale-top;

@@ -1,4 +1,4 @@
-import {selectedRect} from "../../lib/annotation";
+import {inkBounds,inkCropPadding,selectedRect} from "../../lib/annotation";
 import {captureTab, pagePreview} from "./capture-page";
 import {decimalPlaces,recognitionFormats} from "./tool-strip";
 
@@ -19,12 +19,36 @@ async function decode(source) {
     return image;
 }
 
-// As in desktop selectFormula, gestures are mapped to the original bitmap.
-// Neither preview scaling nor the selection outline changes the OCR image.
-async function crop(image,rect,screen,local,page) {
+// Reuse the desktop ink mask and padding for both hosts. Paper snapshots
+// can be opaque, so derive coverage against the same white background as OCR.
+function inkRect(image,selection,local) {
+    const {x,y,width,height}=selection;
+    const mask=document.createElement("canvas");
+    const ratio=Math.min(1,Math.sqrt(4_000_000/(width*height)));
+    const w=mask.width=Math.max(1,Math.floor(width*ratio));
+    const h=mask.height=Math.max(1,Math.floor(height*ratio));
+    const ctx=mask.getContext("2d",{willReadFrequently:true});
+    ctx.fillStyle="white";
+    ctx.fillRect(0,0,w,h);
+    ctx.drawImage(image,x,y,width,height,0,0,w,h);
+    const pixels=ctx.getImageData(0,0,w,h).data;
+    for(let i=0;i<pixels.length;i+=4)
+        pixels[i+3]=pixels[i]>248 && pixels[i+1]>248 && pixels[i+2]>248?0:255;
+    const bounds=inkBounds(pixels,w,h);
+    if(!bounds) throw Error(local("选区没有批注笔迹，请重新框选","No ink here. Select your writing."));
+    // Clip to the original selection even when adjacent handwriting falls
+    // inside the padding. Preserve distances between all selected entries.
+    const left=Math.max(0,Math.floor(bounds.x*width/w)-inkCropPadding);
+    const top=Math.max(0,Math.floor(bounds.y*height/h)-inkCropPadding);
+    const right=Math.min(width,Math.ceil((bounds.x+bounds.width)*width/w)+inkCropPadding);
+    const bottom=Math.min(height,Math.ceil((bounds.y+bounds.height)*height/h)+inkCropPadding);
+    return {x:x+left,y:y+top,width:right-left,height:bottom-top};
+}
+
+async function crop(image,selection,screen,local,page) {
+    const rect=screen?selection:inkRect(image,selection,local);
     const {x,y,width,height}=rect;
-    // Apply the website's four-megapixel and base64 limits to the selected
-    // pixels only. Preserve original coordinates for multi-field targeting.
+    // Apply the website's four-megapixel and base64 limits after trimming.
     const canvas=document.createElement("canvas");
     let ratio=Math.min(1,Math.sqrt(4_000_000/(width*height)));
     for(let attempt=0;attempt<6;attempt++) {
@@ -35,16 +59,14 @@ async function crop(image,rect,screen,local,page) {
         ctx.fillRect(0,0,canvas.width,canvas.height);
         ctx.scale(canvas.width/width,canvas.height/height);
         if(screen) page.draw(ctx,screen,x,y);
-        else {
-            ctx.drawImage(image,-x,-y);
-            const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
-            let i=0;
-            while(i<rgba.length && rgba[i]>248 && rgba[i+1]>248 && rgba[i+2]>248) i+=4;
-            if(i===rgba.length) throw Error(local("选区没有批注笔迹，请重新框选","No ink here. Select your writing."));
-        }
-        const png=await new Promise(resolve=>canvas.toBlob(resolve));
+        else ctx.drawImage(image,-x,-y);
+        // Chromium can defer toBlob to an idle period. Only encode small
+        // selections inline, leaving page-sized captures asynchronous.
+        const png=canvas.width*canvas.height<=65536 && typeof Uint8Array.fromBase64==="function"
+            ? new Blob([Uint8Array.fromBase64(canvas.toDataURL().split(",")[1])],{type:"image/png"})
+            : await new Promise(resolve=>canvas.toBlob(resolve));
         if(!png) throw Error(local("无法读取选区","Could not capture this area"));
-        if(png.size<=3_000_000) return png;
+        if(png.size<=3_000_000) return {png,rect};
         ratio*=Math.min(.85,Math.sqrt(2_900_000/png.size));
     }
     throw Error(local("请缩小选区","Select a smaller area"));
@@ -185,6 +207,24 @@ export async function captureRecognition({container,layer=container,frame,signal
                     if(start) start.disabled=false;
                 }
             };
+            // Full-board ink is immutable for this snapshot. Encode locally while
+            // the preferences are visible. Never prepare page pixels or send a
+            // request here. A change of revision still invalidates the action.
+            const allInk={x:0,y:0,width:ink.naturalWidth,height:ink.naturalHeight};
+            let prepared,source=ink;
+            requestAnimationFrame(()=>{
+                if(working || screen || !dialog.open || signal.aborted) return;
+                if(full) prepared=crop(ink,allInk,null,local,page).catch(()=>null);
+                else if(allInk.width*allInk.height<=4_000_000) {
+                    // Decode once to CPU-backed pixels outside the pointer-up
+                    // path. Only the final selection is encoded or transmitted.
+                    const pixels=document.createElement("canvas");
+                    pixels.width=allInk.width;
+                    pixels.height=allInk.height;
+                    pixels.getContext("2d",{willReadFrequently:true}).drawImage(ink,0,0);
+                    source=pixels;
+                }
+            });
             async function finish(bounds) {
                 if(working || !dialog.open) return;
                 places.blur();
@@ -193,8 +233,9 @@ export async function captureRecognition({container,layer=container,frame,signal
                 const request={format:select.value,decimalPlaces:digits,exit:exit.checked};
                 try {
                     if((await Promise.all(saves)).includes(false)) return;
-                    const png=await crop(ink,bounds,screen,local,page);
-                    if(!signal.aborted && dialog.open) resolve({...request,png,rect:bounds,screen:!!screen,bitmapWidth:(screen||ink).naturalWidth});
+                    const ready=full && !screen && prepared?await prepared:null;
+                    const image=ready || await crop(source,bounds,screen,local,page);
+                    if(!signal.aborted && dialog.open) resolve({...request,...image,selection:bounds,screen:!!screen,bitmapWidth:(screen||ink).naturalWidth});
                 } catch(error) {report(error.message);}
                 finally {working=false;dialog.removeAttribute("aria-busy");reset();}
             }

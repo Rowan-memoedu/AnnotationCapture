@@ -1,5 +1,5 @@
 import { edgeTray, watchInkEdges } from "../../browser/edge-tools.js";
-import { typesetPreview } from "../../browser/preview-frame";
+import { prepareTypeset, typesetPreview } from "../../browser/preview-frame";
 import "../../browser/edge-tools.css";
 import { holdToShape, recognizeHeldShape } from "./holdShape";
 import {
@@ -2013,6 +2013,7 @@ function connect(event: MessageEvent) {
             else if (command === "preferences") configure(value);
             else if (command === "language") language(value);
             else if (command === "revision") result = revision;
+            else if (command === "prepareTypeset") await prepareTypeset();
             else if (command === "typeset")
                 result = await typesetPreview(value);
             else if (command === "present") {

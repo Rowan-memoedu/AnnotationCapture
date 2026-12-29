@@ -27,8 +27,7 @@ export function documentAddress(value) {
         ? value.slice(0,-1) : value;
 }
 async function foreground(sender) {
-    const tab=await chrome.tabs.get(sender.tab.id);
-    const win=await chrome.windows.getLastFocused();
+    const [tab,win]=await Promise.all([chrome.tabs.get(sender.tab.id),chrome.windows.getLastFocused()]);
     if(!tab.active || !win.focused || tab.windowId!==win.id || documentAddress(tab.url)!==documentAddress(sender.url))
         throw Error("请返回原标签页重新操作");
     return tab;
