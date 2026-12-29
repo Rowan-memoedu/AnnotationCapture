@@ -8,6 +8,7 @@ const { openTestBoard } = require("./acceptance-whiteboard.cjs");
 const host = "https://www.mathacademy.com";
 const completed = "/tasks/10/topics/20/lesson";
 const completedReview = "/tasks/10/topics/20/review";
+const completedQuiz = "/tasks/10/tests/20/completed";
 const review = "/tasks/11/topics/21/review";
 const listen = "/tasks/12/topics/22/listen";
 const quiz = "/tasks/13/tests/23/start";
@@ -15,6 +16,9 @@ const extension = path.resolve(process.env.ANNOTATION_EXTENSION_SOURCE || "brows
 const queue = (...links) => `<div id="incompleteTasks">${links.map(href =>
     `<div class="taskUnlocked"><div style="display:none"><a class="taskStartButton" href="${href}">Start</a></div></div>`
 ).join("")}</div>`;
+const currentQueue = (...links) => `<div id="i532">${links.map(href =>
+    `<div id="task-${/^\/tasks\/(\d+)\//.exec(href)?.[1]}" class="c971" data-task-href="${href}"><span class="taskTypeUnlocked">Lesson</span></div>`
+).join("")}</div><div id="dailyGoalFrame"><div>Today</div><table><tr><td>149/100 XP</td></tr></table></div>`;
 const completion = `
     <button id="finish" onclick="finishTopic()">Show result</button>
     <section id="finalScreen" hidden>
@@ -33,6 +37,31 @@ const completion = `
             });
         }
         const TaskEvent = {postSync: async (...args) => sessionStorage.setItem('exit', JSON.stringify(args))};
+    </script>`;
+const currentCompletion = withEvent => `
+    <button id="finish" onclick="finishTopic()">Show result</button>
+    <section id="opaqueResult" hidden>
+        <div>Congratulations! You've completed the review.</div>
+        <div>You've been awarded all of the task's 6 XP, plus a bonus of 2 XP for answering the first three questions correctly.</div>
+        <div><div style="cursor:pointer" ${withEvent ? "onclick" : "onmousedown"}="nativeContinue()">Continue</div></div>
+    </section>
+    <script>
+        function finishTopic() {
+            sessionStorage.setItem('completionSaved', 'yes');
+            document.getElementById('opaqueResult').hidden = false;
+        }
+        function nativeContinue() {
+            sessionStorage.setItem('nativeExit', 'yes');
+            location.href = '/learn';
+        }
+        ${withEvent ? `class acT {
+            static taskId = 10;
+            static equal() { return false; }
+            static post(source,type,id,callback) {
+                sessionStorage.setItem('exit', JSON.stringify([source,type,id]));
+                callback({result:true,error:null,data:null});
+            }
+        }` : ''}
     </script>`;
 
 async function main() {
@@ -55,13 +84,13 @@ async function main() {
             await toggle.setChecked(enabled);
             await options.getByRole("status").filter({ hasText: enabled ? "已开启" : "已关闭" }).waitFor();
         };
-        let home, status, generated, homepageVisits, reads, pendingRead;
+        let home, status, generated, homepageVisits, reads, pendingRead, generatedReads, resultPage = completion;
         await context.route("https://**/*", async route => {
             const request = route.request();
             const url = new URL(request.url());
             if (url.origin !== host) return route.abort();
-            if ([completed, completedReview].includes(url.pathname)) {
-                return route.fulfill({ contentType: "text/html", body: completion });
+            if ([completed, completedReview, completedQuiz].includes(url.pathname)) {
+                return route.fulfill({ contentType: "text/html", body: resultPage });
             }
             if (url.pathname === "/learn") {
                 if (request.isNavigationRequest()) homepageVisits++;
@@ -69,9 +98,15 @@ async function main() {
                     reads++;
                     if (pendingRead) await pendingRead;
                 }
-                return route.fulfill({ status, contentType: "text/html", body: home });
+                return route.fulfill({
+                    status, contentType: "text/html",
+                    body: typeof home === "function" ? home(reads) : home,
+                });
             }
-            if (url.pathname === "/api/new-tasks") return route.fulfill({ json: generated });
+            if (url.pathname === "/api/new-tasks") {
+                generatedReads++;
+                return route.fulfill({ json: typeof generated === "function" ? generated(generatedReads) : generated });
+            }
             if ([review, listen, quiz].includes(url.pathname)) {
                 return route.fulfill({ contentType: "text/html", body: "<h1>Native task entry</h1>" });
             }
@@ -88,10 +123,11 @@ async function main() {
             assert.equal(await page.evaluate(() => sessionStorage.getItem("annotationcapture.topicXP")), null);
             assert.equal(reads, 1);
         };
-        const begin = async (html, code = 200, source = completed) => {
+        const begin = async (html, code = 200, source = completed, result = completion) => {
             home = html + '<div id="dailyGoalPoints">149/100 XP</div>';
             status = code;
-            homepageVisits = reads = 0;
+            resultPage = result;
+            homepageVisits = reads = generatedReads = 0;
             await page.goto(host + source);
             await page.locator("#annotationcapture-next-topic").waitFor({ state: "attached" });
             assert.equal(await next.isVisible(), false);
@@ -183,23 +219,98 @@ async function main() {
             assert.equal(reads, 1);
         }
 
-        for (const [message, change] of [
+        for (const [message, change, named = true] of [
             ["You've been awarded all of the task's 8 XP, plus a bonus of 3 XP for answering every question correctly.", "+11 XP"],
             ["You've been awarded 1 of the task's 6 XP.", "+1 XP"],
             ["You've been assigned a penalty of -4 XP for this task.", "-4 XP"],
+            ["You've been awarded all of the task's 6 XP, plus a bonus of 2 XP for answering the first three questions correctly.", "+8 XP", false],
         ]) {
             await begin(queue(review));
-            await page.evaluate(text => {
+            await page.evaluate(({text, named}) => {
                 delete window.studentLesson;
                 const result = document.createElement("div");
-                result.id = "finalScreen-pointsMessage";
+                if (named) result.id = "finalScreen-pointsMessage";
                 result.textContent = text;
                 document.querySelector("#finalScreen").append(result);
-            }, message);
+            }, {text: message, named});
             await finish();
             await page.waitForURL(host + review);
             await checkChange(change, change.startsWith("+") ? "rgb(0, 128, 0)" : "rgb(179, 38, 30)");
         }
+
+        // A completed result may be inserted after document_end, and the
+        // native Continue control need not be an anchor or expose a stable ID.
+        await begin(queue(review));
+        await page.evaluate(() => {
+            const screen = document.getElementById("finalScreen");
+            const wrapper = document.createElement("div");
+            wrapper.hidden = true;
+            screen.replaceWith(wrapper);
+            wrapper.append(screen);
+            screen.querySelector("#finalScreen-buttonBar").innerHTML = '<button type="button">Continue</button>';
+            screen.hidden = false;
+        });
+        await page.locator("#finalScreen button:not(#annotationcapture-next-topic)").waitFor({ state: "attached" });
+        assert.equal(await next.isVisible(), false);
+        assert.equal(reads, 0);
+        await page.evaluate(() => document.getElementById("finalScreen").parentElement.hidden = false);
+        await page.waitForURL(host + review);
+        await checkChange("+9 XP", "rgb(0, 128, 0)");
+
+        // Current server HTML uses row destinations, a renamed result screen
+        // and a callback-based native task event.
+        await begin(currentQueue(review, quiz, listen), 200, completedReview, currentCompletion(true));
+        home = currentQueue(review, quiz, listen);
+        await finish();
+        await page.waitForURL(host + review);
+        await checkChange("+8 XP", "rgb(0, 128, 0)");
+        assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("exit"))),
+            ["task", "onExit", 10]);
+
+        await begin(currentQueue() + '<div id="i1013"></div>', 200, completedReview, currentCompletion(true));
+        home = currentQueue() + '<div id="i1013"></div>';
+        generated = { result: true, error: null, data: { tasks: [{ id: 13, type: "Quiz", test: { id: 23 } }] } };
+        await finish();
+        await page.waitForURL(host + quiz);
+        await checkChange("+8 XP", "rgb(0, 128, 0)");
+
+        // If a later site bundle hides the event helper, its actual Continue
+        // handler must run once and the live dashboard should open its first row.
+        await begin(currentQueue(listen), 200, completedReview, currentCompletion(false));
+        home = currentQueue(listen);
+        await page.evaluate(() => sessionStorage.removeItem("nativeExit"));
+        await finish();
+        await page.waitForURL(host + listen);
+        await output.waitFor();
+        assert.equal(await output.textContent(), "+8 XP");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("nativeExit")), "yes");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("annotationcapture.nextTopicPending")), null);
+        assert.equal(homepageVisits, 1);
+        assert.equal(reads, 0);
+
+        await begin(currentQueue(review), 200, completedQuiz, `
+            <button id="finish" onclick="document.getElementById('opaqueResult').hidden=false">Show result</button>
+            <section id="opaqueResult" hidden><h1>Assessment results</h1><div><button>Done</button></div></section>`);
+        await finish();
+        await page.waitForURL(host + review);
+        assert.equal(homepageVisits, 0);
+        assert.equal(reads, 1);
+        assert.equal(await output.isVisible(), false);
+
+        await begin(queue());
+        home = count => count === 1 ? queue(completed, review) : queue(listen);
+        await finish();
+        await page.waitForURL(host + listen);
+        assert.equal(reads, 2, "Wait for the completed task to leave the head of the queue");
+        assert.equal(homepageVisits, 0);
+        assert.equal(await output.textContent(), "+9 XP");
+
+        await begin(queue() + '<div id="selectingTasks"></div>');
+        generated = count => count === 1 ? [] : [{ id: 13, type: "Quiz", test: { id: 23 } }];
+        await finish();
+        await page.waitForURL(host + quiz);
+        assert.equal(generatedReads, 2, "Wait for the site's task generation feed");
+        await checkChange("+9 XP", "rgb(0, 128, 0)");
 
         await begin(queue());
         await finish();

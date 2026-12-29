@@ -60,7 +60,7 @@ test("revision guarded local autosave never overwrites a newer tab or an unknown
 test("the site registry uses exactly the hosts granted by the shared manifest", () => {
     assert.deepEqual([...siteMatches, graspRoot + "*", "https://124.221.144.155/*"].toSorted(), manifest.host_permissions.toSorted());
     assert.deepEqual(manifest.content_scripts[0].matches.toSorted(),
-        siteMatches.map(match => match.replace(/\*$/, "tasks/*")).toSorted());
+        siteMatches.flatMap(match => [match.replace(/\*$/, "tasks/*"), match.replace(/\*$/, "learn*")]).toSorted());
     for (const url of [
         "https://mathacademy.com/tasks/fixture",
         "https://www.mathacademy.com/tasks/fixture",

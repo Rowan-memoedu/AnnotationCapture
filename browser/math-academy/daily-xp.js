@@ -130,6 +130,16 @@
         return true;
     }
 
+    function dashboardPoints(root) {
+        const named = root.querySelector("#dailyGoalPoints");
+        if (named) return named.textContent;
+        const goal = root.querySelector("#dailyGoalFrame");
+        const points = [...(goal?.querySelectorAll("td,div") ?? [])]
+            .map(element => element.textContent.trim())
+            .filter(text => /^[\d,]+\s*\/\s*[\d,]+\s*XP$/i.test(text));
+        if (new Set(points).size === 1) return points[0];
+    }
+
     async function refreshXP(request) {
         const timeout = setTimeout(() => request.controller.abort(), 12000);
         try {
@@ -140,7 +150,7 @@
             const home = document.createElement("template");
             home.innerHTML = await response.text();
             if (request.controller.signal.aborted) return false;
-            return savePoints(home.content.querySelector("#dailyGoalPoints")?.textContent, request.time);
+            return savePoints(dashboardPoints(home.content), request.time);
         } catch {
             return false;
         } finally {
@@ -292,7 +302,7 @@
             cached = undefined;
             void chrome.runtime.sendMessage("academy-clear-task").catch(() => {});
         } else if (/^\/learn\/?$/.test(location.pathname)) {
-            savePoints(document.getElementById("dailyGoalPoints")?.textContent);
+            savePoints(dashboardPoints(document));
         } else if (returnPage.test(location.pathname)) {
             returning = true;
             void chrome.runtime.sendMessage("academy-last-task").then(path => {
