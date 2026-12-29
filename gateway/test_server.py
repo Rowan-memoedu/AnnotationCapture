@@ -943,6 +943,24 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(json.loads(request[0]["text"]), {"options": ["a", "b"]})
             self.assertEqual(request[1]["image_url"]["url"], payload["png"])
 
+    def test_explicit_label_only_target_reads_independent_ink_without_question(self):
+        token = self.login()
+        context = {"question": "[[s1]]", "targetIds": ["s1"],
+                   "fields": [{"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d"]}]}
+        for ink, expected in (("C", "c"), ("C)", "c"), ("(D)", "d"), ("B.", "b"),
+                              ("C16", None), ("B, C", None), ("A+B", None), ("16", None), ("", None)):
+            self.upstream.content = json.dumps({"option": ink})
+            with self.subTest(ink=ink):
+                status, result = self.request("/answer-fields", {"context": context, "png": png()}, token)
+                self.assertEqual(status, 200)
+                if expected:
+                    self.assertEqual(result, {"status": "ready", "answers": [{"id": "s1", "value": expected}]})
+                else:
+                    self.assertEqual(result["status"], "clarify")
+                request = self.upstream.requests[-1]["body"]["messages"][1]["content"]
+                self.assertEqual(json.loads(request[0]["text"]), {"options": ["a", "b", "c", "d"]})
+        self.assertEqual(len(self.upstream.requests), 9)
+
     def test_intermediate_work_without_a_selected_option_stays_unfilled(self):
         token = self.login()
         context = {"question": "Choose the probability. [[s1]] Options: a) 0.4, b) 0.6.",
