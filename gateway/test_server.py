@@ -992,6 +992,54 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
                          [{"id": "s1", "value": "a"}])
 
+    def test_mixed_choice_can_reassemble_independently_read_fraction_fragments(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d"],
+                 "optionLabels": [r"$\dfrac{2}{7}$", r"$\dfrac{3x+1}{x+2}$",
+                                  r"$\dfrac{5(x+2)}{9}$", r"$\dfrac{4}{5}$"]}
+        context = {"question": r"Choose the equivalent expression where $x\ne -2$. [[s1]]",
+                   "fields": [field], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png()}
+        fragments = [{"text": "12", "rows": []}, {"text": "15", "rows": []}]
+        for transcription, expected in ((r"\frac{12}{15}", "d"), (r"\frac{4}{5}", None),
+                                        ("12", None), (r"\frac{15}{12}", None)):
+            self.upstream.replies = map(json.dumps, (handwritten(candidates=fragments), handwritten(transcription)))
+            result = self.request("/answer-fields", payload, token)[1]
+            with self.subTest(transcription=transcription):
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
+        reviewed = {**handwritten(candidates=[{"text": r"\frac{12}{15}", "rows": []},
+                                              {"text": "x+2", "rows": []}]), "preferred": 0}
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=fragments), reviewed))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        field["optionLabels"][3] = r"$\dfrac{-4}{5}$"
+        negative = [{"text": "-12", "rows": []}, {"text": "15", "rows": []}]
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=negative), handwritten(r"-\frac{12}{15}")))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "d"}])
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=fragments), handwritten(r"-\frac{12}{15}")))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        field["optionLabels"][0] = "$12$"
+        field["optionLabels"][1] = "$15$"
+        self.upstream.replies = map(json.dumps, (handwritten(candidates=fragments), handwritten(r"\frac{12}{15}")))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+    def test_sized_latex_delimiters_preserve_choice_equivalence(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": [r"$7\big(\sqrt{2}-3v\big)\big(\sqrt{2}+3v\big)$",
+                                  r"$7\Big(\sqrt{2}+3v\Big)^2$", r"$7\bigl(2+9v^2\bigr)$"]}
+        context = {"question": "Choose the equivalent expression. [[s1]]", "fields": [field], "targetIds": ["s1"]}
+        self.upstream.content = json.dumps(handwritten("7(2-9v^2)"))
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
+                         [{"id": "s1", "value": "a"}])
+        for size in ("big", "Big", "bigg", "Bigg"):
+            self.assertEqual(calculator_notation(f"2\\{size}l[3+x\\{size}r]"), "2*(3+x)")
+            self.assertEqual(calculator_notation(f"\\{size}l\\lvert x-1\\{size}r\\rvert"), "abs(x-1)")
+            with self.assertRaises(ValueError):
+                calculator_notation(f"2\\{size}x")
+
     def test_choice_review_detects_missing_sign_or_decimal_without_solving(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],

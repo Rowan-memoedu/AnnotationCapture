@@ -17,6 +17,7 @@ import {numericDisplay} from "../main/formulaOutput";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
 import {getShortcutMode,normalizeShortcutMode} from "../../browser/shortcut-mode.mjs";
+import {academyInteraction} from "./academy-interaction";
 
 const symbol=Symbol.for("annotation.whiteboard.host");
 if(!globalThis[symbol] && !location.href.startsWith(graspRoot)) {
@@ -41,8 +42,12 @@ async function mount() {
     },{signal});
     const views=layout(academy,root,host);
     const boards=new Map();
-    let {whiteboardLanguage:language,whiteboardShortcutMode}=await chrome.storage.local.get(["whiteboardLanguage","whiteboardShortcutMode"]);
+    let {whiteboardLanguage:language,whiteboardShortcutMode,whiteboardPageClicks,whiteboardPageClickSite}=await chrome.storage.local.get(
+        ["whiteboardLanguage","whiteboardShortcutMode","whiteboardPageClicks","whiteboardPageClickSite"]);
     let shortcutMode=normalizeShortcutMode(whiteboardShortcutMode);
+    const interaction=academy?academyInteraction(host,signal,scheduleCheck):undefined;
+    const directClicks=()=>academy && whiteboardPageClicks===true &&
+        (whiteboardPageClickSite??"math-academy")==="math-academy";
     const english=()=>language==="en";
     const tr=value=>labels.text(value,english());
     let picking;
@@ -75,10 +80,38 @@ async function mount() {
             shortcutMode=normalizeShortcutMode(changes.whiteboardShortcutMode.newValue);
             updateShortcutTitles();
         }
+        if(changes.whiteboardPageClicks || changes.whiteboardPageClickSite) {
+            if(changes.whiteboardPageClicks) whiteboardPageClicks=changes.whiteboardPageClicks.newValue;
+            if(changes.whiteboardPageClickSite) whiteboardPageClickSite=changes.whiteboardPageClickSite.newValue;
+            syncInteraction();
+            rememberMode();
+        }
     }
     let page,mode,passing=false,permanent=false,operation=0,busy=false,binding,detached=false;
-    let preferences={},generation=0,tracking,raf,checking=false;
+    let preferences={},generation=0,tracking,raf,checking=false,contextTimer;
     const active=()=>boards.get(mode);
+    function syncInteraction() {
+        interaction?.set(active()?.iframe,directClicks() && mode==="page" && !passing);
+    }
+    function rememberMode() {
+        if(academy) void rpc("academy-board-mode",{mode:directClicks()?mode??null:null}).catch(()=>{});
+    }
+    function scheduleCheck() {
+        // Native navigation may replace the visible step without changing its
+        // URL. Rebind promptly after its handlers have run.
+        if(!contextTimer && mode && directClicks()) contextTimer=setTimeout(()=>{
+            contextTimer=undefined;
+            void check();
+        },120);
+    }
+    function shortcut(next) {
+        // Acknowledge an existing board immediately. Apply the normal default
+        // mode asynchronously, without waiting for draft restoration.
+        const opened=!!mode || !section.hidden || !!picking;
+        if(opened && mode && next && mode!==next)
+            open(next).catch(error=>message(error.message));
+        return opened;
+    }
     function node(tag,parent,text) {
         const el=document.createElement(tag);
         if(text) el.textContent=text;
@@ -229,10 +262,11 @@ async function mount() {
         tray.near(true);
         tray.near(false);
     }
-    function pass(value) {
+    function pass(value,focus=true) {
         passing=permanent || value;
         pointer.setAttribute("aria-pressed",String(passing));
-        if(mode==="page") active()?.show(true,passing);
+        if(mode==="page") active()?.show(true,passing,focus);
+        syncInteraction();
     }
     function selection(which,selected) {
         if(mode!==which) return;
@@ -341,7 +375,7 @@ async function mount() {
                     const position=({x,y,width,height})=>({left:x+(image.screen?0:(frame.left+box.left)*scale),
                         top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale});
                     return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection)},
-                        mode,target:target.value,preferences});
+                        mode,target:target.value,preferences,signal:attempt.signal,valid});
                 },
                 fill:async card=>{
                     if(!card.identity) throw Error(tr("请检查原题答案"));
@@ -357,6 +391,7 @@ async function mount() {
                 recognition=undefined;
                 busy=false;
                 if(now===operation && board===active()) board.iframe.focus({preventScroll:true});
+                interaction?.schedule();
             }
         }
     }
@@ -373,9 +408,9 @@ async function mount() {
         }
     });
     window.addEventListener("pointermove",event=>{
-        if(mode==="page" && passing && !event.buttons) tray.near(event.clientY<=32);
+        if(mode==="page" && (passing || directClicks()) && !event.buttons) tray.near(event.clientY<=32);
     },{signal,passive:true});
-    function close() {
+    function close(preserveMode=false) {
         recognition?.abort();
         strip.hide();
         tray.hide();
@@ -386,8 +421,11 @@ async function mount() {
             board.call("cancelPlace").catch(()=>{});
         }
         mode=undefined;views.show(null);
+        syncInteraction();
+        if(!preserveMode) rememberMode();
         section.hidden=true;dockState(false);
         clearInterval(tracking);
+        clearTimeout(contextTimer);contextTimer=undefined;
     }
     async function open(next,linking=false) {
         if(!validLanguage(language) && !await pick()) return;
@@ -419,6 +457,7 @@ async function mount() {
         review.reset();
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
             message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>actions.start("recognize"),
+            shortcut:()=>getShortcutMode().then(next=>shortcut(next)).catch(error=>message(error.message)),
             preferences:patch=>setPreferences(patch).catch(error=>message(error.message)),
             missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent=english()?`Recover ${n} objects`:"定位 "+n+" 个未匹配对象";},
         }));
@@ -445,6 +484,8 @@ async function mount() {
             overlay.setAttribute("aria-pressed",String(mode==="page"));
             pointer.setAttribute("aria-pressed","false");
             selection(mode,board.selected);
+            syncInteraction();
+            rememberMode();
             message(settings.label?"":"未登录，可书写、保存和计算。在设置中开通识别");
             clearInterval(tracking);
             tracking=setInterval(check,900);
@@ -481,7 +522,7 @@ async function mount() {
                     if(!busy) await open(mode,true);
                 } else {
                     const previous=mode;
-                    close();
+                    close(true);
                     await open(previous);
                 }
             }
@@ -489,6 +530,7 @@ async function mount() {
         finally {checking=false;}
     }
     function position() {
+        interaction?.schedule();
         if(!raf && mode==="page") raf=requestAnimationFrame(()=>{raf=0;active()?.reposition();});
     }
     const handle=node("div",section);
@@ -500,19 +542,20 @@ async function mount() {
     };
     const observer=new MutationObserver(records=>{
         const contentChanged=records.some(record=>record.type!=="attributes");
-        const completion=document.getElementById("finalScreen");
-        if(contentChanged || (completion && records.some(record=>record.target.contains(completion)))) views.refresh();
+        views.refresh(records);
         if(contentChanged) position();
+        else interaction?.schedule();
+        if(contentChanged) scheduleCheck();
     });
     observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,
-        attributeFilter:["hidden","class","style"]});
+        attributeFilter:["hidden","class","style","disabled","aria-disabled","aria-expanded","aria-hidden","inert","open"]});
     const resize=new ResizeObserver(position);
     resize.observe(document.body);
     window.addEventListener("scroll",position,{capture:true,passive:true,signal});
     window.addEventListener("resize",()=>{views.show(mode);position();},{signal});
     document.addEventListener("fullscreenchange",()=>views.show(mode),{signal});
     document.addEventListener("visibilitychange",check,{signal});
-    window.addEventListener("blur",()=>pass(false),{signal});
+    window.addEventListener("blur",()=>{if(passing && !permanent) pass(false,false);},{signal});
     window.addEventListener("keyup",e=>{if(e.code==="Space" && passing) pass(false);},{signal});
     window.addEventListener("keydown",e=>{
         // A page may receive the shortcut when the extension command has not
@@ -521,7 +564,8 @@ async function mount() {
            !e.ctrlKey && !e.metaKey && e.code==="KeyW") {
             e.preventDefault();
             e.stopImmediatePropagation();
-            if(!e.repeat) void (e.shiftKey?Promise.resolve("page"):getShortcutMode()).then(next=>open(next)).catch(error=>message(error.message));
+            if(!e.repeat) void (e.shiftKey?Promise.resolve("page"):getShortcutMode())
+                .then(next=>e.shiftKey || !shortcut(next)?open(next):undefined).catch(error=>message(error.message));
             return;
         }
         if(!mode || e.isComposing || e.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
@@ -529,6 +573,11 @@ async function mount() {
     },{signal,capture:true});
     function listener(msg,_sender,reply) {
         if(msg?.board==="dispose") {dispose();reply(true);return;}
+        if(msg?.board==="shortcut") {
+            reply(!document.hidden && Number.isFinite(msg.until) && Date.now()<msg.until &&
+                shortcut(["page","paper"].includes(msg.mode)?msg.mode:undefined));
+            return;
+        }
         if(msg?.board!=="open") return;
         open(msg.mode).then(()=>reply(true),error=>{message(error.message);reply(false);});
         return true;
@@ -539,6 +588,7 @@ async function mount() {
         detached=true;
         recognition?.abort();
         clearInterval(heartbeat);clearInterval(tracking);
+        clearTimeout(contextTimer);
         chrome.storage?.onChanged?.removeListener(languageChanged);
         life.abort();observer.disconnect();resize.disconnect();views.reset();
         for(const board of boards.values()) board.dispose();
@@ -555,5 +605,11 @@ async function mount() {
     chrome.storage.onChanged.addListener(languageChanged);
     chrome.runtime.onMessage.addListener(listener);
     window.addEventListener("pagehide",e=>{if(!e.persisted) dispose();},{signal});
-    return {open,dispose,report:error=>message(error.message)};
+    if(directClicks()) {
+        void rpc("academy-board-mode").then(saved=>{
+            if(!detached && !shortcut() && directClicks() && ["page","paper"].includes(saved))
+                return open(saved);
+        }).catch(error=>message(error.message));
+    }
+    return {open,dispose,shortcut,report:error=>message(error.message)};
 }

@@ -42,6 +42,11 @@ test("native shortcut dispatch rejects a stale or background document before ope
         document.hasFocus=()=>true;
         assert.equal(await activateBoard("page",address,Date.now()+1000),true);
         assert.equal(opened,1);
+        const host=await globalThis[symbol];
+        host.shortcut=()=>true;
+        document.hasFocus=()=>false;
+        assert.equal(await activateBoard("paper",address,Date.now()+1000),true);
+        assert.equal(opened,1,"an existing whiteboard acknowledges without waiting for draft restoration");
     } finally {
         delete globalThis[symbol];delete globalThis.location;delete globalThis.document;
     }
@@ -101,6 +106,7 @@ test("the worker reconnects after the native host closes and keeps only the late
     let url = "https://example.org/";
     let focused = true;
     let shortcutMode;
+    let openBoardAcknowledges=false;
     t.mock.method(globalThis, "setTimeout", (fn, ms) => {
         retries.push({ fn, ms });
         return retries.length;
@@ -108,6 +114,13 @@ test("the worker reconnects after the native host closes and keeps only the late
     const chrome = {
         tabs: {
             async query() { return [{ id: 1, active: true, windowId: 1, url }]; },
+            async sendMessage(id,message,options) {
+                if(id===1 && message.board==="shortcut") {
+                    assert.deepEqual(options,{frameId:0});
+                    return openBoardAcknowledges;
+                }
+                return false;
+            },
             async getZoom() { return 1; },
             onActivated: event(),
             onUpdated: event(),
@@ -219,6 +232,13 @@ test("the worker reconnects after the native host closes and keeps only the late
         request.resolve([{ result: true }]);
         await opening;
         assert.equal(channels[1].messages.at(-1).result, true);
+        url=questionUrl;
+        openBoardAcknowledges=true;
+        const before=executions.length;
+        await annotate();
+        assert.equal(channels[1].messages.at(-1).result,true);
+        assert.equal(executions.length,before,"the native shortcut acknowledges an active board before injection");
+        openBoardAcknowledges=false;
         focused = false;
         await annotate();
         assert.equal(channels[1].messages.at(-1).result, false);

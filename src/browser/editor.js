@@ -53,6 +53,7 @@ export function createEditor(mode,container,host,events) {
         if(data.pass!==undefined) events.pass(data.pass);
         if(data.escape) events.close();
         if(data.recognize && !iframe.hidden) events.recognize();
+        if(data.annotatePage && !iframe.hidden) events.shortcut();
         if(data.placed!==undefined) events.message(data.placed?"已复制，撤销只影响当前画布":"已取消放置");
     };
     iframe.title=mode==="page"?"全界面批注":"演算白板";
@@ -68,7 +69,8 @@ export function createEditor(mode,container,host,events) {
         clearTimeout(timeout);
         timeout=setTimeout(expired,20000);
         iframe.contentWindow.postMessage({type:"annotation-whiteboard:v1",ticket,watch:true,
-            overlay:mode==="page",edgeTools:"host",language:events.language(),referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
+            overlay:mode==="page",edgeTools:"host",pageAnnotationShortcut:true,
+            language:events.language(),referenceViewportWidth:640},chrome.runtime.getURL("/"),[channel.port2]);
     }
     // The child advertises readiness after installing its message listener.
     // A network load event alone cannot establish that the editor is ready.
@@ -96,11 +98,11 @@ export function createEditor(mode,container,host,events) {
             if(!value || value.empty) throw Error("请先书写或用套索选中需要的内容");
             return value;
         },
-        show(visible,pass) {
+        show(visible,pass,focus=true) {
             iframe.hidden=!visible;
             iframe.style.visibility=visible?"visible":"hidden";
             iframe.style.pointerEvents=pass?"none":"auto";
-            if(visible) {reposition();if(!pass) iframe.focus({preventScroll:true});}
+            if(visible) {reposition();if(!pass && focus) iframe.focus({preventScroll:true});}
         },
         export(){return {version:1,mode,objects:journal.objects()};},
         relocate:journal.relocate,
