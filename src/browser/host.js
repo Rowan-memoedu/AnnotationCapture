@@ -244,7 +244,7 @@ async function mount() {
     const status=node("output",section);
     status.setAttribute("role","status");
     let clearStatus;
-    function message(text){
+    function message(text,persistent=false){
         status.textContent=tr(text);
         if(text && section.hidden) {
             // A failed startup closes the pane. Keep its error accessible
@@ -253,7 +253,7 @@ async function mount() {
             button.title=tr("白板")+" · "+tr(text);
         }
         clearTimeout(clearStatus);
-        if(text) clearStatus=setTimeout(()=>{status.textContent="";},5500);
+        if(text && !persistent) clearStatus=setTimeout(()=>{status.textContent="";},5500);
     }
     function result(text,op) {
         binding=op;
@@ -347,6 +347,7 @@ async function mount() {
         const attempt=new AbortController();
         recognition=attempt;
         busy=true;
+        message("");
         returnToInk();
         try {
             const snapshot=await board.call("snapshot",{transparent:true});
@@ -358,7 +359,7 @@ async function mount() {
                     format==="calculatorCas"?"symbolic":"expression")).catch(()=>{});
             const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
             await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
-                english:english(),target,signal:attempt.signal,valid,pin,close,report:message,
+                english:english(),target,signal:attempt.signal,valid,pin,close,report:text=>message(text,true),
                 frame:board.iframe,layer:section,
                 screenCapture:async (signal,local)=>{
                     try { return await rpc("capture"); }
@@ -382,10 +383,10 @@ async function mount() {
                     const op=await pinnedAnswers(page,card,target.value);
                     if(!await valid()) throw Error(tr("笔迹或页面已变化，请重新识别"));
                     const count=await writeAnswers(op,op.text,preferences.overwriteWebAnswers,english());
-                    if(now===operation) message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
+                    if(now===operation) message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题",true);
                     return true;
                 }});
-        } catch(error) {if(!attempt.signal.aborted) message(error.message);}
+        } catch(error) {if(!attempt.signal.aborted) message(error.message,true);}
         finally {
             if(recognition===attempt) {
                 recognition=undefined;
@@ -412,6 +413,7 @@ async function mount() {
     },{signal,passive:true});
     function close(preserveMode=false) {
         recognition?.abort();
+        message("");
         strip.hide();
         tray.hide();
         section.inert=false;
@@ -431,6 +433,7 @@ async function mount() {
         if(!validLanguage(language) && !await pick()) return;
         if(mode===next && !section.hidden && !linking) {active()?.show(true,false);permanent=false;pass(false);return;}
         recognition?.abort();
+        message("");
         const request=++generation;
         operation++;
         const context=Promise.all([rpc("context"),rpc("status")]);

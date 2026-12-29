@@ -95,6 +95,7 @@ setQuestion(93);
                         if(!data.reviewPng || data.choiceReviewLayout!=="components" || !field.optionLabels.some(label=>label.includes('pq')))
                             throw Error("Expected independent glyph view and original option labels");
                         self.reads.push({path:"answer-fields",ticket:data.operationId});
+                        await new Promise(resolve=>setTimeout(resolve,8000));
                         return Response.json({status:"clarify",message:"Check the letters.",readings:["p(7+\\sqrt{3pp})","p(7+\\sqrt{3pq})"]});
                     }
                     if(!data.png || field.format!=="choice" || field.optionLabels.join()!=="2,5,3" ||
@@ -299,7 +300,18 @@ setQuestion(93);
         await action('header [aria-label="Submit"]');
         await region('latex');
         for(let n=0;n<60 && (await worker.evaluate(()=>self.reads.length))<1;n++) await page.waitForTimeout(100);
-        await page.waitForTimeout(500);
+        const recognitionStatus=()=>worker.evaluate(async lesson=>{
+            const [tab]=await chrome.tabs.query({url:lesson});
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>
+                chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-annotation-board]'))
+                    .querySelector('section > output[role="status"]').textContent});
+            return result;
+        },lesson);
+        await page.waitForTimeout(6000);
+        assert.match(await recognitionStatus(),/Recognizing|正在识别/);
+        for(let n=0;n<50 && (await recognitionStatus())!=="Check the letters.";n++) await page.waitForTimeout(100);
+        await page.waitForTimeout(6000);
+        assert.equal(await recognitionStatus(),"Check the letters.");
         assert.deepEqual(await worker.evaluate(()=>self.reads.map(r=>r.path)),["answer-fields"]);
         const reviewed=await worker.evaluate(async lesson=>{
             const [tab]=await chrome.tabs.query({url:lesson});
