@@ -1,6 +1,6 @@
 export {toolStrip} from "../renderer/annotation/toolStrip";
 import {bindDefaultFormat,formatLabel} from "../renderer/annotation/recognitionControls";
-import {outputFormats,submitTools,webAnswerModes} from "../../lib/annotation";
+import {outputFormats,submitTools} from "../../lib/annotation";
 import {toolIcon} from "../renderer/annotation/toolIcons";
 import {resultPreview} from "./result-card";
 export {toolIcon};
@@ -8,105 +8,102 @@ export {recognitionCard, recognitionRequest, resultPreview} from "./result-card"
 export {submitTools};
 import {captureResultSlot} from "../renderer/annotation/captureResult";
 
-// The same local capture icons and commands serve both browser hosts.
-// Keep the popover inside the tray for focus, Escape and pointer ownership,
-// but out of layout so a hover cannot move the primary click target.
-function actionFlyout(strip, trigger, {local, preferences, save, report, region, decimal}) {
+// One entry tree, independent of what happens after OCR. The preference
+// shelf is a child of the popover, so crossing its bridge keeps the tray open.
+const scopes=Object.freeze(["region","full"]);
+const choices=Object.freeze(["calculatorCas","calculatorDecimal"]);
+function actionFlyout(strip,trigger,name,local,report,start) {
     const root=trigger.closest(".inkEdgeTray");
-    const pane=document.createElement("div");
+    const pane=document.createElement("div"), submenu=document.createElement("div");
     pane.className="inkFlyout";
+    pane.dataset.inkGroup=name;
+    submenu.className="inkPreferences";
+    submenu.hidden=true;
     root.append(pane);
+    let owner;
     const position=()=>{
         const bar=root.getBoundingClientRect(), box=trigger.getBoundingClientRect();
         const bounds=root.parentElement.getBoundingClientRect();
         const center=box.left+box.width/2;
         pane.style.setProperty("--ink-limit",Math.max(0,bounds.width-16)+"px");
-        const width=pane.offsetWidth;
-        const left=Math.max(bounds.left+8,Math.min(center-width/2,bounds.right-width-8));
+        const left=Math.max(bounds.left+8,Math.min(center-pane.offsetWidth/2,bounds.right-pane.offsetWidth-8));
         pane.style.left=left-bar.left-root.clientLeft+"px";
         pane.style.top=trigger.parentElement.getBoundingClientRect().bottom-bar.top+13+"px";
         pane.style.setProperty("--ink-tip",center-left-pane.clientLeft+"px");
+    };
+    const close=()=>{
+        owner?.setAttribute("aria-expanded","false");
+        owner=undefined;
+        // Both hosts observe visibility to reposition controls. An unchanged
+        // hidden attribute would schedule another observer pass indefinitely.
+        if(!submenu.hidden) submenu.hidden=true;
     };
     strip.extend(trigger,pane,false,()=>{
         position();
         const observer=new ResizeObserver(position);
         for(const item of [pane,root,root.parentElement]) observer.observe(item);
-        return ()=>{
-            observer.disconnect();
-            for(const row of pane.querySelectorAll(".inkOption")) row.hidden=true;
-            for(const button of pane.querySelectorAll("[aria-expanded]")) button.setAttribute("aria-expanded","false");
-        };
+        return ()=>{observer.disconnect();close();};
     });
-    const add=([icon,zh],en,run)=>{
-        const button=document.createElement("button");
-        button.type="button";
-        button.textContent=local(zh,en);
-        toolIcon(button,icon);
-        pane.append(button);
-        button.addEventListener("click",async event=>{
-            if(!event.isTrusted || trigger.disabled || trigger.hidden) return;
-            try {await run();}
-            catch(error) {report(error.message);}
+    const expand=button=>{
+        if(button.disabled || pane.hidden || submenu.hidden && !submenu.querySelector("button:not([hidden])")) return;
+        close();
+        owner=button;
+        button.setAttribute("aria-expanded","true");
+        submenu.hidden=false;
+        submenu.style.setProperty("--ink-tip",button.offsetLeft+button.offsetWidth/2+"px");
+        submenu.setAttribute("aria-label",button.getAttribute("aria-label"));
+    };
+    const branch=(scope,icon,label)=>{
+        const button=command(pane,scope,icon,label,()=>start(name,scope),report);
+        button.setAttribute("aria-expanded","false");
+        button.addEventListener("pointerenter",e=>{if(e.pointerType!=="touch") expand(button);});
+        button.addEventListener("pointerdown",e=>{
+            if(e.pointerType!=="touch" || owner===button) return;
+            expand(button);
+            if(owner===button) button.addEventListener("click",e=>{
+                if(e.pointerType==="touch") {e.preventDefault();e.stopImmediatePropagation();}
+            },{once:true,capture:true});
         });
+        button.addEventListener("focus",()=>{if(owner!==button) close();});
+        button.addEventListener("keydown",e=>{
+            if(e.key!=="ArrowDown" && e.key!=="ArrowRight") return;
+            e.preventDefault();
+            expand(button);
+            submenu.querySelector("button:not([hidden])")?.focus({preventScroll:true});
+        });
+    };
+    branch("region",submitTools.region[0],local("区域识别","Region recognition"));
+    branch("full","screen",local("全屏识别","Full-screen recognition"));
+    pane.append(submenu);
+    submenu.setAttribute("role","group");
+    const preference=(format,icon,label)=>{
+        const button=command(submenu,format,icon,label,()=>start(name,owner.dataset.inkAction,format),report);
+        button.dataset.inkPreference=format;
+        delete button.dataset.inkAction;
         return button;
     };
-    function option(item,en,label,control,init) {
-        const row=document.createElement("label");
-        row.className="inkOption";
-        row.hidden=true;
-        row.append(label,control);
-        const button=add(item,en,()=>{
-            const open=row.hidden;
-            for(const other of pane.querySelectorAll(".inkOption")) other.hidden=true;
-            for(const b of pane.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded","false");
-            if(!open) return;
-            init?.();
-            row.hidden=false;
-            button.setAttribute("aria-expanded","true");
-            control.focus({preventScroll:true});
-            if(control.type==="number") control.select();
-        });
-        button.setAttribute("aria-expanded","false");
-        pane.append(row);
-        return button;
-    }
-    const area=add(submitTools.region,"Select region",region);
-    const round=add(submitTools.decimal,"Keep decimals",decimal);
-    const input=document.createElement("input");
-    input.type="number";
-    input.min="0";
-    input.max="14";
-    input.required=true;
-    const reset=()=>{input.value=String(decimalPlaces(preferences()));};
-    const settings=option(submitTools.settings,"Settings",local("小数位数","Decimal places"),input,reset);
-    input.addEventListener("change",async()=>{
-        if(!input.validity.valid) {
-            reset();
-            report(local("小数位数应在 0–14 之间","Choose 0–14 decimal places"));
-            return;
-        }
-        try {await save({calculatorDecimalPlaces:input.valueAsNumber});}
-        catch(error) {reset();report(error.message);}
+    const cas=preference("calculatorCas","formula","CAS");
+    const decimal=preference("calculatorDecimal",submitTools.decimal[0],local("小数识别","Decimal recognition"));
+    pane.addEventListener("keydown",e=>{
+        if(!owner || e.isComposing || !["Escape","ArrowUp","ArrowLeft"].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        owner.focus({preventScroll:true});
+        close();
     });
-    input.addEventListener("keydown",e=>{
-        if(e.isComposing) return;
-        if(e.key==="Escape") reset();
-        if(e.key==="Enter") {
-            e.preventDefault();
-            settings.focus({preventScroll:true});
-        }
-    });
-    area.dataset.inkAction="region";
-    round.dataset.inkAction="decimal";
-    settings.dataset.inkAction="precision";
-    return {pane,area,round,settings,add,option};
+    const ids=[...submenu.children].map(b=>b.dataset.inkPreference);
+    if(ids.join()!==choices.join()) throw Error("Invalid recognition preferences");
+    return {pane,update(enabled,calculate,symbolic){
+        for(const button of pane.querySelectorAll("[data-ink-action]")) visible(button,enabled);
+        visible(cas,calculate && symbolic);
+        visible(decimal,calculate);
+        if(!calculate || !enabled) close();
+    }};
 }
-
-// Both hosts supply effects, never a list of buttons. The same conditions
-// drive the rendered surface and the cross-host acceptance matrix.
 export const boardActions = Object.freeze({
-    submit:["region","decimal","precision","field","review","computeFill","selection"],
-    recognize:["region","decimal","precision","screen","calculate","preferred"],
+    submit:scopes,
+    recognize:scopes,
+    preferences:choices,
     more:["expression","language","settings","export"],
     result:["fill","copy","pin","insert","exact","decimal","back"],
 });
@@ -140,27 +137,18 @@ function command(parent,name,icon,label,run,report) {
     return button;
 }
 
-export function boardCommands(strip,{submit,recognize,more,local,preferences,save,report,run}) {
-    requireEffects(run,["submitRegion","submitDecimal","region","decimal","review","computeFill",
-        "selection","screen","calculate","preferred","expression","language","settings","export"]);
-    const common={local,preferences,save,report};
-    const sending=actionFlyout(strip,submit,{...common,region:run.submitRegion,decimal:run.submitDecimal});
-    const reading=actionFlyout(strip,recognize,{...common,region:run.region,decimal:run.decimal});
+export function boardCommands(strip,{submit,recognize,more,local,report,run}) {
+    requireEffects(run,["capture","expression","language","settings","export"]);
     const target=document.createElement("select");
-    const label=local("答题框","Answer field");
-    target.setAttribute("aria-label",label);
-    const field=sending.option(["position","答题框"],"Answer field",label,target);
-    target.onchange=()=>field.setAttribute("aria-pressed",String(!!target.value));
-    const review=sending.add(["scan","识别填答"],"Review answers",run.review);
-    const computeFill=sending.add(["formula","计算填答"],"Calculate and fill",run.computeFill);
-    const selection=sending.add(["free_select","提交选区"],"Submit selection",run.selection);
-    const screen=reading.add(["screen","框选网页识别"],"Read screen region",run.screen);
-    const calculate=reading.add(["formula","计算"],"Calculate",run.calculate);
-    const preferred=reading.add(["ocr","按偏好识别"],"Use default format",run.preferred);
-    for(const [name,b] of Object.entries({field,review,computeFill,selection,screen,calculate,preferred}))
-        b.dataset.inkAction=name;
-    sending.pane.dataset.inkGroup="submit";
-    reading.pane.dataset.inkGroup="recognize";
+    target.setAttribute("aria-label",local("答题框","Answer field"));
+    const start=(intent,scope="region",format)=>{
+        const button=intent==="submit"?submit:recognize;
+        if(button.disabled || button.hidden) return;
+        strip.hide();
+        return run.capture({intent,scope,format});
+    };
+    const sending=actionFlyout(strip,submit,"submit",local,report,start);
+    const reading=actionFlyout(strip,recognize,"recognize",local,report,start);
     const add=(name,icon,zh,en)=>command(more,name,icon,local(zh,en),run[name],report);
     add("expression","text","输入原式","Enter expression");
     add("language","translate","白板语言","Whiteboard language");
@@ -174,20 +162,13 @@ export function boardCommands(strip,{submit,recognize,more,local,preferences,sav
         if(!reset && target.length===count+1) return;
         target.replaceChildren(new Option(local("自动定位","Automatic"),""));
         for(let i=1;i<=count;i++) target.add(new Option(local("第 "+i+" 空","Field "+i),"s"+i));
-        target.onchange();
     }
-    function update({canSubmit,canCalculate,canSubmitCalculation,canFill,hasSelection}) {
-        visible(sending.area,canSubmit);
-        for(const b of [sending.round,sending.settings]) visible(b,canSubmit && canCalculate && canSubmitCalculation);
-        visible(selection,canSubmit && hasSelection);
-        visible(field,canFill && target.length>1);
-        visible(review,canFill);
-        visible(computeFill,canFill && canCalculate);
-        for(const b of [reading.round,reading.settings,calculate]) visible(b,canCalculate);
-        if((!sending.pane.hidden && !canSubmit) || [sending,reading].some(group=>
-            group.pane.querySelector('button[hidden][aria-expanded="true"]'))) strip.hide();
+    function update({canSubmit,canCalculate,canCas=canCalculate}) {
+        sending.update(canSubmit,canCalculate,canCas);
+        reading.update(true,canCalculate,canCas);
+        if(!sending.pane.hidden && !canSubmit) strip.hide();
     }
-    return {target,fields,update,screen,sending,reading};
+    return {target,fields,update,start,sending,reading};
 }
 
 export function resultEditor(parent,{local,report,preferences,save,typeset,calculate,fill,pin,insert,back}) {
@@ -259,7 +240,8 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
         timer=setTimeout(()=>showPreview(editor.value?[editedPart(editor.value)]:[]),190);
     };
     async function evaluate(places) {
-        const source=editor.value.trim();
+        const source=editor.value===binding?.text && binding.calculationSource
+            ? binding.calculationSource : editor.value.trim();
         const now=++epoch;
         const output=await calculate(source,places);
         if(now!==epoch || panel.hidden) return;
@@ -356,64 +338,49 @@ export function resultRack(container,english=false) {
 }
 
 const englishLabels=["Automatic ($ math)","Plain text","Markdown text","Inline math ($…$)","Calculator","Calculator (CAS)","Calculate (decimals)","Raw LaTeX","Math Academy","Markdown math","Mermaid"];
-export function formatChooser(pane,{preferences,save,submit=false,english=false,formats,confirm,run,cancel,report}) {
+export function formatChooser(pane,{preferences,save,english=false,canCalculate=true,canCas=true,cancel,report}) {
     pane.replaceChildren();
-    const select=recognitionFormats(pane,{preferences,save,submit,english,formats});
-    const action=(title,perform)=>{
-        const button=document.createElement("button");
-        button.type="button";
-        button.textContent=title;
-        button.addEventListener("click",async event=>{
-            if(!event.isTrusted || button.disabled) return;
-            button.disabled=true;
-            try {await perform();}
-            catch(error) {report(error.message);}
-            finally {button.disabled=false;}
-        });
-        pane.append(button);
-        return button;
-    };
-    action(confirm,()=>run(select.value)).className="primary";
-    if(!submit) {
-        const label=document.createElement("label");
-        const exit=document.createElement("input");
-        exit.type="checkbox";
-        exit.checked=!!preferences.exitAfterRecognition;
-        exit.addEventListener("change",async()=>{
-            exit.disabled=true;
-            try {await save({exitAfterRecognition:exit.checked});}
-            catch(error) {exit.checked=!exit.checked;report(error.message);}
-            finally {exit.disabled=false;}
-        });
-        label.append(exit,english?"Exit after recognition":"识别后自动退出");
-        pane.append(label);
-    }
-    action(english?"Back to annotation":"返回批注",cancel);
+    const select=recognitionFormats(pane,{preferences,save,english,canCalculate,canCas});
+    const label=document.createElement("label");
+    const exit=document.createElement("input");
+    exit.type="checkbox";
+    exit.checked=!!preferences.exitAfterRecognition;
+    exit.addEventListener("change",async()=>{
+        exit.disabled=true;
+        try {await save({exitAfterRecognition:exit.checked});}
+        catch(error) {exit.checked=!exit.checked;report(error.message);}
+        finally {exit.disabled=false;}
+    });
+    label.append(exit,english?"Exit after recognition":"识别后自动退出");
+    pane.append(label);
+    const back=document.createElement("button");
+    back.type="button";
+    back.textContent=english?"Back to annotation":"返回批注";
+    back.onclick=cancel;
+    pane.append(back);
     return select;
 }
 
-export function recognitionFormats(pane,{preferences,save,submit=false,english=false,formats=submit?webAnswerModes:outputFormats}) {
+export function recognitionFormats(pane,{preferences,save,english=false,canCalculate=true,canCas=true,initial}) {
+    const formats=outputFormats.filter(f=>!f.startsWith("calculator") || canCalculate && (f!=="calculatorCas" || canCas));
     const select=document.createElement("select");
     select.setAttribute("aria-label",english?"Output format":"识别类型");
     for(const format of formats) {
-        let label=formatLabel(format,submit);
-        if(english) label=submit && format==="latex"?"Standard formula":englishLabels[outputFormats.indexOf(format)];
+        const label=english?englishLabels[outputFormats.indexOf(format)]:formatLabel(format,false);
         select.add(new Option(label,format));
     }
     const preferred=formats.includes(preferences.outputFormat)?preferences.outputFormat:"latex";
-    select.value=submit?"latex":preferred;
+    select.value=formats.includes(initial)?initial:preferred;
     pane.append(select);
-    if(!submit) {
-        const button=document.createElement("button");
-        button.type="button";
-        button.textContent=english?"Save as default":"保存为默认";
-        const status=document.createElement("output");
-        status.setAttribute("role","status");
-        pane.append(button,status);
-        bindDefaultFormat(select,button,status,preferred,async format=>{
-            await save({outputFormat:format});
-            return format;
-        },text=>english?"Default saved":text);
-    }
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=english?"Save as default":"保存为默认";
+    const status=document.createElement("output");
+    status.setAttribute("role","status");
+    pane.append(button,status);
+    bindDefaultFormat(select,button,status,preferred,async format=>{
+        await save({outputFormat:format});
+        return format;
+    },text=>english?"Default saved":text);
     return select;
 }

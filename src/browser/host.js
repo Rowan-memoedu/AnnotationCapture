@@ -2,12 +2,13 @@ import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mj
 import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
-import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,formatChooser,resultRack} from "./tool-strip";
+import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,resultRack} from "./tool-strip";
+import {recognizeCapture} from "./area";
 import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
 import {layout} from "./layout";
-import {readInk,calculate,writeAnswers,chooseArea,cropImage,pinnedAnswers,choiceAnswer} from "./recognition";
+import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recognition";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
 
@@ -52,7 +53,6 @@ async function mount() {
         pins.setEnglish(english());
         for(const board of boards.values()) board.call("language",choice).catch(error=>message(error.message));
         for(let i=1;i<target.length;i++) target.options[i].textContent=english()?"Field "+i:"第 "+i+" 空";
-        if(!formats.hidden && !busy) chooseFormat(currentKind,currentSubmit);
     }
     function languageChanged(changes,area) {
         if(area==="local" && changes.whiteboardLanguage) applyLanguage(changes.whiteboardLanguage.newValue);
@@ -129,10 +129,10 @@ async function mount() {
     const paper=tool("分栏","browser",()=>open("paper"));
     const overlay=tool("批注","screen",()=>open("page"),"全界面批注 · Alt+W");
     const pointer=tool("指针","position",()=>{permanent=!permanent;pass(permanent);},"操作网页，按住空格临时切换");
-    const submit=tool(submitTools.submit[1],submitTools.submit[0],()=>recognition("fill",true),"提交 · 填入当前题目，使用原站判题");
+    const submit=tool(submitTools.submit[1],submitTools.submit[0],()=>actions.start("submit"),"提交 · 填入当前题目，使用原站判题");
     submit.classList.add("primary");
     submit.hidden=!academy;
-    const formula=tool("识别","ocr",()=>chooseFormat(),"识别 · Ctrl+Shift+Enter");
+    const formula=tool("识别","ocr",()=>actions.start("recognize"),"识别 · Ctrl+Shift+Enter");
     if(!academy) formula.classList.add("primary");
     const extra=tool("更多","setting",()=>{});
     tool("关闭","close",close);
@@ -145,18 +145,11 @@ async function mount() {
     const more=shelf(extra,true);
     const side=action(more,academy?"目录":"换侧",()=>side.setAttribute("aria-pressed",String(views.toggle())));
     const actions=boardCommands(strip,{...common,submit,recognize:formula,more,run:{
-        submitRegion:()=>chooseFormat("ink",true),
-        submitDecimal:()=>recognition("computeFill",true,null,"calculatorDecimal"),
-        review:()=>recognition("fill"), computeFill:()=>recognition("computeFill"),
-        selection:()=>recognition("fill",true),
-        region:()=>chooseFormat("ink"), screen:()=>chooseFormat("screen"),
-        decimal:()=>recognition("preferred",false,null,"calculatorDecimal"),
-        calculate:()=>recognition("calculate"), preferred:()=>recognition("preferred"),
+        capture,
         expression:()=>{strip.hide();result("",null);editor.focus();},
         language:pick, settings:()=>rpc("options"), export:exportInk,
     }});
-    const {target,screen}=actions;
-    screen.title=tr("仅上传手动选择的屏幕区域，需要通过扩展按钮授权当前标签页");
+    const {target}=actions;
     more.querySelector('[data-ink-action="settings"]').title=tr("白板账号、偏好与网站授权");
     const transfer=action(tools,"复制到页面",copy);
     transfer.hidden=true;
@@ -170,25 +163,9 @@ async function mount() {
     const footer=node("div",commands);
     footer.className="inkDetail";
     footer.hidden=true;
-    const formats=node("div",footer);
-    formats.className="inkShelf";
-    formats.hidden=true;
-    let currentKind,currentSubmit;
-    function chooseFormat(kind,forSubmit=false) {
-        currentKind=kind; currentSubmit=forSubmit;
-        if(busy || !mode) return;
-        strip.hide();
-        const select=formatChooser(formats,{preferences,english:english(),submit:forSubmit,save:setPreferences,
-            confirm:tr(forSubmit?"提交":kind?"开始框选":active().selected?"识别选区":"开始识别"),
-            run:format=>recognition(forSubmit?(format==="latex"?"fill":"computeFill"):"preferred",forSubmit,kind,format),
-            cancel:returnToInk,report:message});
-        formats.hidden=footer.hidden=false;
-        tray.near(true);
-        select.focus({preventScroll:true});
-    }
     function returnToInk() {
         review.close();
-        formats.hidden=footer.hidden=true;
+        footer.hidden=true;
         binding=undefined;
         strip.hide();
         tray.hide();
@@ -220,9 +197,8 @@ async function mount() {
     }
     function result(text,op) {
         binding=op;
-        formats.hidden=true;
         footer.hidden=false;
-        review.open(text,op,{canFill:!!op?.answers});
+        review.open(text,op,{canFill:!!op?.pinned});
         tray.near(true);
         tray.near(false);
     }
@@ -233,11 +209,11 @@ async function mount() {
     }
     function selection(which,selected) {
         if(mode!==which) return;
-        actions.update({canSubmit:academy,canCalculate:true,canSubmitCalculation:true,canFill:academy,hasSelection:selected});
+        actions.update({canSubmit:academy,canCalculate:true});
         transfer.hidden=!selected;
         transfer.textContent=tr(which==="page"?"复制到白板":"复制到页面");
         transfer.title=transfer.textContent;toolIcon(transfer,"copy");
-        formula.title=tr(selected?"识别选区":"识别 · Ctrl+Shift+Enter");
+        formula.title=tr("识别 · Ctrl+Shift+Enter");
     }
     function setPreferences(patch) {
         Object.assign(preferences,patch);
@@ -271,9 +247,8 @@ async function mount() {
             finally {busy=false;}
         };
         pins.pin({...card,typeset,fill:card.identity?()=>fill():undefined,fillPart:card.identity?fill:undefined,insert:()=>active().call("insert",card.text).catch(error=>message(error.message)),edit:()=>{
-            formats.hidden=true;
             const board=active();
-            if(card.choice && card.identity && board && from===page) {
+            if(card.identity && board && from===page) {
                 const request=operation;
                 void board.call("revision").then(revision=>{
                     if(request!==operation || from!==page || board!==active()) return;
@@ -287,87 +262,67 @@ async function mount() {
         }});
     }
     async function send(text,op=binding) {
-        if(!op?.answers || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision || op!==binding)
+        if(!op?.pinned || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision || op!==binding)
             throw Error("笔迹或页面已变化，请重新识别");
-        let pending=op;
-        if(op.pinned) {
-            const value=choiceAnswer(op.pinned.choice,text);
-            if(!value) throw Error("请填写题目中的单个有效选项");
-            pending=await pinnedAnswers(page,op.pinned,target.value);
-            if(binding!==op || page!==op.page) return;
-            text=value;
+        if(op.pinned.choice) {
+            text=choiceAnswer(op.pinned.choice,text);
+            if(!text) throw Error("请填写题目中的单个有效选项");
         }
+        const pending=await pinnedAnswers(page,op.pinned,target.value);
+        if(binding!==op || page!==op.page) return;
+        if(text===op.pinned.text) text=pending.text;
         const count=await writeAnswers(pending,text,preferences.overwriteWebAnswers,english());
         if(binding!==op) return;
         binding=undefined;
         message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
         return true;
     }
-    async function region(kind,board) {
-        tray.hide();
-        let box;
-        try {box=await chooseArea(root,signal);}
-        finally {board.iframe.focus({preventScroll:true});}
-        const revision=await board.call("revision");
-        if(kind==="screen") {
-            section.style.visibility="hidden";
-            try {
-                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-                const png=await rpc("capture");
-                return {...await cropImage(png,box,{left:0,top:0,width:innerWidth,height:innerHeight}),revision};
-            } finally {section.style.visibility="";}
-        }
-        const frame=board.iframe.getBoundingClientRect();
-        const {png,geometry}=await board.call("snapshot");
-        return {...await cropImage(png,box,{left:frame.left+geometry.left,top:frame.top+geometry.top,width:geometry.width,height:geometry.height}),revision};
-    }
-    async function recognition(action,direct=false,kind,format) {
-        if(busy) return;
-        strip.hide();
-        if(action!=="preferred") formats.hidden=true;
-        review.close();
-        footer.hidden=formats.hidden;
+    let recognition;
+    async function capture(request) {
+        if(busy || !mode) return;
+        const board=active(), now=++operation;
+        const attempt=new AbortController();
+        recognition=attempt;
         busy=true;
-        const now=++operation, board=active();
-        const start=performance.now();
-        binding=undefined;
+        returnToInk();
         try {
-            const image=kind?await region(kind,board):await board.snapshot();
-            if(now!==operation) return;
-            message("正在识别…");
-            const request={...preferences};
-            if(format) {
-                request.outputFormat=format;
-                request.decimal=format==="calculatorDecimal";
+            const snapshot=await board.call("snapshot");
+            const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
+            await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
+                english:english(),target,signal:attempt.signal,valid,pin,close,report:message,
+                screenCapture:async signal=>{
+                    section.style.visibility="hidden";
+                    try {
+                        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                        signal.throwIfAborted();
+                        return await rpc("capture");
+                    } finally {section.style.visibility="";}
+                },
+                read:image=>{
+                    const frame=board.iframe.getBoundingClientRect();
+                    const box=snapshot.geometry;
+                    const scale=image.screen?image.bitmapWidth/innerWidth:image.bitmapWidth/box.width;
+                    const {x,y,width,height}=image.rect;
+                    const crop={left:x+(image.screen?0:(frame.left+box.left)*scale),
+                        top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale};
+                    return readInk({page,image:{...image,crop},mode,target:target.value,preferences});
+                },
+                fill:async card=>{
+                    if(!card.identity) throw Error(tr("请检查原题答案"));
+                    const op=await pinnedAnswers(page,card,target.value);
+                    if(!await valid()) throw Error(tr("笔迹或页面已变化，请重新识别"));
+                    const count=await writeAnswers(op,op.text,preferences.overwriteWebAnswers,english());
+                    if(now===operation) message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
+                    return true;
+                }});
+        } catch(error) {if(!attempt.signal.aborted) message(error.message);}
+        finally {
+            if(recognition===attempt) {
+                recognition=undefined;
+                busy=false;
+                if(now===operation && board===active()) board.iframe.focus({preventScroll:true});
             }
-            const data=await readInk({page,image,mode,action,target:target.value,preferences:request});
-            if(now!==operation || image.revision!==await board.call("revision")) throw Error("原稿已更新，请重新识别");
-            if(!direct && action!=="preferred" && action!=="calculate")
-                result(data.text,{...data,page,mode,revision:image.revision});
-            const summary=tr(data.warning) || (data.answers?(english()?"Fields ":"依次对应 ")+
-                data.answers.map(a=>a.id).join(english()?", ":"、"):tr("识别完成"));
-            message(summary+" · "+Math.round(performance.now()-start)+" ms");
-            if(direct && data.answers) {
-                binding={...data,page,mode,revision:image.revision};
-                await send(data.text);
-                returnToInk();
-            } else if(!direct && (action==="preferred" || action==="calculate") &&
-                (action==="calculate" || !preferences.exitAfterRecognition || data.review)) {
-                pin(data);
-                returnToInk();
-            } else if(action==="preferred" && !data.warning) {
-                try {
-                    await navigator.clipboard.writeText(data.text);
-                    if(now!==operation) return;
-                    if(preferences.exitAfterRecognition) close();
-                    else message("已复制识别结果");
-                } catch {
-                    pin(data);
-                    returnToInk();
-                    message("浏览器未允许自动复制，请在识别结果中点复制");
-                }
-            }
-        } finally {busy=false;}
+        }
     }
     function escape() {
         if(strip.hide()) return;
@@ -385,6 +340,7 @@ async function mount() {
         if(mode==="page" && passing && !event.buttons) tray.near(event.clientY<=32);
     },{signal,passive:true});
     function close() {
+        recognition?.abort();
         strip.hide();
         tray.hide();
         section.inert=false;
@@ -400,6 +356,7 @@ async function mount() {
     async function open(next,linking=false) {
         if(!validLanguage(language) && !await pick()) return;
         if(mode===next && !section.hidden && !linking) {active()?.show(true,false);permanent=false;pass(false);return;}
+        recognition?.abort();
         const request=++generation;
         operation++;
         const context=Promise.all([rpc("context"),rpc("status")]);
@@ -425,7 +382,7 @@ async function mount() {
         preferences=settings.preferences||{};
         review.reset();
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
-            message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>chooseFormat(),
+            message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>actions.start("recognize"),
             preferences:patch=>setPreferences(patch).catch(error=>message(error.message)),
             missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent=english()?`Recover ${n} objects`:"定位 "+n+" 个未匹配对象";},
         }));
@@ -444,7 +401,7 @@ async function mount() {
             if(generation!==request) return;
             section.inert=false;
             mode=next;page=info.page;
-            review.close();formats.hidden=footer.hidden=true;binding=undefined;permanent=passing=false;
+            review.close();footer.hidden=true;binding=undefined;permanent=passing=false;
             for(const item of boards.values()) item.show(item===board,false);
             pointer.hidden=next!=="page";
             side.hidden=next==="page";lost.hidden=true;
@@ -543,6 +500,7 @@ async function mount() {
     function dispose() {
         if(detached) return;
         detached=true;
+        recognition?.abort();
         clearInterval(heartbeat);clearInterval(tracking);
         chrome.storage?.onChanged?.removeListener(languageChanged);
         life.abort();observer.disconnect();resize.disconnect();views.reset();

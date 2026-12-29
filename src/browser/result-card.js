@@ -23,7 +23,10 @@ export async function recognitionCard(value, format, calculate, decimals, academ
     const ok=await applyRecognition(output,{...normalized,detectedType:input.detectedType,
         calculatorSupported:input.calculatorSupported},format==="calculatorDecimal"?decimals:undefined,calculate);
     const displayParts=output.displayParts;
-    return {text:output.latex,displayParts,parts:displayParts.map(part=>part.text),
+    // Keep the calculator input separate from the rendered MA LaTeX.
+    const calculationSource=ok && format.startsWith("calculator") && displayParts.length===1
+        ? normalized.calculatorParts?.[0] || normalized.formulas?.[0] || normalized.latex : undefined;
+    return {text:output.latex,displayParts,parts:displayParts.map(part=>part.text),calculationSource,
         warning:ok?undefined:output.message,review:!ok};
 }
 

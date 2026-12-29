@@ -306,19 +306,18 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
     border-width: 1px 0 0 1px;
     transform: translateX(-50%) rotate(45deg);
 }
-.inkFlyout .inkOption {
-    order: 1;
-    display: flex;
-    flex-basis: 100%;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    border-top: 1px solid #dbe6ed;
-    margin-top: 2px;
-    padding-top: 5px;
+.inkEdgeTray[data-edge=top] > .inkFlyout { overflow: visible; }
+.inkFlyout .inkPreferences {
+    position: absolute; left: -1px; right: -1px; top: calc(100% + 9px);
+    display: flex; gap: 3px; padding: 5px; justify-content: center; border: 1px solid #1e476428;
+    border-radius: 14px; background: white; box-shadow: 0 6px 20px #18334d1f;
 }
-.inkFlyout .inkOption input { width: 4.8em; box-sizing: border-box; }
-.inkFlyout .inkOption select { min-width: 0; max-width: 65%; }
+.inkPreferences::before { content: ""; position: absolute; inset: -11px 0 auto; height: 12px; }
+.inkPreferences::after {
+    content: ""; position: absolute; left: var(--ink-tip); top: -5px; width: 8px; height: 8px;
+    background: white; border: solid #1e476428; border-width: 1px 0 0 1px;
+    transform: translateX(-50%) rotate(45deg);
+}
 .inkEdgeTray .inkEditor:not([hidden]) {
     display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
     gap: 3px; width: 100%; min-width: 0;
@@ -348,5 +347,55 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
 }
 .inkEdgeTray[data-edge=top] button:not(.inkTool):hover:not(:disabled) { background: #edf6fc; }
 .inkEdgeTray[data-edge=top] button.primary:not(.inkTool) { color: #fff; background: #0861a0; }
-.inkCrop { position:fixed;inset:0;z-index:2147483647;pointer-events:auto;cursor:crosshair;touch-action:none;background:#17385c20; }
-.inkCrop i { position:absolute;outline:2px solid #126abd;background:#fff2;box-shadow:0 0 0 9999px #15263835; }
+.inkCapture[open] {
+    position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+    margin: 0; padding: max(10px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));
+    box-sizing: border-box; border: 0; border-radius: 0; pointer-events: auto;
+    display: grid; grid-template-rows: auto minmax(110px,1fr) auto; gap: 12px;
+    color-scheme: light; background: #eef3f8; color: #1c314d; overflow: auto;
+    font: 14px/1.4 system-ui,"Microsoft YaHei",sans-serif; overscroll-behavior: contain;
+}
+.inkCapture::backdrop { background: transparent; }
+.inkCapture.inkCapturing { visibility: hidden; }
+.inkCapture [hidden] { display: none !important; }
+.inkCapture .inkCaptureBar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+    gap: 6px 12px; color: inherit; font: inherit;
+}
+.inkCapture .inkCaptureBar strong { font-weight: 650; }
+.inkCapture .inkCaptureBar label { display: inline-flex; align-items: center; gap: 6px; color: inherit; font: inherit; }
+.inkCapture .inkCaptureBar :is(button,select,input[type=number]) {
+    margin: 0; padding: 5px 10px; box-sizing: border-box; min-height: 36px; min-width: 0; max-width: 100%;
+    border: 1px solid #c1cfdd; border-radius: 9px; color: #153450; background: white;
+    font: inherit; cursor: pointer; box-shadow: none; width: auto;
+}
+.inkCapture .inkCaptureBar input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: #1765ae; }
+.inkCapture .inkCaptureBar input[type=number] { width: 5em; cursor: text; }
+.inkCapture .inkCaptureBar button.primary { background: #1765ae; color: white; border-color: #1765ae; padding-inline: 22px; }
+.inkCapture .inkCaptureBar button:hover:enabled { border-color: #1765ae; background: #deecfa; color: #134d81; }
+.inkCapture .inkCaptureBar button:active:enabled { background: #c3def6; }
+.inkCapture .inkCaptureBar button:disabled { opacity: .62; cursor: default; }
+.inkCapture :focus-visible { outline: 2px solid #1765ae; outline-offset: 2px; }
+.inkCapture .inkCaptureBar output { position: static; color: #355474; background: transparent; font: inherit; }
+.inkCapture .inkCaptureBar output:empty { display: none; }
+.inkCapture .inkCaptureBar output.ac-error { color: #a72628; }
+.inkCapture[aria-busy] .inkCrop { cursor: progress; }
+.inkCaptureViewport { min-width: 0; min-height: 0; display: grid; place-items: center; container-type: size; }
+.inkCapture .inkCrop {
+    position: relative; overflow: hidden; width: fit-content; height: fit-content; max-width: 100%; max-height: 100%;
+    border-radius: 4px; background: white; box-shadow: 0 0 0 1px #15263816, 0 5px 18px #17385c1a;
+    touch-action: none; user-select: none; line-height: 0;
+}
+.inkCapture[data-scope=region] .inkCrop { cursor: crosshair; }
+.inkCapture .inkCrop img {
+    display: block; width: auto; height: auto; max-width: 100cqw; max-height: 100cqh;
+    pointer-events: none; object-fit: contain; margin: 0;
+}
+.inkCapture .inkCrop i {
+    position: absolute; pointer-events: none; outline: 2px solid #126abd; background: #fff1;
+    box-shadow: 0 0 0 9999px #15263835;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .inkCapture .inkCrop { animation: inkFrameIn 150ms ease-out; }
+    @keyframes inkFrameIn { from { transform: scale(1.035); } to { transform: none; } }
+}

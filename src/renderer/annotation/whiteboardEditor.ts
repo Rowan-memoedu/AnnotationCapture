@@ -145,7 +145,6 @@ function changed() {
 }
 let selectionActions:
     | {
-          submit: boolean;
           calculate: boolean;
           copy?: boolean;
           busy: boolean;
@@ -367,12 +366,6 @@ function choose(mode: Tool) {
 const actionGroup = document.createElement("div");
 actionGroup.className = "whiteboardSelectionActions";
 actionGroup.hidden = true;
-const actionSubmit = button(
-    "提交",
-    "Submit",
-    () => requestSelectionAction("submit"),
-    actionGroup,
-);
 const actionCalculate = button(
     "计算",
     "Calculate",
@@ -390,7 +383,7 @@ actionMessage.setAttribute("role", "status");
 actionGroup.append(actionMessage);
 tools.append(actionGroup);
 
-function requestSelectionAction(action: "submit" | "calculate" | "copy") {
+function requestSelectionAction(action: "calculate" | "copy") {
     if (selected.size && selectionActions?.[action] && !selectionActions.busy) {
         selectionPort?.postMessage({
             selectionAction: { action, id: selectionId },
@@ -402,8 +395,6 @@ function refreshSelectionActions() {
     actionGroup.hidden = !overlay || !selectionActions || !selected.size;
     actionCopy.hidden = !selectionActions?.copy;
     actionCopy.disabled = locked || !!selectionActions?.busy;
-    actionSubmit.disabled =
-        locked || !selectionActions?.submit || selectionActions.busy;
     actionCalculate.disabled =
         locked || !selectionActions?.calculate || selectionActions.busy;
     actionMessage.textContent =
@@ -1752,7 +1743,6 @@ function installEdges(port: MessagePort, self: boolean) {
     toolIcon(clearButton, "clear");
     toolIcon(holdButton, "shapes");
     toolIcon(scribbleButton, "free_select");
-    toolIcon(actionSubmit, "ai_check");
     toolIcon(actionCalculate, "formula");
     toolIcon(actionCopy, "copy");
     for (const shape of [

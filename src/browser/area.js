@@ -1,3 +1,6 @@
+import {selectedRect} from "../../lib/annotation";
+import {decimalPlaces,recognitionFormats} from "./tool-strip";
+
 export async function asPng(blob) {
     if(typeof blob==="string") return blob;
     return new Promise((resolve,reject)=>{
@@ -7,51 +10,237 @@ export async function asPng(blob) {
         reader.readAsDataURL(blob);
     });
 }
-export async function chooseArea(container,signal) {
-    const box=document.createElement("div"),rect=document.createElement("i");
-    box.className="inkCrop";
-    box.tabIndex=0;
-    box.append(rect);
-    container.append(box);
-    box.focus({preventScroll:true});
-    let cancel;
-    try {
-        return await new Promise((resolve,reject)=>{
-            cancel=()=>reject(Error("已取消框选"));
-            signal.addEventListener("abort",cancel,{once:true});
-            box.onkeydown=e=>{if(e.key==="Escape") {e.preventDefault();e.stopPropagation();cancel();}};
-            let x,y;
-            box.onpointerdown=e=>{
-                x=e.clientX;y=e.clientY;
-                box.setPointerCapture(e.pointerId);
-            };
-            box.onpointermove=e=>{
-                if(x===undefined) return;
-                Object.assign(rect.style,{left:Math.min(x,e.clientX)+"px",top:Math.min(y,e.clientY)+"px",
-                    width:Math.abs(e.clientX-x)+"px",height:Math.abs(e.clientY-y)+"px"});
-            };
-            box.onpointerup=e=>{
-                box.onpointermove(e);
-                const area=rect.getBoundingClientRect();
-                if(area.width<5 || area.height<5) cancel();
-                else resolve(area);
-            };
-            box.onpointercancel=cancel;
-        });
-    } finally {signal.removeEventListener("abort",cancel);box.remove();}
-}
-export async function cropImage(source,area,bounds) {
+
+async function decode(source) {
     const image=new Image();
     image.src=await asPng(source);
     await image.decode();
-    const sx=image.width/bounds.width,sy=image.height/bounds.height;
-    if(![sx,sy].every(n=>Number.isFinite(n)&&n>0) || area.width*area.height*sx*sy>16777216) throw Error("请缩小选区");
+    return image;
+}
+
+// As in desktop selectFormula, gestures are mapped to the original bitmap.
+// Neither preview scaling nor the selection outline changes the OCR image.
+function crop(image,rect,screen,local) {
+    const {x,y,width,height}=rect;
+    if(width*height>16777216) throw Error(local("请缩小选区","Select a smaller area"));
     const canvas=document.createElement("canvas");
-    canvas.width=Math.round(area.width*sx);canvas.height=Math.round(area.height*sy);
+    canvas.width=width; canvas.height=height;
     const ctx=canvas.getContext("2d");
     ctx.fillStyle="white";
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(image,(bounds.left-area.left)*sx,(bounds.top-area.top)*sy);
-    const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("无法读取选区"))));
-    return {png,crop:{left:area.left*sx,top:area.top*sy,width:canvas.width,height:canvas.height,scale:sx}};
+    ctx.fillRect(0,0,width,height);
+    ctx.drawImage(image,-x,-y);
+    if(!screen) {
+        const rgba=ctx.getImageData(0,0,width,height).data;
+        let i=0;
+        while(i<rgba.length && rgba[i]>248 && rgba[i+1]>248 && rgba[i+2]>248) i+=4;
+        if(i===rgba.length) throw Error(local("选区没有批注笔迹，请重新框选","No ink here. Select your writing."));
+    }
+    return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):
+        reject(Error(local("无法读取选区","Could not capture this area")))));
+}
+
+export async function captureRecognition({container,signal,snapshot,scope,format,intent,preferences,save,
+    target,english,screenCapture,canCalculate=true,canCas=canCalculate}) {
+    const local=(zh,en)=>english?en:zh;
+    const full=scope==="full";
+    const title=full?local("全屏识别","Full-screen recognition"):local("区域识别","Region recognition");
+    const ink=await decode(snapshot.png);
+    signal.throwIfAborted();
+    const dialog=document.createElement("dialog");
+    dialog.className="inkCapture";
+    dialog.dataset.scope=scope;
+    dialog.setAttribute("aria-label",title);
+    dialog.lang=english?"en":"zh-CN";
+    function add(parent,tag,text) {
+        const el=document.createElement(tag);
+        if(text) el.textContent=text;
+        parent.append(el);
+        return el;
+    }
+    const top=add(dialog,"div");
+    top.className="inkCaptureBar";
+    add(top,"strong",title);
+    const select=recognitionFormats(top,{preferences,save,english,canCalculate,canCas,initial:format});
+    const precision=add(top,"label",local("小数位数","Decimal places"));
+    const places=add(precision,"input");
+    places.type="number"; places.min="0"; places.max="14"; places.required=true;
+    places.value=String(decimalPlaces(preferences));
+    let digits=Number(places.value);
+    const update=()=>{precision.hidden=select.value!=="calculatorDecimal";};
+    select.addEventListener("change",update);
+    update();
+    if(target?.length>2) top.append(target);
+    const back=add(top,"button",local("返回批注","Back to annotation"));
+    back.type="button";
+    const viewport=add(dialog,"div");
+    viewport.className="inkCaptureViewport";
+    const surface=add(viewport,"div");
+    surface.className="inkCrop";
+    const rect=add(surface,"i");
+    rect.hidden=true;
+    const bottom=add(dialog,"div");
+    bottom.className="inkCaptureBar";
+    const hint=add(bottom,"output");
+    hint.setAttribute("role","status");
+    const instruction=full?local("确认后识别整张白板","Confirm to read the whole board"):
+        local("拖动框选，松开后识别","Drag to select, release to recognize");
+    const report=(text=instruction)=>{hint.textContent=text;hint.classList.toggle("ac-error",text!==instruction);};
+    report();
+    const exit=add(add(bottom,"label"),"input");
+    exit.type="checkbox";
+    exit.checked=!!preferences.exitAfterRecognition;
+    exit.after(local("识别后自动退出","Exit after recognition"));
+    const start=full?add(bottom,"button",intent==="submit"?local("提交","Submit"):local("识别","Recognize")):null;
+    if(start) {start.type="button";start.className="primary";}
+    let source,origin,screen=false,working=false;
+    function reset() { origin=undefined;rect.hidden=true; }
+    function preview(image) {
+        source=image;
+        screen=image!==ink;
+        image.alt=screen?local("当前页面","Current tab"):local("当前白板","Current board");
+        image.draggable=false;
+        surface.replaceChildren(image,rect);
+        reset();
+        report();
+    }
+    preview(ink);
+    const previous=container.getRootNode().activeElement;
+    let cancel;
+    try {
+        container.append(dialog);
+        dialog.showModal();
+        select.focus({preventScroll:true});
+        return await new Promise(resolve=>{
+            cancel=()=>resolve(null);
+            signal.addEventListener("abort",cancel,{once:true});
+            dialog.oncancel=e=>{e.preventDefault();cancel();};
+            back.onclick=cancel;
+            const saves=new Set();
+            function persist(input,patch,restore) {
+                input.disabled=true;
+                const task=Promise.resolve().then(()=>save(patch)).catch(error=>{
+                    restore();report(error.message);return false;
+                }).finally(()=>{input.disabled=false;saves.delete(task);});
+                saves.add(task);
+            }
+            exit.onchange=()=>persist(exit,{exitAfterRecognition:exit.checked},()=>{exit.checked=!exit.checked;});
+            places.onchange=()=>{
+                if(!places.validity.valid) {
+                    places.value=String(digits);
+                    return report(local("小数位数应在 0–14 之间","Choose 0–14 decimal places"));
+                }
+                const before=digits;
+                digits=places.valueAsNumber;
+                persist(places,{calculatorDecimalPlaces:digits},()=>{digits=before;places.value=String(before);});
+            };
+            // Capturing a tab is explicit and scoped to a crop. It changes
+            // the source of this preview, never the selection workflow.
+            if(!full && screenCapture) {
+                const toggle=add(bottom,"button",local("选择网页内容","Use tab content"));
+                toggle.type="button";
+                toggle.setAttribute("aria-pressed","false");
+                toggle.onclick=async()=>{
+                    if(working) return;
+                    working=true;
+                    toggle.disabled=true;
+                    dialog.classList.add("inkCapturing");
+                    try {
+                        const next=screen?ink:await decode(await screenCapture(signal));
+                        if(signal.aborted || !dialog.open) return;
+                        preview(next);
+                        toggle.setAttribute("aria-pressed",String(screen));
+                        toggle.textContent=screen?local("返回白板","Use board"):local("选择网页内容","Use tab content");
+                    } catch(error) {report(error.message);}
+                    finally {dialog.classList.remove("inkCapturing");working=false;toggle.disabled=false;}
+                };
+            }
+            async function finish(bounds) {
+                if(working || !dialog.open) return;
+                places.blur();
+                working=true;
+                dialog.setAttribute("aria-busy","true");
+                const request={format:select.value,decimalPlaces:digits,exit:exit.checked};
+                try {
+                    if((await Promise.all(saves)).includes(false)) return;
+                    const png=await crop(source,bounds,screen,local);
+                    if(!signal.aborted && dialog.open) resolve({...request,png,rect:bounds,screen,bitmapWidth:source.naturalWidth});
+                } catch(error) {report(error.message);}
+                finally {working=false;dialog.removeAttribute("aria-busy");reset();}
+            }
+            const whole=()=>finish({x:0,y:0,width:source.naturalWidth,height:source.naturalHeight});
+            if(start) start.onclick=whole;
+            dialog.onkeydown=e=>{
+                if(e.isComposing) return;
+                if(e.key==="Escape") {e.preventDefault();e.stopPropagation();cancel();}
+                else if(full && e.key==="Enter" && e.target===dialog) {e.preventDefault();void whole();}
+            };
+            if(full) return;
+            function point(e) {
+                const box=source.getBoundingClientRect();
+                return {x:(e.clientX-box.left)*source.naturalWidth/box.width,
+                    y:(e.clientY-box.top)*source.naturalHeight/box.height};
+            }
+            const bounds=e=>selectedRect(origin,point(e),source.naturalWidth,source.naturalHeight);
+            surface.onpointerdown=e=>{
+                if(working || origin || e.button!==0 || !e.isPrimary) return;
+                origin={...point(e),id:e.pointerId};
+                surface.setPointerCapture(e.pointerId);
+                report();
+            };
+            surface.onpointermove=e=>{
+                if(e.pointerId!==origin?.id) return;
+                const b=bounds(e);
+                rect.hidden=false;
+                Object.assign(rect.style,{left:100*b.x/source.naturalWidth+"%",top:100*b.y/source.naturalHeight+"%",
+                    width:100*b.width/source.naturalWidth+"%",height:100*b.height/source.naturalHeight+"%"});
+            };
+            surface.onpointerup=e=>{
+                if(e.pointerId!==origin?.id) return;
+                const b=bounds(e);
+                reset();
+                if(b.width>=2 && b.height>=2) void finish(b);
+            };
+            surface.onpointercancel=surface.onlostpointercapture=e=>{if(e.pointerId===origin?.id) reset();};
+        });
+    } finally {
+        signal.removeEventListener("abort",cancel);
+        dialog.close();
+        dialog.remove();
+        if(previous?.isConnected) previous.focus({preventScroll:true});
+    }
+}
+
+// Intention is never passed to OCR. Only a validated, complete card can
+// opt into the additional write, without a second recognition or grading.
+export async function recognizeCapture({read,valid,pin,fill,close,report,...options}) {
+    const {english,signal}=options;
+    const current=async()=>{
+        if(signal.aborted) return false;
+        if(!await valid()) throw Error(english?"The ink or page changed. Recognize again.":"笔迹或页面已变化，请重新识别");
+        return !signal.aborted;
+    };
+    if(!await current()) return;
+    const selection=await captureRecognition(options);
+    if(!selection || !await current()) return;
+    report(english?"Recognizing…":"正在识别…");
+    const card=await read(selection);
+    if(!await current()) return;
+    report(card.warning || (english?"Recognition complete":"识别完成"));
+    if(!selection.exit || card.review) pin(card);
+    if(card.review) return;
+    if(options.intent==="submit") {
+        let written=false;
+        try {written=await fill(card);}
+        finally {if(!written && selection.exit && !signal.aborted) pin(card);}
+        if(!written || !await current()) return;
+    }
+    if(selection.exit) {
+        try {await navigator.clipboard.writeText(card.text);}
+        catch {
+            pin(card);
+            report(english?"Use Copy on the result card.":"浏览器未允许自动复制，请在识别结果中点复制");
+            return;
+        }
+        if(await current()) close();
+    }
 }

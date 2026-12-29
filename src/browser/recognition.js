@@ -1,29 +1,26 @@
 import {selectWebAnswerFields,positionedWebAnswerField,formatWebAnswers,calculateWebAnswers,resolveCaptureResultAnswers} from "../main/webAnswerFormats";
 import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
 import {recognitionCard, recognitionRequest} from "./result-card";
-import {decimalPlaces} from "./tool-strip";
 import {rpc} from "./editor";
 
 import {asPng} from "./area";
-export {asPng,chooseArea,cropImage} from "./area";
 export async function calculate(expression,decimalPlaces,cas=true) {
     const result=await calculateWhiteboardResult(expression,cas,decimalPlaces,true);
     return result.text;
 }
-export async function readInk({page,image,mode,action,target,preferences}) {
-    const fill=action==="fill" || action==="computeFill";
-    const begin=await rpc("begin",{page,fill,offerFill:!fill});
-    const {ticket,context,fieldBoxes}=begin;
+export async function readInk({page,image,mode,target,preferences}) {
+    const {format,decimalPlaces}=image;
+    // Bind the current multi-blank or dropdown controls once for either button.
+    const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
+    const begin=await rpc("begin",{page,offerFill:true,mapFields});
+    const {ticket,context,fieldBoxes,mapped}=begin;
     const png=await asPng(image.png);
-    if (!fill) {
-        const format=action==="calculate"?(preferences.cas===false?"calculator":"calculatorCas"):
-            preferences.outputFormat || "latex";
+    if(!mapped) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
-        const value=action==="calculate" && image.expression ? {latex:image.expression} :
-            await rpc("read",{ticket,png,options});
+        const value=await rpc("read",{ticket,png,options});
         if(!value.latex) throw Error("未识别到可用的公式");
         const card=await recognitionCard(value,format,calculateWhiteboardResult,
-            decimalPlaces(preferences),preferences.academyStudy===true);
+            decimalPlaces,preferences.academyStudy===true);
         if(!card.review && context?.fields.length && context.fields.every(f=>["latex","text"].includes(f.format)))
             card.identity=begin.identity;
         if(!card.review && context?.fields.length===1 && context.fields[0].format==="choice" && card.displayParts.length===1) {
@@ -55,10 +52,10 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     }
     if(preferred && !context.fields.some(f=>f.id===preferred)) throw Error("请重新选择答题框");
     const selection=selectWebAnswerFields(spec,guides,preferred);
-    const includeCalculation=action==="computeFill";
+    const includeCalculation=format!=="latex";
     const options={targetIds:selection.context.targetIds,fieldBoxes:selection.guides,includeCalculation,
         layout:selection.context.question.slice(context.question.length)};
-    if(includeCalculation && preferences.decimal) options.decimalPlaces=decimalPlaces(preferences);
+    if(format==="calculatorDecimal") options.decimalPlaces=decimalPlaces;
     const data=await rpc("read",{ticket,png,options});
     if(data.status!=="ready" || !data.answers?.length) throw Error(data.message || "请选中独立答案或指定答题框");
     const fields=new Map(context.fields.map(field=>[field.id,field]));
@@ -71,7 +68,8 @@ export async function readInk({page,image,mode,action,target,preferences}) {
     const answers=includeCalculation ? await calculateWebAnswers(spec,data.answers,options.decimalPlaces) :
         formatWebAnswers(spec,data.answers);
     const displayParts=answers.map(({id,value:text})=>context.fields.find(field=>field.id===id)?.format==="latex"?{text,latex:text}:{text});
-    return {ticket,answers,identity:begin.identity,displayParts,text:answers.map(a=>a.value).join("\n")};
+    const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
+    return {ticket,answers,identity:begin.identity,displayParts,calculationSource,text:answers.map(a=>a.value).join("\n")};
 }
 export function choiceAnswer(field,text) {
     const value=text.trim();
