@@ -18,11 +18,11 @@
              * states: default · hover · focus · active · disabled · loading · error · success */
             :host {
                 --color-accent: #096bb7;
-                position: fixed;
-                right: 0;
-                top: 50%;
+                position: fixed !important;
+                right: 0 !important;
+                top: 50% !important;
                 transform: translateY(-50%);
-                z-index: 2147483647;
+                z-index: 2147483647 !important;
                 display: flex;
                 align-items: center;
                 gap: 6px;
@@ -76,24 +76,16 @@
                 box-shadow: 0 3px 12px #10355026;
             }
             #board span { width: 22px; height: 22px; mask: center / contain no-repeat; background: currentColor; }
-            :host([data-tools]:is(:hover,:focus-within)) button:not([hidden]) + #board,
-            :host([data-tools]) output:not([hidden]) ~ button:not([hidden]) + #board {
+            :host([data-tools]) button:not([hidden]) + #board {
                 border-radius: 0;
                 border-left: 1px solid #ffffff42;
             }
-            :host([data-tools]:not(:hover,:focus-within)) output[hidden] + button:not(:focus-visible) {
-                position: absolute;
-                right: 0;
-                opacity: 0;
-                pointer-events: none;
+            :host([data-tools]) button:not([hidden]) { opacity: 1; pointer-events: auto; }
+            :host([data-tools]) button[hidden] { display: none !important; }
+            :host([data-drawing]) { gap: 0; }
+            @media (max-width: 759px) {
+                :host([data-drawing]) { top: 25% !important; }
             }
-            :host([data-tools][data-drawing]:not(:hover,:focus-within)) output[hidden] ~ #board {
-                opacity: .55;
-                width: 10px;
-                height: 40px;
-                padding: 0;
-            }
-            :host([data-drawing]:not(:hover,:focus-within)) output[hidden] ~ #board span { visibility: hidden; }
         </style>
         <output id="today" hidden aria-live="polite"></output>
         <button type="button" aria-label="Today's XP" title="Today's XP"
@@ -269,7 +261,7 @@
         button.setAttribute("aria-label", "Return to last Topic");
         button.title = "Return to last Topic";
         button.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" style="display:block;margin:auto" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h12a6 6 0 0 1 6 6v3" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg>';
-        if (!host.isConnected) document.body.append(host);
+        if (!host.isConnected) document.documentElement.append(host);
         syncDock();
     }
 
@@ -291,7 +283,7 @@
         if (study.test(location.pathname)) {
             button.hidden = false;
             button.setAttribute("aria-controls", "today");
-            document.body.append(host);
+            document.documentElement.append(host);
             if (shareCache) void chrome.storage.local.get(cacheKey).then(values => {
                 if (version === revision && values[cacheKey]) acceptCache(values[cacheKey]);
             }).catch(() => {});

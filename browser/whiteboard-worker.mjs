@@ -44,7 +44,12 @@ async function question(sender,identityOnly=false) {
 }
 async function context(sender) {
     const identity = siteAdapter(sender.url)?await question(sender,true):{};
+    if(identity.error) throw Error(identity.error);
     const {submitted,root,...stable}=identity;
+    // An unresolved activity must not create a durable URL-only journal that
+    // can be reopened on a different question after reloading the task.
+    const transient = /^\/tasks\/\d+\//.test(new URL(sender.url).pathname) && !stable.step;
+    if(transient) stable.document=sender.documentId;
     const account=await current();
     const key=id=>fingerprint([documentAddress(sender.url),stable,id,sender.tab.incognito]);
     const page=await key(account?.accountId);
