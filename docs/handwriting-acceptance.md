@@ -44,3 +44,19 @@ node scripts/handwriting-strokes-acceptance.cjs
 ```
 
 沿用现有 `PLAYWRIGHT_MODULE`、`ANNOTATION_ARTIFACTS`、`ANNOTATION_TEST_BROWSER`、`ANNOTATION_EVIDENCE` 环境配置。验收启动独立 Chromium，使用原创本地合成页面和实际白板画布，禁用原生主机，不进入真实学习网站。验证生成的确定性、不同种子的变化、几何范围、鼠标笔画命令、全界面及分栏实际画布像素，可选保存合成截图。识别准确率和等价填入仍由识别服务及题型专项回归独立验收。
+
+需要独立 OCR 图像样本时，准备 UTF-8 JSON 样本清单，其中每项包含名称、内容、种子与样式。例如：
+
+```json
+[
+  {"name":"fraction","text":"\\frac{6}{8}","seed":9,"style":"natural"},
+  {"name":"decimal","text":"0.75","seed":33,"style":"rough"},
+  {"name":"two-possibilities","text":"x+1\nx+2","seed":12,"style":"natural"}
+]
+```
+
+```sh
+node scripts/handwriting-strokes-acceptance.cjs --corpus samples-input.json --output /absolute/path/to/new-fixtures
+```
+
+脚本为每个样本打开独立合成文档，以真实鼠标绘制并回读画布，导出仅含笔迹、白色背景的独立裁剪 PNG 和 `samples.json`。输出目录中若已存在相应文件会明确停止。样本清单用于本地预期结果核对，识别服务只接收所需的图像和正常题型上下文。

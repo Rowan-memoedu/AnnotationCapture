@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { parseArgs } = require('node:util');
 const { openTestBoard } = require('./acceptance-whiteboard.cjs');
 const { generateHandwriting, drawHandwriting, agentBrowserBatch } = require('./handwriting-strokes.cjs');
 
@@ -57,12 +58,64 @@ async function actualInk(board, handwriting) {
     }, { rect, limits: handwriting.bounds });
 }
 
+// Export the real pointer-drawn canvas, cropped around ink on an opaque white
+// background. The temporary image canvas never modifies the board itself.
+async function inkPng(board) {
+    const result = await board.evaluate(canvas => {
+        const { width, height } = canvas;
+        const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+        let left = width, top = height, right = -1, bottom = -1;
+        for (let offset = 0; offset < data.length; offset += 4) {
+            if (data[offset] <= data[offset + 1] + 45 || data[offset + 3] <= 60) continue;
+            const x = (offset / 4) % width, y = Math.floor(offset / 4 / width);
+            left = Math.min(left, x); right = Math.max(right, x);
+            top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+        if (right < left || bottom < top) throw Error('No drawn ink to export');
+        const pad = 12;
+        left = Math.max(0, left - pad); top = Math.max(0, top - pad);
+        right = Math.min(width - 1, right + pad); bottom = Math.min(height - 1, bottom + pad);
+        const crop = canvas.ownerDocument.createElement('canvas');
+        crop.width = right - left + 1; crop.height = bottom - top + 1;
+        const ctx = crop.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, crop.width, crop.height);
+        ctx.drawImage(canvas, left, top, crop.width, crop.height, 0, 0, crop.width, crop.height);
+        return crop.toDataURL('image/png');
+    });
+    return Buffer.from(result.slice('data:image/png;base64,'.length), 'base64');
+}
+
+function loadCorpus(file) {
+    const samples = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(Array.isArray(samples) && samples.length > 0, 'Corpus array is required');
+    const names = new Set();
+    for (const sample of samples) {
+        assert.match(sample.name, /^[a-z0-9][a-z0-9-]{0,59}$/);
+        assert.ok(!names.has(sample.name), 'Duplicate corpus sample');
+        names.add(sample.name);
+        assert.equal(typeof sample.text, 'string');
+        assert.ok(Number.isSafeInteger(sample.seed));
+        assert.ok(['clear', 'natural', 'rough'].includes(sample.style));
+        // Validate all expressions before launching the browser.
+        generateHandwriting(sample.text, { ...sample, box: { x: 0, y: 0, width: 360, height: 200 } });
+    }
+    return samples;
+}
+
 async function main() {
+    const { values } = parseArgs({ options: { corpus: { type: 'string' }, output: { type: 'string' } } });
+    assert.equal(Boolean(values.corpus), Boolean(values.output), 'Use --corpus and --output together');
+    const corpus = values.corpus ? loadCorpus(values.corpus) : null;
+    if (corpus) {
+        fs.mkdirSync(values.output, { recursive: true });
+        for (const file of ['samples.json', ...corpus.map(sample => `${sample.name}.png`)])
+            assert.ok(!fs.existsSync(path.join(values.output, file)), `Output already exists: ${file}`);
+    }
     verifyGeneration();
     const { browser, dispose } = await openTestBoard({ width: 1200, height: 800 }, { fixtureHosts: ['http://example.test/*'] });
     try {
         // No real learning site or learner identity is accessed by this fixture.
-        await browser.route('http://**/*', route => [fixtureUrl, `${fixtureUrl}?paper`].includes(route.request().url())
+        await browser.route('http://**/*', route => route.request().url().split('?')[0] === fixtureUrl
             ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><h1>Original handwriting fixture</h1><p>Independent expressions for acceptance.</p></main>' })
             : route.abort());
         await browser.route('https://**/*', route => route.abort());
@@ -103,6 +156,23 @@ async function main() {
             const pixels = await actualInk(board, data);
             assert.ok(pixels > 35, `Real ink in ${sample.name}, got ${pixels} pixels`);
             console.log(`${sample.name}: ${data.strokes.length} strokes, ${pixels} ink pixels`);
+        }
+
+        if (corpus) {
+            for (const [index, sample] of corpus.entries()) {
+                // One fresh document and canvas for every independent OCR input.
+                await page.goto(`${fixtureUrl}?sample=${index}`);
+                const board = await open('page');
+                const area = await board.boundingBox();
+                assert.equal(await actualInk(board, { bounds: { left: area.x, top: area.y,
+                    right: area.x + area.width, bottom: area.y + area.height } }), 0, 'Independent corpus board must start empty');
+                await drawSample(board, sample, { x: area.x + 80, y: area.y + 125, width: 360, height: 205 });
+                fs.writeFileSync(path.join(values.output, `${sample.name}.png`), await inkPng(board), { flag: 'wx' });
+            }
+            const manifest = corpus.map(({ name, text, style, seed }) => ({ file: `${name}.png`, text, style, seed }));
+            fs.writeFileSync(path.join(values.output, 'samples.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+            console.log(`Exported ${corpus.length} independent pure-ink fixtures.`);
+            return;
         }
 
         const overlay = await open('page');
