@@ -240,7 +240,8 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
         timer=setTimeout(()=>showPreview(editor.value?[editedPart(editor.value)]:[]),190);
     };
     async function evaluate(places) {
-        const source=editor.value.trim();
+        const source=editor.value===binding?.text && binding.calculationSource
+            ? binding.calculationSource : editor.value.trim();
         const now=++epoch;
         const output=await calculate(source,places);
         if(now!==epoch || panel.hidden) return;

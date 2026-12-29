@@ -68,7 +68,8 @@ export async function readInk({page,image,mode,target,preferences}) {
     const answers=includeCalculation ? await calculateWebAnswers(spec,data.answers,options.decimalPlaces) :
         formatWebAnswers(spec,data.answers);
     const displayParts=answers.map(({id,value:text})=>context.fields.find(field=>field.id===id)?.format==="latex"?{text,latex:text}:{text});
-    return {ticket,answers,identity:begin.identity,displayParts,text:answers.map(a=>a.value).join("\n")};
+    const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
+    return {ticket,answers,identity:begin.identity,displayParts,calculationSource,text:answers.map(a=>a.value).join("\n")};
 }
 export function choiceAnswer(field,text) {
     const value=text.trim();
