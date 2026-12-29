@@ -21,24 +21,33 @@ async function decode(source) {
 
 // As in desktop selectFormula, gestures are mapped to the original bitmap.
 // Neither preview scaling nor the selection outline changes the OCR image.
-function crop(image,rect,screen,local,page) {
+async function crop(image,rect,screen,local,page) {
     const {x,y,width,height}=rect;
-    if(width*height>16777216) throw Error(local("请缩小选区","Select a smaller area"));
+    // Apply the website's four-megapixel and base64 limits to the selected
+    // pixels only. Preserve original coordinates for multi-field targeting.
     const canvas=document.createElement("canvas");
-    canvas.width=width; canvas.height=height;
-    const ctx=canvas.getContext("2d");
-    ctx.fillStyle="white";
-    ctx.fillRect(0,0,width,height);
-    if(screen) page.draw(ctx,screen,x,y);
-    else {
-        ctx.drawImage(image,-x,-y);
-        const rgba=ctx.getImageData(0,0,width,height).data;
-        let i=0;
-        while(i<rgba.length && rgba[i]>248 && rgba[i+1]>248 && rgba[i+2]>248) i+=4;
-        if(i===rgba.length) throw Error(local("选区没有批注笔迹，请重新框选","No ink here. Select your writing."));
+    let ratio=Math.min(1,Math.sqrt(4_000_000/(width*height)));
+    for(let attempt=0;attempt<6;attempt++) {
+        canvas.width=Math.max(1,Math.floor(width*ratio));
+        canvas.height=Math.max(1,Math.floor(height*ratio));
+        const ctx=canvas.getContext("2d");
+        ctx.fillStyle="white";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.scale(canvas.width/width,canvas.height/height);
+        if(screen) page.draw(ctx,screen,x,y);
+        else {
+            ctx.drawImage(image,-x,-y);
+            const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+            let i=0;
+            while(i<rgba.length && rgba[i]>248 && rgba[i+1]>248 && rgba[i+2]>248) i+=4;
+            if(i===rgba.length) throw Error(local("选区没有批注笔迹，请重新框选","No ink here. Select your writing."));
+        }
+        const png=await new Promise(resolve=>canvas.toBlob(resolve));
+        if(!png) throw Error(local("无法读取选区","Could not capture this area"));
+        if(png.size<=3_000_000) return png;
+        ratio*=Math.min(.85,Math.sqrt(2_900_000/png.size));
     }
-    return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):
-        reject(Error(local("无法读取选区","Could not capture this area")))));
+    throw Error(local("请缩小选区","Select a smaller area"));
 }
 
 export async function captureRecognition({container,layer=container,frame,signal,snapshot,scope,format,intent,preferences,save,
