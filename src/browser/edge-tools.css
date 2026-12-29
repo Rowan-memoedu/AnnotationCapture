@@ -357,6 +357,13 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
 }
 .inkCapture::backdrop { background: transparent; }
 .inkCapture.inkCapturing { visibility: hidden; }
+.inkCapture[data-live] { background: transparent; }
+.inkCapture .inkCaptureBar { position:relative; z-index:1; }
+.inkCapture .inkCaptureBar [data-capture-toggle] { min-width: 6.3em; }
+.inkCapture .inkCaptureBar [data-capture-toggle=include] { min-width: 8.5em; }
+.inkCapture:has(.inkCrop[data-page=included]) [data-capture-toggle=include] {
+    background:#e7f2ff; border-color:#6c9cc8; color:#155696;
+}
 .inkCapture [hidden] { display: none !important; }
 .inkCapture .inkCaptureBar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
@@ -391,6 +398,12 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
     display: block; width: auto; height: auto; max-width: 100cqw; max-height: 100cqh;
     pointer-events: none; object-fit: contain; margin: 0;
 }
+.inkCapture .inkCrop[data-page] {
+    box-shadow: 0 0 0 1px #15263816, 0 5px 18px #17385c1a, 0 0 0 100vmax #eef3f8;
+    background: transparent; animation: none;
+}
+.inkCapture .inkCrop[data-page] img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
+.inkCapture .inkCrop[data-page] .inkPage { inset: 0; width: 100%; height: 100%; }
 .inkCapture .inkCrop i {
     position: absolute; pointer-events: none; outline: 2px solid #126abd; background: #fff1;
     box-shadow: 0 0 0 9999px #15263835;

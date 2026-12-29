@@ -4,6 +4,7 @@ import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
 import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,resultRack} from "./tool-strip";
 import {recognizeCapture} from "./area";
+import {captureTab} from "./capture-page";
 import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
@@ -286,17 +287,18 @@ async function mount() {
         busy=true;
         returnToInk();
         try {
-            const snapshot=await board.call("snapshot");
+            const snapshot=await board.call("snapshot",{transparent:true});
             const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
             await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
                 english:english(),target,signal:attempt.signal,valid,pin,close,report:message,
-                screenCapture:async signal=>{
-                    section.style.visibility="hidden";
-                    try {
-                        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                frame:board.iframe,layer:section,
+                screenCapture:async (signal,local)=>{
+                    try { return await rpc("capture"); }
+                    catch(error) {
                         signal.throwIfAborted();
-                        return await rpc("capture");
-                    } finally {section.style.visibility="";}
+                        if(!/activeTab|all_urls|permission/i.test(error.message)) throw error;
+                        return captureTab(signal,local);
+                    }
                 },
                 read:image=>{
                     const frame=board.iframe.getBoundingClientRect();
