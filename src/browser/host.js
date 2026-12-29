@@ -495,8 +495,7 @@ async function mount() {
     };
     const observer=new MutationObserver(records=>{
         const contentChanged=records.some(record=>record.type!=="attributes");
-        const completion=document.getElementById("finalScreen");
-        if(contentChanged || (completion && records.some(record=>record.target.contains(completion)))) views.refresh();
+        views.refresh(records);
         if(contentChanged) position();
     });
     observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,

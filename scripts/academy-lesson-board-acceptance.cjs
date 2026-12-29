@@ -267,9 +267,51 @@ setQuestion(93);
             await page.evaluate(()=>scrollTo(0,0));
         }
         assert.equal(await page.evaluate(()=>window.continues),3);
+        // The current Review bundle renders completion into a generated,
+        // absolutely positioned child of the full-width course shell.
+        await page.evaluate(()=>{
+            document.getElementById('finalScreen').remove();
+            const wrap=document.getElementById('wrap');
+            wrap.hidden=false;
+            wrap.style.cssText='width:100%;position:relative;min-height:1100px';
+            document.getElementById('stepsFrame').hidden=true;
+            const result=document.createElement('div');
+            result.id='generated-review-result';
+            result.style.cssText='position:absolute;left:200px;top:80px;width:800px';
+            result.innerHTML=`<div style="width:800px;font-size:30px">Congratulations! You've completed the review.</div>
+                <div style="width:800px">You've been awarded points for this original practice activity.</div>
+                <div style="width:800px;margin-top:770px"><div role="button" style="cursor:pointer;display:inline-block">Continue</div></div>`;
+            result.querySelector('[role=button]').onclick=()=>window.continues++;
+            wrap.append(result);
+        });
+        const review=page.locator('#generated-review-result');
+        await page.locator('[data-ma-completion]').waitFor({state:'attached'});
+        await review.getByRole('button',{name:'THE NEXT TOPIC'}).waitFor();
+        for(const width of [1200,960,600]) {
+            await page.setViewportSize({width,height:780});
+            await page.waitForTimeout(300);
+            const paperBox=await (await canvas()).boundingBox();
+            const limit=width<760?width:paperBox.x;
+            for(const selector of ['#generated-review-result','#generated-review-result > div']) {
+                for(const element of await page.locator(selector).all()) {
+                    const bounds=await element.boundingBox();
+                    assert.ok(bounds.x>=-1 && bounds.x+bounds.width<=limit+1,`${selector} fits width ${width}: ${JSON.stringify(bounds)}`);
+                }
+            }
+            const native=review.getByRole('button',{name:'Continue'});
+            await native.scrollIntoViewIfNeeded();
+            await native.click({timeout:5000});
+            const next=review.getByRole('button',{name:'THE NEXT TOPIC'});
+            await next.scrollIntoViewIfNeeded();
+            await next.click({trial:true,timeout:5000});
+            await clickXP();
+            await page.evaluate(()=>scrollTo(0,0));
+        }
+        assert.equal(await page.evaluate(()=>window.continues),6);
         await boardButton.click();
         await clickXP();
         assert.equal(await page.locator("[data-ma-completion]").count(),0);
+        assert.deepEqual(await review.evaluate(el=>[el.style.left,el.style.width]),['200px','800px']);
         console.log("PASS Lesson DOM binding, ordinary and direct filling, same-question ink restore, switch isolation, completion layout, native controls and XP pointer reachability");
     } finally {await dispose();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

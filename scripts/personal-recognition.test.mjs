@@ -111,6 +111,8 @@ test("personal choice OCR returns independent ink and locally matches option con
         assert.equal(await check(["Positive","Negative","Neither"],"negative"),"b");
         assert.equal(await check(["$b$","$x$","$y$"],"b"),"a");
         assert.equal(await check(["$2x+2$","$2(x+1)$","$x+2$"],"2x+2"),undefined);
+        assert.equal(await check(["$7\\big(2-9v^2\\big)$","$7\\Bigl(2+9v^2\\Bigr)$","$7v$"],"14-63v^2"),"a");
+        assert.equal(await check(["$7\\bigv$","$v+1$","$v+2$"],"7v"),undefined);
         assert.equal(await matchPersonalChoice(field,{ink:["2x+6","2x+3"]},calculate,explicit),undefined);
     } finally {globalThis.fetch=oldFetch;}
 });
