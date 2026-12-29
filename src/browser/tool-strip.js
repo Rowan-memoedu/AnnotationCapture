@@ -34,7 +34,9 @@ function actionFlyout(strip,trigger,name,local,report,start) {
     const close=()=>{
         owner?.setAttribute("aria-expanded","false");
         owner=undefined;
-        submenu.hidden=true;
+        // Both hosts observe visibility to reposition controls. An unchanged
+        // hidden attribute would schedule another observer pass indefinitely.
+        if(!submenu.hidden) submenu.hidden=true;
     };
     strip.extend(trigger,pane,false,()=>{
         position();

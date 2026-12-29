@@ -129,10 +129,14 @@ setQuestion(93);
             },args:[selector]});
             return result;
         },{lesson,selector});
-        const action=async selector=>{
-            for(let i=0;i<40;i++) {
+        const action=async (selector,hover=false)=>{
+            for(let i=0;i<64;i++) {
                 const pos=await point(selector);
-                if(pos) {await page.mouse.click(...pos);return;}
+                if(pos) {
+                    if(hover) await page.mouse.move(...pos);
+                    else await page.mouse.click(...pos);
+                    return;
+                }
                 await page.waitForTimeout(125);
             }
             const state=await worker.evaluate(async lesson=>{
@@ -194,9 +198,7 @@ setQuestion(93);
             await page.mouse.up();
         }
         await region();
-        const result='.inkResults .ac-capture-result';
-        for(let n=0;n<40 && !await point(result);n++) await page.waitForTimeout(100);
-        await page.mouse.move(...await point(result));
+        await action('.inkResults .ac-capture-result',true);
         await action('.inkResults .inkPinActions [aria-label="Edit"]');
         await action('.inkEditor [data-ink-action="fill"]');
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-b'));
