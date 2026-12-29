@@ -1,5 +1,6 @@
 import {graspRoot, openPageAnnotation} from "./grasp-annotation.js";
 import {allWebOrigins, siteAdapter, siteMatches} from "./sites.mjs";
+import {getShortcutMode} from "./shortcut-mode.mjs";
 import {fingerprint,mergeDraft,record} from "./board-store.mjs";
 import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel} from "./board-account.mjs";
 import {getPersonal,personalSettings,savePersonal} from "./board-provider-vault.mjs";
@@ -179,7 +180,9 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
     });
     chrome.action.onClicked.addListener(tab=>openBoard(tab,"paper"));
     chrome.commands.onCommand.addListener(async(name,tab)=>{
-        if(name==="annotate-page" || name==="annotate-alternate") await openBoard(tab || (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0],"page");
+        if(name!=="annotate-page" && name!=="annotate-alternate") return;
+        const target=tab || (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0];
+        await openBoard(target,name==="annotate-page"?await getShortcutMode():"page");
     });
     chrome.runtime.onInstalled.addListener(async()=>{
         const registered=await chrome.scripting.getRegisteredContentScripts();
@@ -215,7 +218,7 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
         if(msg.action==="shortcut") {
             const tab=await foreground(sender);
             if(!Number.isFinite(msg.until) || msg.until>Date.now()+1500) return false;
-            return openBoard(tab,"page",msg.until,sender.documentId);
+            return openBoard(tab,await getShortcutMode(),msg.until,sender.documentId);
         }
         if(msg.action==="options"){
             const pattern=new URL(sender.url).origin+"/*";
