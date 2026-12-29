@@ -228,6 +228,8 @@ async function checkRepeatedFill(browser) {
         await page.waitForTimeout(280);
         await page.mouse.move(...await button('header [aria-label="'+primary+'"]'));
         await page.waitForTimeout(240);
+        if(primary==="Submit") for(const id of ["field","review","computeFill"])
+            await button('.inkFlyout:not([hidden]) [data-ink-action="'+id+'"]');
         await page.mouse.click(...await button('.inkFlyout:not([hidden]) [aria-label="Keep decimals"]'));
         if(primary==="Recognize") {
             await button(".inkResults .ac-capture-result");

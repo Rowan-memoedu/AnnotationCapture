@@ -318,6 +318,16 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
     padding-top: 5px;
 }
 .inkFlyout .inkOption input { width: 4.8em; box-sizing: border-box; }
+.inkFlyout .inkOption select { min-width: 0; max-width: 65%; }
+.inkEdgeTray .inkEditor:not([hidden]) {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 3px; width: 100%; min-width: 0;
+}
+.inkEdgeTray .inkEditor textarea {
+    resize: vertical; flex: 1 0 100%; max-height: 28vh; box-sizing: border-box;
+    font: 14px/1.45 Consolas,monospace;
+}
+.inkEdgeTray .inkEditor input[type=number] { width: 4.8em; box-sizing: border-box; }
 .inkEdgeTray[data-edge=top] > :is(.inkShelf:not(.inkFlyout),.inkDetail) {
     width: min(390px, var(--board-available, calc(100vw - 34px)));
     max-width: 100%;

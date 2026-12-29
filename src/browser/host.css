@@ -31,7 +31,7 @@ section { background: #fff; border-color: #cfdde7; box-shadow: none; }
 :host([data-ma-diagnostic]) section { top:var(--ink-header,0px); }
 :host([data-ma-narrow]) section { inset:auto 0 0; width:100%; height:46dvh; border-top:1px solid var(--line); }
 :host([data-ma-narrow]) .handle { display:none; }
-header,.result { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px; }
+header { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px; }
 header button[aria-label=提交] { margin-inline-start:4px; }
 header button[aria-label=关闭] { margin-left:3px; }
 header button[aria-label=关闭]:hover { color:#b93431; background:#fff0ed; }
@@ -43,8 +43,6 @@ main {position:relative;flex:1;min-height:0;}
 iframe {position:absolute;inset:0;width:100%;height:100%;border:none;display:block}
 .pageMode section { width:100%; background:transparent; border:0;box-shadow:none;pointer-events:none; }
 .pageMode main {position:absolute;inset:0;z-index:0}
-.result {width:100%;}
-textarea {resize:vertical; flex:1 0 100%; max-height:28vh;line-height:1.4;font:14px/1.45 Consolas,monospace;}
 output {font-size:12px;color:#435877;overflow-wrap:anywhere;max-width:100%;}
 .handle {position:absolute;left:-5px;width:10px;inset-block:0;cursor:col-resize;touch-action:none}
 .handle::after {content:"";position:absolute;top:45%;left:3px; width:4px;height:46px;border-radius:4px;background:#a6b6ca}

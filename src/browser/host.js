@@ -2,7 +2,7 @@ import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mj
 import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
-import {toolStrip,actionFlyout,decimalPlaces,toolIcon,submitTools,formatChooser,resultRack,resultPreview} from "./tool-strip";
+import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,formatChooser,resultRack} from "./tool-strip";
 import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
@@ -79,8 +79,7 @@ async function mount() {
     }
     let dock, dockButton;
     const attach=Symbol.for("annotation.whiteboard.academyAttach");
-    const glyphs={"目录":"file","换侧":"size","输入原式":"text","设置":"setting",
-        "导出原稿":"save","白板语言":"translate","复制":"copy","贴在屏幕上":"ding","写回":"paste","收起":"down"};
+    const glyphs={"目录":"file","换侧":"size"};
     const launch=action(root,"白板",()=>open("paper"));
     launch.className="launch";
     toolIcon(launch,"draw");
@@ -143,34 +142,31 @@ async function mount() {
         return pane;
     }
     const common={local:(zh,en)=>labels.local(zh,en,english()),preferences:()=>preferences,save:setPreferences,report:message};
-    const prepare=actionFlyout(strip,submit,{...common,region:()=>chooseFormat("ink",true),
-        decimal:()=>recognition("computeFill",true,null,"calculatorDecimal")});
-    const target=document.createElement("select");
-    target.setAttribute("aria-label",tr("答题框"));
-    const field=prepare.option(["position","答题框"],"Answer field",tr("答题框"),target);
-    target.onchange=()=>field.setAttribute("aria-pressed",String(!!target.value));
-    prepare.add(["scan","识别填答"],"Review answers",()=>recognition("fill"));
-    prepare.add(["formula","计算填答"],"Calculate and fill",()=>recognition("computeFill"));
-    const reads=actionFlyout(strip,formula,{...common,region:()=>chooseFormat("ink"),
-        decimal:()=>recognition("preferred",false,null,"calculatorDecimal")});
-    const screen=reads.add(["screen","框选网页识别"],"Read screen region",()=>chooseFormat("screen"));
-    screen.title=tr("仅上传手动选择的屏幕区域，需要通过扩展按钮授权当前标签页");
-    reads.add(["formula","计算"],"Calculate",()=>recognition("calculate"));
-    reads.add(["ocr","按偏好识别"],"Use default format",()=>recognition("preferred"));
     const more=shelf(extra,true);
     const side=action(more,academy?"目录":"换侧",()=>side.setAttribute("aria-pressed",String(views.toggle())));
-    action(more,"输入原式",()=>{strip.hide();result("",null);editor.focus();});
-    action(more,"白板语言",pick);
-    action(more,"设置",()=>rpc("options"),"白板账号、偏好与网站授权");
+    const actions=boardCommands(strip,{...common,submit,recognize:formula,more,run:{
+        submitRegion:()=>chooseFormat("ink",true),
+        submitDecimal:()=>recognition("computeFill",true,null,"calculatorDecimal"),
+        review:()=>recognition("fill"), computeFill:()=>recognition("computeFill"),
+        selection:()=>recognition("fill",true),
+        region:()=>chooseFormat("ink"), screen:()=>chooseFormat("screen"),
+        decimal:()=>recognition("preferred",false,null,"calculatorDecimal"),
+        calculate:()=>recognition("calculate"), preferred:()=>recognition("preferred"),
+        expression:()=>{strip.hide();result("",null);editor.focus();},
+        language:pick, settings:()=>rpc("options"), export:exportInk,
+    }});
+    const {target,screen}=actions;
+    screen.title=tr("仅上传手动选择的屏幕区域，需要通过扩展按钮授权当前标签页");
+    more.querySelector('[data-ink-action="settings"]').title=tr("白板账号、偏好与网站授权");
     const transfer=action(tools,"复制到页面",copy);
     transfer.hidden=true;
-    action(more,"导出原稿",()=>{
+    function exportInk() {
         const link=node("a",root);
         const current=Array.from(boards.values()).filter(item=>item.page===page);
         const url=URL.createObjectURL(new Blob([JSON.stringify(current.map(item=>item.export()))],{type:"application/json"}));
         link.href=url;link.download="whiteboard.json";link.click();link.remove();
         setTimeout(()=>URL.revokeObjectURL(url),10000);
-    });
+    }
     const footer=node("div",commands);
     footer.className="inkDetail";
     footer.hidden=true;
@@ -191,7 +187,8 @@ async function mount() {
         select.focus({preventScroll:true});
     }
     function returnToInk() {
-        panel.hidden=formats.hidden=footer.hidden=true;
+        review.close();
+        formats.hidden=footer.hidden=true;
         binding=undefined;
         strip.hide();
         tray.hide();
@@ -201,30 +198,12 @@ async function mount() {
         if(confirm(tr("将未匹配的原稿放回当前视口原位置？"))) await active().relocate();
     });
     lost.hidden=true;
-    const panel=node("div",footer);
-    panel.className="result";
-    panel.hidden=true;
-    const previews=node("div",panel);
-    previews.className="inkResultPreview";
     const typeset=source=>active().call("typeset",source);
-    const editor=node("textarea",panel);
-    editor.rows=2;editor.maxLength=8192;
-    editor.setAttribute("aria-label","识别结果与原式");
-    const write=action(panel,"填入",send);
-    write.className="primary";
-    action(panel,"复制",async()=>{await navigator.clipboard.writeText(editor.value);message("已复制");});
-    action(panel,"贴在屏幕上",()=>{
-        const text=editor.value;
-        pin(text===binding?.text?binding:{text,displayParts:[editedPart(text)]});
-        returnToInk();
-    });
-    action(panel,"写回",()=>active().call("insert",editor.value));
-    action(panel,"精确值",()=>evaluate());
-    const decimals=node("input",panel);
-    decimals.type="number";decimals.min="0";decimals.max="14";decimals.value=String(decimalPlaces(preferences));decimals.title="小数位数";
-    decimals.onchange=()=>setPreferences({calculatorDecimalPlaces:precision()}).catch(error=>message(error.message));
-    action(panel,"小数",()=>evaluate(precision()));
-    action(panel,"收起",returnToInk);
+    const review=resultEditor(footer,{...common,typeset,back:returnToInk,pin,
+        insert:text=>active().call("insert",text),
+        calculate:(source,places)=>calculate(source,places,preferences.cas!==false),
+        fill:(op,text)=>send(text,op)});
+    const {editor}=review;
     const status=node("output",section);
     status.setAttribute("role","status");
     let clearStatus;
@@ -239,40 +218,13 @@ async function mount() {
         clearTimeout(clearStatus);
         if(text) clearStatus=setTimeout(()=>{status.textContent="";},5500);
     }
-    function precision() {
-        const n=decimals.valueAsNumber;
-        if(!Number.isInteger(n) || n<0 || n>14) throw Error("小数位数应在 0–14 之间");
-        return n;
-    }
-    function editedPart(text) {
-        return /\\[a-zA-Z]+/.test(text)?{text,latex:text}:{text};
-    }
-    function showPreview(parts) {
-        previews.replaceChildren(...parts.map(part=>resultPreview(part,typeset,tr)));
-        previews.hidden=!parts.length;
-    }
-    let previewTimer;
-    editor.oninput=()=>{
-        clearTimeout(previewTimer);
-        previewTimer=setTimeout(()=>showPreview(editor.value?[editedPart(editor.value)]:[]),190);
-    };
     function result(text,op) {
-        clearTimeout(previewTimer);
-        binding=op;write.hidden=!op?.answers;
-        showPreview(op?.displayParts || (text?[editedPart(text)]:[]));
-        panel.hidden=footer.hidden=false;editor.value=text;
+        binding=op;
+        formats.hidden=true;
+        footer.hidden=false;
+        review.open(text,op,{canFill:!!op?.answers});
         tray.near(true);
         tray.near(false);
-        editor.rows=Math.max(2,Math.min(7,text.split("\n").length));
-    }
-    async function evaluate(places) {
-        const source=editor.value.trim();
-        const now=operation;
-        const output=await calculate(source,places,preferences.cas!==false);
-        if(now!==operation || source!==editor.value.trim()) throw Error("原式已经变化");
-        editor.value=output;
-        showPreview([editedPart(output)]);
-        message(source+" = "+output);
     }
     function pass(value) {
         passing=permanent || value;
@@ -281,6 +233,7 @@ async function mount() {
     }
     function selection(which,selected) {
         if(mode!==which) return;
+        actions.update({canSubmit:academy,canCalculate:true,canSubmitCalculation:true,canFill:academy,hasSelection:selected});
         transfer.hidden=!selected;
         transfer.textContent=tr(which==="page"?"复制到白板":"复制到页面");
         transfer.title=transfer.textContent;toolIcon(transfer,"copy");
@@ -288,7 +241,7 @@ async function mount() {
     }
     function setPreferences(patch) {
         Object.assign(preferences,patch);
-        if("calculatorDecimalPlaces" in patch) decimals.value=String(decimalPlaces(preferences));
+        if("calculatorDecimalPlaces" in patch) review.reset();
         for(const board of boards.values()) board.call("preferences",patch).catch(error=>message(error.message));
         return rpc("preferences",{patch});
     }
@@ -317,23 +270,20 @@ async function mount() {
             } catch(error) {message(error.message);}
             finally {busy=false;}
         };
-        pins.pin({...card,typeset,fill:card.identity?()=>fill():undefined,fillPart:card.identity?fill:undefined,edit:()=>{
+        pins.pin({...card,typeset,fill:card.identity?()=>fill():undefined,fillPart:card.identity?fill:undefined,insert:()=>active().call("insert",card.text).catch(error=>message(error.message)),edit:()=>{
             formats.hidden=true;
             result(card.text,{...card,answers:undefined});
             editor.focus({preventScroll:true});
         }});
     }
-    async function send(text=editor.value) {
-        const op=binding;
-        if(!op?.answers || op!==binding || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision)
+    async function send(text,op=binding) {
+        if(!op?.answers || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision || op!==binding)
             throw Error("笔迹或页面已变化，请重新识别");
-        write.disabled=true;
-        try {
-            const count=await writeAnswers(op,text,preferences.overwriteWebAnswers,english());
-            if(binding!==op) return;
-            binding=undefined;write.hidden=true;
-            message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
-        } finally {write.disabled=false;}
+        const count=await writeAnswers(op,text,preferences.overwriteWebAnswers,english());
+        if(binding!==op) return;
+        binding=undefined;
+        message(english()?`Filled and verified ${count} fields. Review on the site.`:"已填入并回读 "+count+" 项。请核对后使用原站判题");
+        return true;
     }
     async function region(kind,board) {
         tray.hide();
@@ -357,12 +307,12 @@ async function mount() {
         if(busy) return;
         strip.hide();
         if(action!=="preferred") formats.hidden=true;
-        panel.hidden=true;
+        review.close();
         footer.hidden=formats.hidden;
         busy=true;
         const now=++operation, board=active();
         const start=performance.now();
-        binding=undefined;write.hidden=true;
+        binding=undefined;
         try {
             const image=kind?await region(kind,board):await board.snapshot();
             if(now!==operation) return;
@@ -420,7 +370,7 @@ async function mount() {
         strip.hide();
         tray.hide();
         section.inert=false;
-        generation++;operation++;binding=undefined;
+        generation++;operation++;binding=undefined;review.close();
         for(const board of boards.values()) {
             board.show(false);
             board.call("cancelPlace").catch(()=>{});
@@ -450,16 +400,12 @@ async function mount() {
         const reset=page!==info.page;
         if(reset) {
             pins.clear();
-            target.replaceChildren(new Option(tr("自动定位"),""));
-            if(academy && !info.submitted) {
-                const count=await rpc("targets").catch(()=>0);
-                for(let i=1;i<=count;i++) target.add(new Option(english()?"Field "+i:"第 "+i+" 空","s"+i));
-            }
-            field.hidden=target.length<2;
-            target.onchange();
+            const count=academy && !info.submitted?await rpc("targets").catch(()=>0):0;
+            if(generation!==request || detached) return;
+            actions.fields(count,true);
         }
         preferences=settings.preferences||{};
-        decimals.value=String(decimalPlaces(preferences));
+        review.reset();
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
             message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>chooseFormat(),
             preferences:patch=>setPreferences(patch).catch(error=>message(error.message)),
@@ -480,7 +426,7 @@ async function mount() {
             if(generation!==request) return;
             section.inert=false;
             mode=next;page=info.page;
-            formats.hidden=footer.hidden=panel.hidden=true;binding=undefined;permanent=passing=false;
+            review.close();formats.hidden=footer.hidden=true;binding=undefined;permanent=passing=false;
             for(const item of boards.values()) item.show(item===board,false);
             pointer.hidden=next!=="page";
             side.hidden=next==="page";lost.hidden=true;
