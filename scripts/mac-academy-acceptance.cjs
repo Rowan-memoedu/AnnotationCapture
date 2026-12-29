@@ -37,6 +37,9 @@ async function main() {
             if (new URL(route.request().url()).host === "memoedu.github.io") {
                 return route.fulfill({ contentType: "text/html", body: "<main>Fixture</main>" });
             }
+            if (new URL(route.request().url()).host === "unadapted.example") {
+                return route.fulfill({ contentType: "text/html", body: "<main>Unadapted site</main>" });
+            }
             return route.abort();
         });
         const page = await browser.newPage();
@@ -121,7 +124,37 @@ async function main() {
         assert.deepEqual(dropdown.context.fields[0].optionLabels, ["$1.5$", "$2.5$"]);
         assert.equal((await bridge.fill(dropdown, [{id:"s1",value:"o2"}])).filled, 1);
         assert.equal(await page.locator("#dropdown i").textContent(), "$2.5$");
-        assert.equal(await bridge.annotatePage(), false);
+        const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent("serviceworker");
+        await worker.evaluate(() => chrome.storage.local.set({
+            whiteboardLanguage: "en",
+            whiteboardShortcutMode: "page",
+            whiteboardPageClicks: true,
+            whiteboardPageClickSite: "math-academy",
+        }));
+        async function visibleBoard(tab, mode) {
+            for (let attempt = 0; attempt < 100; attempt++) {
+                for (const frame of tab.frames().filter(frame => frame.url().includes("whiteboard.html"))) {
+                    const element = await frame.frameElement();
+                    if (await element.evaluate((node, mode) => !node.hidden &&
+                        node.classList.contains(mode) && node.style.visibility === "visible", mode)) {
+                        await frame.locator("#board").waitFor({ timeout: 5000 });
+                        return frame;
+                    }
+                }
+                await tab.waitForTimeout(100);
+            }
+            throw Error("Native shortcut did not open " + mode);
+        }
+        await page.bringToFront();
+        assert.equal(await bridge.annotatePage(), true, "Math Academy receives native Alt+W");
+        const overlay = await visibleBoard(page, "page");
+        assert.equal(await bridge.annotatePage(), true, "Active full-page board claims native Alt+W");
+        assert.equal(await visibleBoard(page, "page"), overlay);
+        await worker.evaluate(() => chrome.storage.local.set({whiteboardShortcutMode: "paper"}));
+        assert.equal(await bridge.annotatePage(), true, "Native Alt+W can switch to the configured side board");
+        const paper = await visibleBoard(page, "paper");
+        assert.equal(await bridge.annotatePage(), true, "Active side board claims native Alt+W");
+        assert.equal(await visibleBoard(page, "paper"), paper);
         const site = await browser.newPage();
         await site.goto("https://memoedu.github.io/GraspMemoEdu-Pages/#/");
         await site.bringToFront();
@@ -138,13 +171,21 @@ async function main() {
         // Enter the app without document_start, as on a tab predating the extension.
         await site.goto("https://memoedu.github.io/other/");
         await acceptAnnotation();
-        assert.equal(await bridge.annotatePage(), false);
+        assert.equal(await bridge.annotatePage(), true, "An authorized ordinary page uses the extension board");
+        await visibleBoard(site, "paper");
+        assert.equal(await site.evaluate(() => window.calls), 0);
         await site.evaluate(() => history.replaceState(null, "", "/GraspMemoEdu-Pages/#/"));
         assert.equal(await bridge.annotatePage(), true, "Existing document without content script");
+        const unrelated = await browser.newPage();
+        await unrelated.goto("https://unadapted.example/");
+        await unrelated.bringToFront();
+        assert.equal(await bridge.annotatePage(), false, "An unauthorized page leaves the desktop shortcut available");
+        await unrelated.close();
         await page.bringToFront();
-        assert.equal(await bridge.annotatePage(), false);
+        assert.equal(await bridge.annotatePage(), true, "The foreground MA board takes priority again");
+        assert.equal(await visibleBoard(page, "paper"), paper);
         assert.equal(await site.evaluate(() => window.calls), 1);
-        console.log("Mac native messaging verified: GraspMemoEdu foreground handoff, extension, Math Academy dropdowns, multi-field readback, occupied field, stale document and manual grading");
+        console.log("Mac native messaging verified: MA page/side board and repeated shortcuts, authorized ordinary page, GraspMemoEdu foreground handoff, dropdowns, multi-field readback, occupied field, stale document and manual grading");
     } finally {
         await browser.close();
         bridge.close();

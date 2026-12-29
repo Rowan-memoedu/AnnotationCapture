@@ -3,7 +3,7 @@ import test from "node:test";
 import {personalRecognize} from "../src/browser/personal-recognition.js";
 import {validateEndpoint} from "../browser/board-provider-vault.mjs";
 import {matchPersonalChoice} from "../src/browser/choice-content.js";
-import {normalizeChoiceInk} from "../src/browser/choice-ink.js";
+import {normalizeChoiceInk,choiceNeedsComponentReview} from "../src/browser/choice-ink.js";
 import {singleInkBounds,confirmIsolatedGlyph} from "../src/browser/isolated-ink-review.js";
 import {calculateSelectedFormula} from "./build-inputs/calculator/calculator-engine.js";
 
@@ -105,8 +105,24 @@ test("personal choice OCR returns independent ink and locally matches option con
         assert.deepEqual(transcription.ink,["2(x+3)"]);
         assert.ok(!JSON.stringify(sent).includes("2x+6"));
         assert.equal(await matchPersonalChoice(field,transcription,calculate,explicit),"a");
+        await personalRecognize(config,"answer-fields",{png,reviewPng:png,choiceReviewLayout:"components",
+            context:{question:"[[s1]]",fields:[field],targetIds:["s1"]}});
+        assert.match(JSON.stringify(sent),/lower panels are magnified components/);
+        assert.ok(!JSON.stringify(sent).includes("2x+6"));
         const check=(optionLabels,ink,more={})=>matchPersonalChoice({...field,optionLabels},{ink:[ink],...more},calculate,explicit);
         assert.equal(await check(["$1/3$","$1/2$","$2/3$"],"0.5"),"b");
+        assert.equal(await check(["$\\tfrac13$","$\\dfrac12$","$\\frac23$"],"0.5"),"b");
+        assert.equal(await check(["$h(t)=2t+3$","$h(t)=\\dfrac52t+3$","$h(t)=2.5t-3$"],"h(t)=2.5t+3"),"b");
+        assert.equal(await check(["$h(t)=2t+3$","$h(t)=\\dfrac52t+3$","$h(t)=2.5t-3$"],"h(t)=\\frac{5t+6}{2}"),"b");
+        assert.equal(await check(["$1$","$2$","$3$"],"\\frac{x}{x}"),undefined);
+        assert.equal(await check(["$30\\:\\mathrm{cm}$","45 cm","50 cm"],"45"),"b");
+        assert.equal(await check(["30 cm","45 cm","50 cm"],"45 CM"),"b");
+        assert.equal(await check(["30 cm","45 cm","50 cm"],"45 ft"),undefined);
+        assert.equal(await check(["30 cm","45 cm","50 cm"],"45 im"),undefined);
+        assert.equal(await check(["45 cm","45 ft","50 cm"],"45"),undefined);
+        assert.equal(await check(["45 cm","45 ft","50 cm"],"45 ft"),"b");
+        assert.equal(await check(["45 cm","45.0 cm","50 cm"],"45"),undefined);
+        assert.equal(await check(["$45 m$","$30 m$","$50 m$"],"45"),undefined);
         assert.equal(await check(["$\\sqrt{8}$","$2\\sqrt{2}$","$3$"],"2\\sqrt{2}"),undefined);
         assert.equal(await check(["$x=3$","$x=2$","$x=4$"],"2x=4"),"b");
         assert.equal(await check(["Positive","Negative","Neither"],"negative"),"b");
@@ -116,6 +132,14 @@ test("personal choice OCR returns independent ink and locally matches option con
         assert.equal(await check(["$7\\bigv$","$v+1$","$v+2$"],"7v"),undefined);
         assert.equal(await matchPersonalChoice(field,{ink:["2x+6","2x+3"]},calculate,explicit),undefined);
     } finally {globalThis.fetch=oldFetch;}
+});
+
+test("symbolic roots and adjacent variable glyphs require component review",()=>{
+    assert.equal(choiceNeedsComponentReview(["$3p+\\sqrt{p^3q}$","$3p+p^2$"]),true);
+    assert.equal(choiceNeedsComponentReview(["$2ab$","$2a^2$"]),true);
+    assert.equal(choiceNeedsComponentReview(["$7\\big(\\sqrt{2}-3v\\big)$","$7v$"]),false);
+    assert.equal(choiceNeedsComponentReview(["$3x+2y$","$2x+3y$"]),false);
+    assert.equal(choiceNeedsComponentReview(["$2\\sqrt{3}$","$3$","Positive","Negative"]),false);
 });
 
 test("choice ink review preserves isolated small marks without adding marks to continuous ink",()=>{

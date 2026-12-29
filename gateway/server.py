@@ -151,6 +151,15 @@ CHOICE_CONTENT_READING_PROMPT = (
     'Return JSON {"candidates":[{"text":"complete LaTeX or text","rows":[]}]} with up to four independent candidates. '
     'For aligned entries use rows to preserve their grouping. If no writing can be read, return {"candidates":[]}.'
 )
+CHOICE_COMPONENT_REVIEW_PROMPT = (
+    " The image contains the complete original handwritten expression in the top panel. Below it are separately "
+    "magnified connected components of exactly the same ink, ordered by horizontal position. The lower panels "
+    "are shape references, never additional entries. Compare consecutive glyphs against their enlarged original "
+    "strokes, including the number and shape of humps, loops, stems and descenders. Adjacent letters may be "
+    "different even when the expression seems to repeat a variable. Do not infer a letter from its neighbors. "
+    "Read each superscript separately and trace each radical bar to its actual endpoint. Return only the complete "
+    "expression from the top panel exactly as written, or no candidate if the shape is unclear."
+)
 CHOICE_CALCULATION_CLARIFY = {"status": "clarify", "message": "未能计算笔迹中的最终式，请检查公式是否完整、代入条件是否明确。"}
 ANSWER_CONDITIONS_CLARIFY = {"status": "clarify", "message": "未能代入给定条件，请检查圈选的表达式和等式后重试。"}
 ANSWER_CLARIFY = {"status": "clarify", "message": "未能从笔迹确认所有答案，请圈选最终答案后重试。"}
@@ -1290,7 +1299,8 @@ class Provider:
             "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
         }, timeout=timeout)
 
-    def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None, decimal_places=None, review_png=None):
+    def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None, decimal_places=None, review_png=None,
+                         review_layout=None):
         boxes = boxes or []
         empty = target_fields(context)
         dropdowns = {key: field for key, field in empty.items() if field["format"] == "dropdown"}
@@ -1305,6 +1315,9 @@ class Provider:
         choice_spec = numeric_choice_spec(stem, empty, decimal_places)
         choice_labels = choice_content_labels(stem, empty)
         choice_domain = choice_domain_exclusions(stem.partition(f"[[{choice_labels[0]}]]")[0]) if choice_labels else []
+        choice_units = choice_unit_labels(choice_labels[1]) if choice_labels else {}
+        choice_review_required = bool(choice_labels and not choice_spec and
+                                      (review_layout == "components" or choice_needs_component_review(choice_labels[1])))
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
         if choice_labels:
             key, _ = choice_labels
@@ -1366,7 +1379,12 @@ class Provider:
                 raise
             in_blanks, candidates = {}, []
         if choice_labels and not in_blanks and not candidates:
-            reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline, trace)
+            if choice_review_required and review_layout != "components":
+                return CHOICE_CLARIFY
+            reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline, trace,
+                                                  require_single=choice_review_required, review_layout=review_layout)
+            if choice_review_required:
+                return choice_review_clarify(candidates, reviewed)
             if reviewed is None:
                 return CHOICE_CLARIFY
             candidates = [reviewed]
@@ -1467,10 +1485,19 @@ class Provider:
                 if len(candidates) > 1:
                     return CHOICE_CLARIFY
                 content_choice = (key, next(iter(matches)))
+                if choice_review_required and review_layout != "components":
+                    return choice_review_clarify(candidates)
                 if review_png:
-                    reviewed = self.review_numeric_choice(review_png, "Read the complete final handwriting.", deadline, trace)
+                    reviewed = self.review_numeric_choice(review_png, "Read the complete final handwriting.", deadline, trace,
+                                                          require_single=choice_review_required, review_layout=review_layout)
+                    if choice_review_required and not reviewed:
+                        return choice_review_clarify(candidates)
                     if reviewed:
                         confirmed = match_choice_content(labels, [reviewed], domain=choice_domain)
+                        if choice_review_required and confirmed != matches:
+                            return choice_review_clarify(candidates, reviewed)
+                        if choice_units and confirmed != matches:
+                            return CHOICE_CLARIFY
                         if confirmed and confirmed != matches:
                             return CHOICE_CLARIFY
         direct = {
@@ -1519,7 +1546,8 @@ class Provider:
                 check_required = bool(first_option and result.get("reviewRequired") and candidate and
                                       WRITTEN_NUMBER.fullmatch(candidate["text"]))
                 if not first_option or review_png or check_required:
-                    reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline, trace)
+                    reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline, trace,
+                                                          review_layout=review_layout)
                     checked = {}
                     if reviewed and reviewed["text"].casefold() not in options:
                         if candidate and (reviewed["text"], reviewed.get("conditions", [])) == (candidate["text"], candidate.get("conditions", [])):
@@ -1546,12 +1574,19 @@ class Provider:
             remaining.difference_update(direct)
         if choice_labels and remaining and not choice_spec:
             key, labels = choice_labels
+            if choice_units:
+                return CHOICE_CLARIFY
+            if choice_review_required:
+                reviewed = (self.review_numeric_choice(review_png, "Read the complete final handwriting.", deadline, trace,
+                                                       require_single=True, review_layout=review_layout)
+                            if review_layout == "components" and review_png else None)
+                return choice_review_clarify(candidates, reviewed)
             # A split numerator and denominator may appear as two candidates.
             # Neither can match a choice independently, and the blind review
             # must preserve both as one visible fraction before filling.
             if len(candidates) == 1 or len(candidates) == 2 and not matches:
                 reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline,
-                                                      trace, require_single=len(candidates) == 2)
+                                                      trace, require_single=len(candidates) == 2, review_layout=review_layout)
                 if reviewed and (len(candidates) == 1 or reviewed_fraction_fragments(candidates, reviewed)):
                     matches = match_choice_content(labels, [reviewed], domain=choice_domain)
                     if len(matches) == 1:
@@ -1666,7 +1701,7 @@ class Provider:
                                 return ANSWER_CONDITIONS_CLARIFY
         return result
 
-    def review_numeric_choice(self, png, question, deadline, trace, require_single=False):
+    def review_numeric_choice(self, png, question, deadline, trace, require_single=False, review_layout=None):
         timeout = min(10, deadline - time.monotonic())
         if timeout <= 0:
             return None
@@ -1680,7 +1715,8 @@ class Provider:
                 "Do not merge digits across a visible separator or invent a mark that is absent. "
                 "When a fraction bar is visible between stacked entries, read the entire numerator and denominator as one fraction. "
                 "Never join separate entries into a fraction if no fraction bar is visible. "
-                "If a term ends at a binomial coefficient, keep it exactly as written. Never complete an omitted factor.",
+                "If a term ends at a binomial coefficient, keep it exactly as written. Never complete an omitted factor." +
+                (CHOICE_COMPONENT_REVIEW_PROMPT if review_layout == "components" else ""),
                 json.dumps({"question": question, "fieldBoxes": []}, ensure_ascii=False),
                 json_output=True, max_tokens=1164, timeout=timeout,
             )
@@ -2107,8 +2143,13 @@ def calculator_notation(latex: str) -> str:
             raise ValueError("Invalid formula argument")
         return value
 
-    def argument(depth):
+    def argument(depth, single_token=False):
         token = take()
+        # TeX permits two unbraced single-token fraction arguments, such as
+        # \dfrac72x. The calculator tokenizer otherwise groups numeric runs.
+        if single_token and len(token) > 1 and re.fullmatch(r"[0-9]+(?:\.[0-9]*)?", token):
+            tokens.insert(index, token[1:])
+            token = token[0]
         if token == "{":
             return take_group("}", depth)
         if token == "(":
@@ -2251,8 +2292,8 @@ def calculator_notation(latex: str) -> str:
                 if previous not in ("number", "variable", "close") or tokens[index:index + 1] not in (["+"], ["-"], ["−"]):
                     raise ValueError("Expected one continued expression")
             elif token in (r"\frac", r"\dfrac", r"\tfrac"):
-                numerator = argument(depth)
-                denominator = argument(depth)
+                numerator = argument(depth, single_token=True)
+                denominator = argument(depth, single_token=True)
                 append(f"(({numerator})/({denominator}))", "open")
                 previous = "close"
             elif token in (r"\binom", r"\dbinom", r"\tbinom"):
@@ -2685,6 +2726,89 @@ def bare_choice_conflicts_with_content(written, labels):
         re.fullmatch(r"[A-Za-z]", dropdown_label(value)) for value in labels.values()))
 
 
+def choice_needs_component_review(labels):
+    """Roots and neighboring variables are vulnerable to glyph substitution."""
+    for label in labels.values():
+        if not mathematical_choice_label(label) or re.search(r"\\(?:text|mathrm)\b", label):
+            continue
+        glyphs = re.sub(r"\\[A-Za-z]+", " ", label)
+        roots = re.sub(r"\\(?!sqrt\b)[A-Za-z]+", " ", label)
+        if re.search(r"[A-Za-zα-ωΑ-Ω]", glyphs) and (re.search(r"\\sqrt(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*?[A-Za-zα-ωΑ-Ω]", roots) or
+                re.search(r"[A-Za-zα-ωΑ-Ω]\s*(?:\^\s*\{?\d+\}?\s*)?[A-Za-zα-ωΑ-Ω]", glyphs)):
+            return True
+    return False
+
+
+def choice_review_clarify(candidates, reviewed=None):
+    result = {"status": "clarify", "message": "两次笔迹识别不一致或缺少独立字形确认，请核对变量、根号和指数后重新圈选。"}
+    readings = []
+    for item in [*candidates, reviewed] if reviewed else candidates:
+        text = item["text"]
+        if text not in readings and len(text) <= 2048:
+            readings.append(text)
+    if readings:
+        result["readings"] = readings[:3]
+    return result
+
+
+CHOICE_LENGTH_UNITS = {
+    "in": "in", "inch": "in", "inches": "in", "ft": "ft", "foot": "ft", "feet": "ft",
+    "cm": "cm", "centimeter": "cm", "centimeters": "cm", "centimetre": "cm", "centimetres": "cm",
+    "mm": "mm", "millimeter": "mm", "millimeters": "mm", "millimetre": "mm", "millimetres": "mm",
+    "m": "m", "meter": "m", "meters": "m", "metre": "m", "metres": "m",
+    "km": "km", "kilometer": "km", "kilometers": "km", "kilometre": "km", "kilometres": "km",
+    "yd": "yd", "yard": "yd", "yards": "yd", "mi": "mi", "mile": "mi", "miles": "mi",
+}
+
+
+def choice_numeric_value(text):
+    try:
+        notation = calculator_notation(normalize_latex(text))
+        return bool(notation and not condition_symbols(notation) and not re.search(r"[=<>]", notation))
+    except ValueError:
+        return False
+
+
+def split_choice_unit(text, label=False):
+    try:
+        value = normalize_latex(text)
+    except ValueError:
+        return None
+    wrapper = re.fullmatch(r"(.+?)\s*\\(?:mathrm|text)\s*\{\s*([A-Za-z]+)\s*\}", value)
+    plain = re.fullmatch(r"(.+?)(?:\s+|\\[,;:! ]\s*|\\(?:quad|qquad)\s+|~)([A-Za-z]+)", value)
+    match = wrapper or plain
+    if not match:
+        return None
+    number, unit = match.groups()
+    if label and not wrapper and len(unit) == 1:
+        return None  # A bare one-letter option suffix may be an algebraic variable.
+    unit = CHOICE_LENGTH_UNITS.get(unit.casefold())
+    number = re.sub(r"(?:\s|~|\\[,;:! ]|\\(?:quad|qquad))*$", "", number)
+    return (number, unit) if unit and choice_numeric_value(number) else None
+
+
+def choice_unit_labels(labels):
+    return {key: parsed for key, label in labels.items() if (parsed := split_choice_unit(label, label=True)) is not None}
+
+
+def match_choice_units(labels, units, entries):
+    distinct = {unit for _, unit in units.values()}
+    uniform = len(units) == len(labels) and len(distinct) == 1
+    matches = set()
+    for entry in entries:
+        explicit = split_choice_unit(entry)
+        if explicit:
+            number, unit = explicit
+        elif uniform and choice_numeric_value(entry):
+            number, unit = entry, next(iter(distinct))
+        else:
+            continue
+        numeric = {key: f"${value}$" for key, (value, label_unit) in units.items() if label_unit == unit}
+        if numeric:
+            matches.update(match_choice_content(numeric, [{"text": number, "rows": []}]))
+    return matches
+
+
 def choice_domain_exclusions(question):
     # Only an explicit shared domain declaration can justify cancelling a
     # denominator that one candidate has and another does not.
@@ -2710,6 +2834,9 @@ def match_choice_content(labels, candidates, guide=None, domain=()):
     entries = [item["text"] for item in candidates if not item.get("conditions") and sum(map(len, item["rows"])) <= 1]
     if guide and not entries:
         entries = [guide]
+    units = choice_unit_labels(labels)
+    if units:
+        return match_choice_units(labels, units, entries)
     normalized_entries = []
     for entry in entries:
         try:
@@ -3379,6 +3506,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not context or len(context["fields"]) != 1 or context["fields"][0]["format"] != "choice":
                     raise ValueError("Choice review image requires a single choice field")
                 validate_png(review_png)
+            review_layout = value.get("choiceReviewLayout")
+            if review_layout is not None and (review_layout != "components" or review_png is None):
+                raise ValueError("Invalid choice review layout")
             calculation = value.get("includeCalculation", False)
             decimal_places = value.get("decimalPlaces")
             if context and type(calculation) is not bool:
@@ -3424,7 +3554,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if options is not None:
                     operation, args = "whitespace", (png, options)
                 elif context is not None:
-                    operation, args = "recognize_fields", (png, context, boxes, calculation, trace, decimal_places, review_png)
+                    operation, args = "recognize_fields", (png, context, boxes, calculation, trace, decimal_places, review_png, review_layout)
                 elif mode == "completion":
                     operation, args = "recognize_completion", (png,)
                 elif mode == "derivation":

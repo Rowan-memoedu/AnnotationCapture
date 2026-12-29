@@ -1040,6 +1040,76 @@ class GatewayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 calculator_notation(f"2\\{size}x")
 
+    def test_single_token_latex_fractions_preserve_following_factors(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}
+        context = {"question": "Choose the equivalent function. [[s1]]", "fields": [field], "targetIds": ["s1"]}
+        for command in (r"\frac", r"\dfrac", r"\tfrac"):
+            for arguments in ("52", "{5}2", "5{2}", "{5}{2}"):
+                notation = command + arguments + "t"
+                self.assertEqual(calculator_notation(notation), "((5)/(2))*t")
+            field["optionLabels"] = ["$h(t)=2t+3$", "$h(t)=" + command + "52t+3$", "$h(t)=2.5t-3$"]
+            for written in ("h(t)=2.5t+3", r"h(t)=\frac{5t+6}{2}"):
+                self.upstream.content = json.dumps(handwritten(written))
+                with self.subTest(command=command, written=written):
+                    self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
+                                     [{"id": "s1", "value": "b"}])
+            self.assertEqual(calculator_notation(command + "123x"), "((1)/(2))*3*x")
+            self.assertEqual(calculator_notation(command + "1x"), "((1)/(x))")
+            self.assertEqual(calculator_notation(command + r"\pi2"), "((π)/(2))")
+
+    def test_symbolic_choice_requires_independent_component_confirmation(self):
+        token = self.login()
+        correct, wrong = r"p(7+\sqrt{3pq})", r"p(7+\sqrt{3pp})"
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": [f"${wrong}$", f"${correct}$", r"$q(7+\sqrt{3pq})$"]}
+        context = {"question": "Choose the equivalent expression. [[s1]]", "fields": [field], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png(), "reviewPng": png(), "choiceReviewLayout": "components"}
+        self.upstream.replies = map(json.dumps, (handwritten(correct), handwritten(correct)))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "b"}])
+        review = self.upstream.requests[-1]["body"]["messages"]
+        self.assertIn("magnified connected components", review[0]["content"])
+        self.assertNotIn(correct, review[1]["content"][0]["text"])
+        for primary, alternate in ((wrong, correct), (correct, wrong), (correct, "x+2"), ("x+2", correct)):
+            self.upstream.replies = map(json.dumps, (handwritten(primary), handwritten(alternate)))
+            with self.subTest(primary=primary, alternate=alternate):
+                result = self.request("/answer-fields", payload, token)[1]
+                self.assertEqual(result["status"], "clarify")
+                self.assertNotIn("answers", result)
+                self.assertEqual(result["readings"], [primary, alternate])
+        self.upstream.replies = iter([json.dumps(handwritten(wrong))])
+        self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["status"], "clarify")
+        self.assertEqual(self.request("/answer-fields", {**payload, "choiceReviewLayout": "unknown"}, token)[0], 400)
+
+    def test_choice_uniform_length_units_allow_only_unique_numeric_content(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d", "e"],
+                 "optionLabels": [r"$42\:\mathrm{cm}$", r"$36\,\mathrm{cm}$", "$30 \\text{cm}$", "40 cm", r"$45\:\mathrm{cm}$"]}
+        context = {"question": "What is the length? [[s1]]", "fields": [field], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png()}
+        for ink, expected in (("45", "e"), ("45 CM", "e"), (r"45\mathrm{cm}", "e"), ("45 centimeters", "e"),
+                              ("45 ft", None), ("45 im", None), ("45m", None)):
+            self.upstream.content = json.dumps(handwritten(ink))
+            with self.subTest(ink=ink):
+                result = self.request("/answer-fields", payload, token)[1]
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
+        field["optionLabels"] = ["2 ft", "3 ft", r"$\dfrac{9}{2}\:\mathrm{ft}$", "5 ft", "6 ft"]
+        self.upstream.content = json.dumps(handwritten("4.5"))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "c"}])
+        field["optionLabels"] = ["45 cm", "45 ft", "30 cm", "40 cm", "50 cm"]
+        self.upstream.content = json.dumps(handwritten("45"))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        self.upstream.content = json.dumps(handwritten("45 ft"))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "b"}])
+        field["optionLabels"] = ["45 cm", "45.0 cm", "30 cm", "40 cm", "50 cm"]
+        self.upstream.content = json.dumps(handwritten("45"))
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        field["optionLabels"] = ["$45m$", "$42m$", "$30m$", "$40m$", "$50m$"]
+        self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
     def test_choice_review_detects_missing_sign_or_decimal_without_solving(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
