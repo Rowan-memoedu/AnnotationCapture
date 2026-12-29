@@ -370,7 +370,7 @@ async function mount() {
                     const position=({x,y,width,height})=>({left:x+(image.screen?0:(frame.left+box.left)*scale),
                         top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale});
                     return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection)},
-                        mode,target:target.value,preferences});
+                        mode,target:target.value,preferences,signal:attempt.signal,valid});
                 },
                 fill:async card=>{
                     if(!card.identity) throw Error(tr("请检查原题答案"));
