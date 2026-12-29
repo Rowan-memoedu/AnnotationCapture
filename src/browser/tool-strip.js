@@ -5,8 +5,10 @@ import {toolIcon} from "../renderer/annotation/toolIcons";
 import {resultPreview} from "./result-card";
 export {toolIcon};
 export {recognitionCard, recognitionRequest, resultPreview} from "./result-card";
+export {numericDisplay} from "../main/formulaOutput";
 export {submitTools};
 import {captureResultSlot} from "../renderer/annotation/captureResult";
+import {substitutionExpression,substitutionPlan} from "./result-substitution";
 
 // One entry tree, independent of what happens after OCR. The preference
 // shelf is a child of the popover, so crossing its bridge keeps the tray open.
@@ -183,9 +185,31 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
     editor.rows=2;
     editor.maxLength=8192;
     editor.setAttribute("aria-label",local("识别结果与原式","Recognition result and expression"));
-    panel.append(preview,editor);
-    let binding,timer,epoch=0;
-    const add=(name,icon,zh,en,run)=>command(panel,name,icon,local(zh,en),run,report);
+    const substitution=document.createElement("div");
+    substitution.className="inkSubstitution";
+    substitution.hidden=true;
+    const duplicate=document.createElement("textarea");
+    duplicate.rows=1;
+    duplicate.readOnly=true;
+    duplicate.setAttribute("aria-label",local("代入原式","Substitution expression"));
+    const assignments=document.createElement("div");
+    assignments.className="inkAssignments";
+    substitution.append(duplicate,assignments);
+    const controls=document.createElement("div");
+    controls.className="inkResultControls";
+    panel.append(preview,editor,substitution,controls);
+    let binding,timer,epoch=0,canCompute=true,defaultDecimal=false,plan;
+    const fields=new Map();
+    const tray=parent.closest(".inkEdgeTray");
+    const rack=tray?.parentElement.querySelector(":scope > .inkResults");
+    const rackPosition=rack && new ResizeObserver(()=>{
+        const popup=tray.getBoundingClientRect(), results=rack.getBoundingClientRect();
+        const overlaps=popup.left<results.right && popup.right>results.left;
+        const offset=overlaps?Math.max(74,Math.ceil(popup.bottom-tray.parentElement.getBoundingClientRect().top+8)):74;
+        const top=`${offset}px`;
+        if(rack.style.getPropertyValue("--ink-result-top")!==top) rack.style.setProperty("--ink-result-top",top);
+    });
+    const add=(name,icon,zh,en,run)=>command(controls,name,icon,local(zh,en),run,report);
     const write=add("fill","paste","填入","Fill",async()=>{
         if(!binding) return;
         const op=binding;
@@ -212,12 +236,13 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
     decimals.min="0";decimals.max="14";
     decimals.title=local("小数位数","Decimal places");
     decimals.setAttribute("aria-label",decimals.title);
-    panel.append(decimals);
-    const reset=()=>{decimals.value=String(decimalPlaces(preferences()));};
+    controls.append(decimals);
+    const reset=()=>{decimals.value=String(decimalPlaces(preferences()));resizeFields();};
     decimals.onchange=async()=>{
         try {await save({calculatorDecimalPlaces:precision()});}
         catch(error) {reset();report(error.message);}
     };
+    decimals.oninput=()=>{epoch++;resizeFields();};
     const decimal=add("decimal","number","小数","Decimal",()=>evaluate(precision()));
     add("back","down","返回批注","Back to annotation",back);
     assertGroup("result",panel);
@@ -234,38 +259,114 @@ export function resultEditor(parent,{local,report,preferences,save,typeset,calcu
         preview.replaceChildren(...parts.map(part=>resultPreview(part,typeset,tr)));
         preview.hidden=!parts.length;
     }
+    function sourceExpression() {
+        return editor.value===binding?.text && binding.calculationSource
+            ? binding.calculationSource : editor.value.trim();
+    }
+    function resizeFields() {
+        const length=Math.max(...editor.value.split("\n").map(line=>line.length));
+        const assignmentSize=[...fields].reduce((width,[name,{input}])=>{
+            const size=Math.max(5,input.value.length+1);
+            input.style.setProperty("--ink-input-size",`${size}ch`);
+            return width+(name.length+size+4)*8;
+        },0);
+        decimals.style.setProperty("--ink-input-size",`${Math.max(3,decimals.value.length+1)}ch`);
+        const expressionSize=Math.max(100,length*8+24);
+        duplicate.style.setProperty("--ink-expression-size",`${expressionSize}px`);
+        parent.style.setProperty("--ink-editor-width",`${Math.max(390,expressionSize+assignmentSize+38)}px`);
+    }
+    function refreshSubstitution() {
+        const source=sourceExpression();
+        // The recognition card retains the calculator's original notation,
+        // including conditions and domain restrictions, for later evaluation.
+        plan=substitutionPlan(source);
+        const shown=substitutionPlan(editor.value).variables.length;
+        const variables=canCompute && shown?plan.variables:[];
+        for(const [name,field] of fields) if(!variables.includes(name)) {
+            field.label.remove();
+            fields.delete(name);
+        }
+        for(const name of variables) {
+            let field=fields.get(name);
+            if(!field) {
+                const label=document.createElement("label");
+                label.append(name+" =");
+                const input=document.createElement("input");
+                input.type="text";
+                input.autocomplete="off";
+                input.spellcheck=false;
+                input.setAttribute("aria-label",name+" =");
+                input.value=plan.given.get(name) || "";
+                input.oninput=()=>{epoch++;resizeFields();};
+                input.onkeydown=event=>{
+                    if(event.isComposing || event.key!=="Enter") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void Promise.resolve().then(()=>evaluate(defaultDecimal?precision():undefined,true)).catch(error=>report(error.message));
+                };
+                label.append(input);
+                field={label,input};
+                fields.set(name,field);
+            }
+            assignments.append(field.label);
+        }
+        duplicate.value=editor.value;
+        substitution.hidden=!variables.length;
+        resizeFields();
+    }
     editor.oninput=()=>{
         epoch++;
+        refreshSubstitution();
         clearTimeout(timer);
         timer=setTimeout(()=>showPreview(editor.value?[editedPart(editor.value)]:[]),190);
     };
-    async function evaluate(places) {
-        const source=editor.value===binding?.text && binding.calculationSource
-            ? binding.calculationSource : editor.value.trim();
+    async function evaluate(places,forced=false) {
+        defaultDecimal=places!==undefined;
+        const substitute=!substitution.hidden && (forced || [...fields.values()].some(({input})=>input.value.trim()));
+        const source=substitute?substitutionExpression(plan,new Map([...fields].map(([name,{input}])=>[name,input.value]))):sourceExpression();
         const now=++epoch;
-        const output=await calculate(source,places);
+        const result=await calculate(source,places);
         if(now!==epoch || panel.hidden) return;
+        const output=typeof result==="string"?editedPart(result):result;
         clearTimeout(timer);
-        editor.value=output;
-        showPreview([editedPart(output)]);
-        report(source+" = "+output);
+        if(substitute) {
+            pin({text:output.text,displayParts:[output]});
+        } else {
+            editor.value=output.text;
+            refreshSubstitution();
+            showPreview([output]);
+        }
+        report(source+" = "+output.text);
     }
     function close() {
         clearTimeout(timer);
         epoch++;
+        rackPosition?.disconnect();
+        rack?.style.removeProperty("--ink-result-top");
         binding=undefined;
+        fields.clear();
+        assignments.replaceChildren();
+        substitution.hidden=true;
+        parent.style.removeProperty("--ink-editor-width");
         panel.hidden=true;
     }
     function open(text,op,{canFill=false,canCalculate=true}={}) {
         close();
-        reset();
         editor.value=text;
         binding=op;
+        canCompute=canCalculate;
+        defaultDecimal=(op?.outputFormat ?? preferences().outputFormat)==="calculatorDecimal";
+        reset();
+        refreshSubstitution();
         write.hidden=!canFill;
         for(const el of [exact,decimal,decimals]) visible(el,canCalculate);
         showPreview(op?.displayParts || (text?[editedPart(text)]:[]));
         editor.rows=Math.max(2,Math.min(7,text.split("\n").length));
         panel.hidden=false;
+        if(rackPosition) {
+            rackPosition.observe(tray);
+            rackPosition.observe(rack);
+        }
     }
     return {editor,panel,open,close,reset};
 }

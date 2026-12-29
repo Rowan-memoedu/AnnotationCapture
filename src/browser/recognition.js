@@ -3,7 +3,7 @@ import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
 import {recognitionCard, recognitionRequest} from "./result-card";
 import {rpc} from "./editor";
 
-import {asPng} from "./area";
+import {asPng,prepareCalculationInk} from "./area";
 import {matchPersonalChoice} from "./choice-content";
 import {prepareChoiceInk} from "./choice-ink";
 export async function calculate(expression,decimalPlaces,cas=true) {
@@ -30,7 +30,10 @@ export async function readInk({page,image,mode,target,preferences}) {
     if(!mapped) {
         const options={...recognitionRequest(format),formulaMode:"shared",provider:preferences.ocrProvider};
         let value;
-        try {value=await rpc("read",{ticket,png,options});}
+        try {
+            const calculationPng=await asPng(await prepareCalculationInk(image.png,format,image.screen));
+            value=await rpc("read",{ticket,png:calculationPng,options});
+        }
         catch(error) {throw Error(choiceClarify || error.message);}
         if(!value.latex) throw Error("未识别到可用的公式");
         const card=await recognitionCard(value,format,calculateWhiteboardResult,
@@ -87,7 +90,7 @@ export async function readInk({page,image,mode,target,preferences}) {
         formatWebAnswers(spec,data.answers);
     const displayParts=answers.map(({id,value:text})=>context.fields.find(field=>field.id===id)?.format==="latex"?{text,latex:text}:{text});
     const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
-    return {ticket,answers,identity:begin.identity,displayParts,calculationSource,text:answers.map(a=>a.value).join("\n")};
+    return {ticket,answers,identity:begin.identity,displayParts,calculationSource,outputFormat:format,text:answers.map(a=>a.value).join("\n")};
 }
 async function readChoice(begin,png,format,decimalPlaces) {
     const field=begin.context.fields[0];

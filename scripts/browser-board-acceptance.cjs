@@ -270,7 +270,9 @@ const path=require("node:path");
             assert.deepEqual((await shadow(".inkEditor:not([hidden])")).visible,
                 ["copy","pin","insert","exact","decimal","back"]);
             await page.keyboard.press("Escape");
-            await page.mouse.move(b.x+115,b.y+b.height-4);
+            await page.mouse.move(b.x+115,b.y+b.height-100,{steps:7});
+            await page.waitForTimeout(100);
+            await page.mouse.move(b.x+115,b.y+b.height-4,{steps:7});
             await page.waitForTimeout(410);
             assert.equal((await shadow(".inkEdgeTray")).shown,false);
             assert.equal(await tools.getAttribute("data-revealed"),"");
@@ -281,6 +283,64 @@ const path=require("node:path");
             await page.mouse.move(b.x+105,b.y+150);
             await page.waitForTimeout(410);
             assert.equal(await tools.getAttribute("data-revealed"),null);
+            assert.deepEqual(await canvas.boundingBox(),b);
+
+            await page.mouse.move(b.x+100,b.y+4,{steps:7});
+            await page.waitForTimeout(260);
+            await touch("更多",true);
+            await touch("输入原式",true);
+            const editField=async (selector,value)=>{
+                const input=await shadow(selector);
+                assert.ok(input?.width>0,selector);
+                await page.mouse.click(input.x,input.y);
+                await page.keyboard.press("ControlOrMeta+a");
+                await page.keyboard.type(value);
+            };
+            const original=".inkEditor > textarea";
+            await editField(original,"9/10*15+1/10*7");
+            assert.equal((await shadow(".inkSubstitution")).hidden,true);
+            await editField(original,"3*((9-8*y)^-1)^(1/2)");
+            assert.equal((await shadow(".inkSubstitution textarea")).value,"3*((9-8*y)^-1)^(1/2)");
+            assert.ok((await shadow('.inkAssignments input[aria-label="y ="]')).width>0);
+            await editField('.inkEditor input[type="number"]',"4");
+            await editField('.inkAssignments input[aria-label="y ="]',"0.105");
+            await touch("小数",true);
+            for(let i=0;i<80 && !(await shadow(".inkResults"))?.text.includes("1.0502");i++) await page.waitForTimeout(75);
+            assert.ok((await shadow(".inkResults")).text.includes("1.0502"),"substitution pins the decimal result");
+            assert.equal((await shadow(original)).value,"3*((9-8*y)^-1)^(1/2)");
+            await editField('.inkAssignments input[aria-label="y ="]',"0.5");
+            await page.keyboard.press("Enter");
+            for(let i=0;i<80 && !(await shadow(".inkResults"))?.text.includes("1.3416");i++) await page.waitForTimeout(75);
+            assert.ok((await shadow(".inkResults")).text.includes("1.3416"),"Enter reuses the selected decimal mode");
+            await touch("精确值",true);
+            for(let i=0;i<80 && !(await shadow(".inkResults .ac-recognition-math"))?.width;i++) await page.waitForTimeout(75);
+            assert.ok((await shadow(".inkResults .ac-recognition-math"))?.width>0,"CAS result uses the formula preview");
+            const small=(await shadow(".inkEditor")).width;
+            await editField(original,"x+y+z+"+"1+".repeat(35)+"2");
+            for(const name of ["x","y","z"]) assert.ok((await shadow('.inkAssignments input[aria-label="'+name+' ="]')).width>0);
+            assert.equal(await shadow('.inkAssignments input[aria-label="q ="]'),null);
+            const wide=await shadow(".inkEditor");
+            assert.ok(wide.width>=small && wide.x-wide.width/2>=b.x && wide.x+wide.width/2<=b.x+b.width);
+            let separated=false;
+            for(let i=0;i<15 && !separated;i++) {
+                await page.waitForTimeout(80);
+                const rack=await shadow(".inkResults"), popup=await shadow(".inkEdgeTray");
+                separated=rack.x-rack.width/2>=popup.x+popup.width/2 || rack.y-rack.height/2>=popup.y+popup.height/2;
+            }
+            if(process.env.ANNOTATION_EVIDENCE) await page.screenshot({path:path.join(process.env.ANNOTATION_EVIDENCE,
+                canvas===paper?"substitution-split.png":"substitution-full.png")});
+            assert.ok(separated,JSON.stringify({rack:await shadow(".inkResults"),popup:await shadow(".inkEdgeTray")}));
+            await page.keyboard.press("Escape");
+            // Clear the test-only cards before continuing the drawing fixture.
+            for(let i=0;i<3;i++) {
+                const card=await shadow(".inkResults > div");
+                await page.mouse.move(card.x,card.y,{steps:5});
+                await page.waitForTimeout(120);
+                const remove=await shadow('.inkResults > div [aria-label="移除"]');
+                await page.mouse.click(remove.x,remove.y);
+            }
+            await page.mouse.move(b.x+105,b.y+150);
+            await page.waitForTimeout(410);
             assert.deepEqual(await canvas.boundingBox(),b);
         };
         assert.equal(await page.locator("#wrap > [data-ma-column]").count(),1);

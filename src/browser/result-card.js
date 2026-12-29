@@ -24,9 +24,10 @@ export async function recognitionCard(value, format, calculate, decimals, academ
         calculatorSupported:input.calculatorSupported},format==="calculatorDecimal"?decimals:undefined,calculate);
     const displayParts=output.displayParts;
     // Keep the calculator input separate from the rendered MA LaTeX.
-    const calculationSource=ok && format.startsWith("calculator") && displayParts.length===1
-        ? normalized.calculatorParts?.[0] || normalized.formulas?.[0] || normalized.latex : undefined;
-    return {text:output.latex,displayParts,parts:displayParts.map(part=>part.text),calculationSource,
+    const calculationSource=format.startsWith("calculator") && displayParts.length===1
+        ? normalized.calculatorParts?.[0] ?? (normalized.calculatorSupported===false
+            ? undefined : normalized.formulas?.[0] || normalized.latex) : undefined;
+    return {text:output.latex,displayParts,parts:displayParts.map(part=>part.text),calculationSource,outputFormat:format,
         warning:ok?undefined:output.message,review:!ok};
 }
 

@@ -16,6 +16,8 @@
 1. 启用所需类别。用无私人信息的截图做一次批注，触发一次公式识别或模拟填答。等待面板显示上传成功，记下回执编号。
 2. 从 GitHub 的 `diagnostics-` 预发布下载同编号的 `.jwe`。在持有维护密钥的电脑使用 `node scripts/decrypt-diagnostic.mjs <附件路径> <输出 JSON 路径>`。输出目录应仅维护人员可访问。
 3. 对公式识别，将 `ANNOTATION_REGRESSION_FILE` 指向解密后 `event` 为 `recognize` 的 JSON，用 `ANNOTATION_REGRESSION_EXPECTED` 指定独立核对的预期公式，沿用 `ANNOTATION_INVITE_FILE` 指定隔离验收邀请码文件。运行 `node scripts/replay-ocr-regression.cjs`，核对 `original-pixels-replay.json` 的输入摘要和实际输出。
+
+如果只保留了录屏，可在私密验收目录中使用原片已核对的公式区域裁剪作为回归输入。用 JSON 指定 `inputKind: "video-frame-crop"`、相对该 JSON 的 `png` 路径、`expected`（计算器表达式）、`expectedCalculation`（预期结果）、`decimalPlaces` 和 `observedIncorrect`（录屏中错误结果）。同一回放命令通过隔离浏览器执行白板的计算识别图像准备，再执行多公式识别及本地计算。需配好现有 Playwright 验收入口。`video-frame-replay.json` 记录识别表达式、计算结果、原始裁剪和实际提交图的摘要。裁剪图和真实录像保留在私密目录。
 4. 对网页填答或批注回归，按诊断记录中的存档编号、识别图像、填答阶段与题目上下文在模拟环境复测，分别记录上传与回归结果。
 
 ## 网关部署

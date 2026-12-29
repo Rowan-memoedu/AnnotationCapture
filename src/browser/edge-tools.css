@@ -60,12 +60,12 @@ dialog.inkLanguage button:is(:hover,:focus-visible,[aria-pressed=true]) {
 .inkDiamond .inkIcon {transform:rotate(45deg) scale(.88)}
 .inkResults {
     position: absolute;
-    inset: 74px 12px auto auto;
+    inset: var(--ink-result-top, 74px) 12px auto auto;
     z-index: 2;
     pointer-events: auto;
     display: grid;
     gap: 7px;
-    max-height: calc(100% - 160px);
+    max-height: calc(100% - var(--ink-result-top, 74px) - 86px);
     width: max-content;
     max-width: min(76%, 420px);
     overflow: auto;
@@ -319,14 +319,33 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
     transform: translateX(-50%) rotate(45deg);
 }
 .inkEdgeTray .inkEditor:not([hidden]) {
-    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
-    gap: 3px; width: 100%; min-width: 0;
+    display: grid; grid-template-columns: minmax(0, 1fr);
+    gap: 6px; width: 100%; min-width: 0;
 }
 .inkEdgeTray .inkEditor textarea {
-    resize: vertical; flex: 1 0 100%; max-height: 28vh; box-sizing: border-box;
+    resize: vertical; width: 100%; min-width: 0; max-height: 28vh;
+    field-sizing: content; box-sizing: border-box;
     font: 14px/1.45 Consolas,monospace;
 }
-.inkEdgeTray .inkEditor input[type=number] { width: 4.8em; box-sizing: border-box; }
+.inkEdgeTray .inkSubstitution { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inkEdgeTray .inkSubstitution textarea {
+    flex: 1 1 min(100%, var(--ink-expression-size, 12ch));
+    width: auto; max-width: 100%;
+}
+.inkEdgeTray .inkAssignments, .inkEdgeTray .inkResultControls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    min-width: 0;
+}
+.inkEdgeTray .inkResultControls { justify-content: center; gap: 3px; }
+.inkEdgeTray .inkAssignments label {
+    display: flex; flex: 0 1 auto; gap: 4px; align-items: center; min-width: 0;
+    max-width: 100%; white-space: nowrap;
+}
+.inkEdgeTray .inkEditor input {
+    box-sizing: content-box; width: var(--ink-input-size, 5ch);
+    min-width: 3ch; max-width: calc(100% - 28px);
+}
+.inkEdgeTray .inkAssignments label input { flex: 0 1 auto; }
 .inkEdgeTray[data-edge=top] > :is(.inkShelf:not(.inkFlyout),.inkDetail) {
     width: min(390px, var(--board-available, calc(100vw - 34px)));
     max-width: 100%;
@@ -334,6 +353,9 @@ button.inkEdgeTab[aria-expanded=true] { opacity: 0; }
     padding: 7px 3px 2px;
     margin-top: 5px;
     border-top: 1px solid #dbe6ed;
+}
+.inkEdgeTray[data-edge=top] > :is(.inkShelf,.inkDetail):has(.inkEditor:not([hidden])) {
+    width: min(var(--ink-editor-width, 390px), var(--board-available, calc(100vw - 34px)));
 }
 .inkEdgeTray[data-edge=top] :is(button,input,select,textarea):not(.inkTool) {
     color: #223f56;
