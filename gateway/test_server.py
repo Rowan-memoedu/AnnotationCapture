@@ -15,7 +15,7 @@ import urllib.request
 import zlib
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
-from server import match_choice_content, has_leading_decimal_mark, explicit_leading_decimal
+from server import match_choice_content, has_leading_decimal_mark, explicit_leading_decimal, has_fractional_exponent, has_raised_right_group
 from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, FractionInkLayout, fraction_ink_ambiguous, fraction_ink_components, fraction_ink_layout, fraction_rgba, fraction_png_url, compact_fraction_digit_view
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
@@ -1227,6 +1227,65 @@ class GatewayTests(unittest.TestCase):
             self.assertTrue(explicit_leading_decimal(value))
         for value in ("7", "7.", "2.7", "2*7"):
             self.assertFalse(explicit_leading_decimal(value))
+
+    def test_fractional_exponent_choice_confirms_placement_without_option_content(self):
+        token = self.login()
+        power, factor = r"x^{5/7}", r"\frac{5x}{7}"
+        context = {"question": "Choose the matching expression. [[s1]]", "fields": [
+            {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+             "optionLabels": [f"${power}$", f"${factor}$", "$42$"]}], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png()}
+        for initial, review, raised, expected in ((power, power, True, "a"), (factor, factor, False, "b"),
+                                                  (factor, factor, True, None), (factor, power, True, None),
+                                                  (power, factor, True, None)):
+            with self.subTest(initial=initial, review=review, raised=raised):
+                self.upstream.replies = map(json.dumps, (handwritten(initial), handwritten(review)))
+                with patch("server.raised_fraction_ink", return_value=raised):
+                    result = self.request("/answer-fields", payload, token)[1]
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
+                    self.assertNotIn("answers", result)
+                review_messages = self.upstream.requests[-1]["body"]["messages"]
+                self.assertIn("main writing baseline", review_messages[0]["content"])
+                self.assertNotIn(power, review_messages[1]["content"][0]["text"])
+
+        split = handwritten(candidates=[{"text": "x", "rows": []}, {"text": "5/7", "rows": []}])
+        for confirmation, expected in ((power, "a"), (factor, None)):
+            self.upstream.replies = map(json.dumps, (split, handwritten(power), handwritten(confirmation)))
+            with patch("server.raised_fraction_ink", return_value=True):
+                result = self.request("/answer-fields", payload, token)[1]
+            if expected:
+                self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+            else:
+                self.assertEqual(result["status"], "clarify")
+                self.assertNotIn("answers", result)
+        self.upstream.replies = iter([json.dumps(split), json.dumps(split)])
+        with patch("server.raised_fraction_ink", return_value=False):
+            self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+        self.upstream.replies = iter([json.dumps(handwritten("b"))])
+        with patch("server.raised_fraction_ink", return_value=False):
+            self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "b"}])
+
+    def test_fractional_exponent_geometry_and_label_detection(self):
+        def component(left, top, right, bottom):
+            return left, top, right, bottom, {}
+        base = component(8, 55, 40, 125)
+        raised = [base, component(52, 12, 72, 44), component(74, 10, 86, 48), component(88, 14, 109, 46)]
+        self.assertTrue(has_raised_right_group(raised))
+        self.assertTrue(has_raised_right_group(raised + [component(125, 70, 150, 120)]))
+        self.assertTrue(has_raised_right_group(raised + [component(39, 110, 42, 124)]))
+        flat = [base, component(52, 55, 72, 125), component(74, 55, 86, 125), component(88, 55, 109, 125)]
+        far = [base, component(160, 12, 180, 44), component(182, 10, 194, 48), component(196, 14, 217, 46)]
+        self.assertFalse(has_raised_right_group(flat))
+        self.assertFalse(has_raised_right_group(far))
+        self.assertFalse(has_raised_right_group([component(0, 10, 20, 42), component(32, 12, 54, 44),
+                                                  component(0, 52, 55, 55), component(12, 66, 31, 95)]))
+        for value in (r"$x^{(5/7)}$", r"$x^{\frac{3}{4}}$", r"$x^{5/7}+2$"):
+            self.assertTrue(has_fractional_exponent(value))
+        for value in (r"$\frac{5x}{7}$", "$x^2/7$", "$7$"):
+            self.assertFalse(has_fractional_exponent(value))
 
     def test_choice_uniform_length_units_allow_only_unique_numeric_content(self):
         token = self.login()
