@@ -1870,6 +1870,36 @@ class GatewayTests(unittest.TestCase):
                                               "15*((9)/(10))+((7)/(10))",
                                               "15*((9)/(10))-((7)/(10))"])
 
+    def test_flat_fraction_calculation_requires_independent_reading_on_one_expression(self):
+        original = r"\frac{2}{7}\times14+\frac{6}{9}\times3"
+        alternate = r"\frac{2}{7}\times14+\frac{1}{9}\times3"
+        unchanged = [["2", "7"], ["6", "9"]]
+        corrected = [["2", "7"], ["1", "9"]]
+        for digit_reply, expected in ((corrected, alternate), (unchanged, original)):
+            self.upstream.replies = iter(map(json.dumps, [
+                {"f": original}, {"f": alternate, "fractions": corrected}, {"fractions": digit_reply},
+            ]))
+            result = self.provider.recognize_multiple_formulas(png(), "calculator")
+            self.assertEqual(result["sourceFormulas"], [expected])
+            self.assertEqual(result["formulas"], [calculator_selection_notation(expected)])
+            prompts = [item["body"]["messages"][0]["content"] for item in self.upstream.requests[-3:]]
+            self.assertIn("independent results", prompts[0])
+            self.assertIn("complete expression", prompts[1])
+            self.assertIn("fraction bars", prompts[2])
+        self.upstream.replies = iter(map(json.dumps, [{"f": original}, {"f": original, "fractions": unchanged}]))
+        self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], [original])
+        for review, digits in (({"f":alternate, "fractions":unchanged}, None),
+                               ({"f":alternate.replace("14", "15"), "fractions":corrected}, None),
+                               ({"f":alternate, "fractions":corrected}, [["2", "7"], ["8", "9"]])):
+            self.upstream.replies = iter(map(json.dumps, [{"f":original}, review, {"fractions":digits}]))
+            with self.assertRaises(ValueError):
+                self.provider.recognize_multiple_formulas(png(), "calculator")
+        for entries in ([r"\sqrt{\frac{2}{7}\times\frac{6}{9}}"], [r"\frac{2}{7}", r"\frac{6}{9}"]):
+            self.upstream.replies = iter([json.dumps({"f": entries})])
+            before = len(self.upstream.requests)
+            self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], entries)
+            self.assertEqual(len(self.upstream.requests), before + 1)
+
     def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
         token = self.login()
         self.upstream.content = json.dumps({"formulas": [{"latex": r"34\%"},
