@@ -160,6 +160,7 @@ const captureResults = new Map<
     string,
     Awaited<ReturnType<FormulaJobs["captureResult"]>>
 >();
+const captureReviewReadings = new Map<string, string[]>();
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
 let webAnswerBinding: Promise<void> | undefined;
@@ -408,6 +409,7 @@ function prepareCaptureWindow() {
             refreshTray();
         }
         captureResults.clear();
+        captureReviewReadings.clear();
         webCapture = undefined;
         webAnswerTarget = undefined;
         webAnswerReason = "";
@@ -1175,12 +1177,14 @@ handle("clipboardStatus", () => jobs.clipboardStatus());
 handle("captureFormulaResult", async (id) => {
     const result = await jobs.captureResult(id);
     if (!result) return null;
-    const canFill = captureResults.has(id);
+    const job = jobs.get(id);
+    const canFill = captureResults.has(id) && !job.recognitionWarning;
     if (canFill) captureResults.set(id, result);
     return {
         ...result,
         canFill,
-        academyFormat: usesMathAcademyFormat(jobs.get(id)),
+        academyFormat: usesMathAcademyFormat(job),
+        recognitionWarning: job.recognitionWarning,
     };
 });
 handle("fillCaptureFormulaResult", async (id) => {
@@ -1188,6 +1192,7 @@ handle("fillCaptureFormulaResult", async (id) => {
     if (!result || !activeCapture || !captureSaving)
         throw Error("批注已切换，请重新进入原题");
     const job = jobs.get(id);
+    if (job.recognitionWarning) throw Error(job.recognitionWarning);
     if (job.outputIssue) throw Error(job.outputIssue);
     if (job.latex !== result.latex || job.displayParts !== result.displayParts)
         throw Error("识别结果已改变，请重新框选");
@@ -1394,6 +1399,30 @@ handle(
         } catch (error) {
             log.stage = "recognition-failed";
             log.error = error instanceof Error ? error.message : String(error);
+            const response = log.gateway?.response as
+                | { readings?: unknown }
+                | undefined;
+            const readings = Array.isArray(response?.readings)
+                ? response.readings
+                      .filter(
+                          (entry): entry is string =>
+                              typeof entry === "string" &&
+                              entry.length <= 8192 &&
+                              !!entry.trim(),
+                      )
+                      .slice(0, 12)
+                : (log.plainRecognition?.displayParts?.map(
+                      ({ text }) => text,
+                  ) ?? []);
+            if (
+                readings.length &&
+                !request.signal.aborted &&
+                target === webAnswerTarget &&
+                activeCapture
+            ) {
+                captureReviewReadings.set(archiveId, readings);
+                return { archiveId, readings, warning: log.error };
+            }
             throw error;
         } finally {
             if (webAnswerRequest === request) webAnswerRequest = undefined;
@@ -1489,6 +1518,18 @@ handle("webAnswerFill", async (id) => {
         await archive.saveWebAnswer(log);
     }
     return log.receipt;
+});
+handle("copyWebAnswerReading", async (archiveId, index) => {
+    const readings = captureReviewReadings.get(archiveId);
+    if (!activeCapture || !readings) throw Error("批注已切换，请重新识别");
+    if (
+        index !== undefined &&
+        (!Number.isInteger(index) || index < 0 || index >= readings.length)
+    )
+        throw Error("无效的识别结果编号");
+    await jobs.copyResultText(
+        index === undefined ? readings.join("\n") : readings[index],
+    );
 });
 handle("configure", (input) => {
     const rollback = registerShortcuts(input);

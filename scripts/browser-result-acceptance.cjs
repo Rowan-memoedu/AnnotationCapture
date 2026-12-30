@@ -245,18 +245,22 @@ async function checkRepeatedFill(browser) {
             const png=Uint8Array.from(atob(data.png.split(",")[1]),c=>c.charCodeAt(0));
             const view=new DataView(png.buffer);
             const width=view.getUint32(16),height=view.getUint32(20);
+            if(path.endsWith("/recognize")) {
+                if(data.context || data.outputFormat!=="calculator" || !data.multipleFormulas || !data.includeReadings)
+                    throw Error("Ordinary recognition must use the context-free calculator route");
+                self.decimalRequests.push({route:"recognize",width,height});
+                return Response.json({latex:"1/3",calculatorSupported:true,formulas:["1/3"],sourceFormulas:["1/3"]});
+            }
             // Pointer distances are CSS pixels. The overlay bitmap can use
             // a different raster scale. Allow up to 12px for caps and rounding.
             const dx=width-Math.round(140*self.inkScale.x);
             const dy=height-Math.round(68*self.inkScale.y);
             if(dx<39 || dy<39 || dx>52 || dy>52)
                 throw Error("Unexpected padded ink dimensions "+width+"x"+height);
-            if(path.endsWith("/recognize")) {
-                self.decimalRequests.push(data.outputFormat);
-                return Response.json({latex:"1/3",calculatorSupported:true,formulas:["1/3"],sourceFormulas:["1/3"]});
-            }
-            if(!path.endsWith("/answer-fields") || !data.includeCalculation) throw Error("Unexpected request");
-            self.decimalRequests.push(data.decimalPlaces);
+            if(!path.endsWith("/answer-fields") || !data.includeCalculation || !data.includeReadings || data.context.fields.length!==3)
+                throw Error("Unexpected mapped submission request");
+            self.decimalRequests.push({route:"answer-fields",width,height,decimals:data.decimalPlaces});
+            if(self.clarifyFields) return Response.json({status:"clarify",message:"The blank assignment is ambiguous.",readings:["1/3","2/3"]});
             return Response.json({status:"ready",answers:data.context.fields.map(({id},i)=>({
                 id,value:(i+1)+"/3",calculation:(i+1)+"/3"
             }))});
@@ -313,7 +317,7 @@ async function checkRepeatedFill(browser) {
         },url);
         throw Error("Missing "+selector+": "+JSON.stringify(detail));
     };
-    for(const primary of ["Recognize","Submit"]) {
+    async function recognize(primary) {
         await page.mouse.move(200,200);
         await page.mouse.move(510,4,{steps:5});
         await page.waitForTimeout(280);
@@ -323,6 +327,9 @@ async function checkRepeatedFill(browser) {
         await page.mouse.move(...await button(fly+' [data-ink-action="full"]'),{steps:10});
         await page.mouse.click(...await button(fly+' [data-ink-preference="calculatorDecimal"]'));
         await page.mouse.click(...await button('.inkCapture[data-scope="full"] button.primary'));
+    }
+    for(const primary of ["Recognize","Submit"]) {
+        await recognize(primary);
         if(primary==="Recognize") {
             await button(".inkResults .ac-capture-result");
             const cdp=await browser.newCDPSession(page);
@@ -334,7 +341,27 @@ async function checkRepeatedFill(browser) {
     }
     await page.waitForFunction(()=>document.querySelector("input").value==="0.33",null,{timeout:6000});
     assert.deepEqual(await values(),["0.33","0.67","1"]);
-    assert.deepEqual(await worker.evaluate(()=>self.decimalRequests),[2,2],"same mapped OCR request regardless of intent");
+    const [plain,mapped]=await worker.evaluate(()=>self.decimalRequests);
+    assert.deepEqual([plain.route,mapped.route,mapped.decimals],["recognize","answer-fields",2]);
+    const ratio=Math.min(3,360/mapped.height,Math.sqrt(4_000_000/(mapped.width*mapped.height)));
+    assert.ok(ratio>1,"synthetic small ink exercises grayscale enlargement");
+    assert.deepEqual([plain.width,plain.height],[Math.floor(mapped.width*ratio),Math.floor(mapped.height*ratio)],"same padded ink, independently enlarged for ordinary recognition");
+    await page.locator("#step-current input").nth(1).fill("");
+    await page.locator("#step-current input").nth(2).fill("");
+    await worker.evaluate(()=>{self.clarifyFields=true;});
+    await recognize("Submit");
+    await button(".inkResults > div:first-child .inkResultWarning");
+    const review=await worker.evaluate(async url=>{
+        const [tab]=await chrome.tabs.query({url});
+        const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+            const card=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]")).querySelector(".inkResults > div");
+            return {rows:card.querySelectorAll(".ac-result-row").length,fill:!!card.querySelector(".ac-fill-result")};
+        }});
+        return result;
+    },url);
+    assert.deepEqual(review,{rows:2,fill:false});
+    assert.deepEqual(await values(),["0.33","",""]);
+    assert.deepEqual(await worker.evaluate(()=>self.decimalRequests.map(request=>request.route)),["recognize","answer-fields","answer-fields"]);
     assert.equal(await page.evaluate(()=>window.graded),0);
 }
 

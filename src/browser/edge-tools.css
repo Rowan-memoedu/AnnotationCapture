@@ -142,6 +142,7 @@ dialog.inkLanguage button:is(:hover,:focus-visible,[aria-pressed=true]) {
     font:12px/1.4 system-ui,sans-serif;
 }
 .inkResults .inkPinActions { grid-column:1/-1; flex-wrap:wrap; }
+.inkResults .inkResultMatch { grid-column:1/-1; min-width:0; font-size:12px; overflow-wrap:anywhere; }
 .inkResults .inkPinActions { display:none; justify-content:flex-end; }
 .inkResults > div:is(:hover,:focus-within) .inkPinActions { display:flex; }
 .inkResults button:hover, .inkResults .ac-primary { background:#e7f3fc; }

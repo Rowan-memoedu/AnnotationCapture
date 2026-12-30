@@ -197,6 +197,7 @@ export class FormulaJobs {
     ) {
         result.status = "recognizing";
         result.outputIssue = undefined;
+        result.recognitionWarning = undefined;
         result.message = "正在识别选定批注…";
         this.changed();
         const start = prepared?.startedAt ?? Date.now();

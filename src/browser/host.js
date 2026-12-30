@@ -9,8 +9,7 @@ import {createIsolatedElement} from "@webext-core/isolated-element";
 import css from "./host.css";
 import {createEditor,rpc} from "./editor";
 import {layout} from "./layout";
-import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recognition";
-import {matchPersonalChoice} from "./choice-content";
+import {readInk,calculate,writeAnswers,pinnedAnswers} from "./recognition";
 import {calculateWhiteboardResult,warmWhiteboardCalculator} from "../main/whiteboardCalculator";
 import {numericDisplay} from "../main/formulaOutput";
 import {siteAdapter} from "../../browser/sites.mjs";
@@ -313,7 +312,7 @@ async function mount() {
             } catch(error) {message(error.message);}
             finally {busy=false;}
         };
-        pins.pin({...card,typeset,fill:card.identity?()=>fill():undefined,fillPart:card.identity?fill:undefined,insert:()=>active().call("insert",card.text).catch(error=>message(error.message)),edit:()=>{
+        pins.pin({...card,typeset,fill:card.identity&&!card.review?()=>fill():undefined,fillPart:card.identity&&!card.review&&!card.choice?fill:undefined,insert:()=>active().call("insert",card.text).catch(error=>message(error.message)),edit:()=>{
             const board=active();
             if(card.identity && board && from===page) {
                 const request=operation;
@@ -331,15 +330,10 @@ async function mount() {
     async function send(text,op=binding) {
         if(!op?.pinned || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision || op!==binding)
             throw Error("笔迹或页面已变化，请重新识别");
-        if(op.pinned.choice && text!==op.pinned.text) {
-            text=await matchPersonalChoice(op.pinned.choice,{ink:[text]},calculate,choiceAnswer);
-            if(!text) throw Error("请填写与一个选项等价的答案，或填写单个有效选项编号");
-            if(op!==binding || op.page!==page || op.mode!==mode || await active().call("revision")!==op.revision)
-                throw Error("笔迹或页面已变化，请重新识别");
-        }
-        const pending=await pinnedAnswers(page,op.pinned,target.value);
-        if(binding!==op || page!==op.page) return;
-        if(text===op.pinned.text) text=pending.text;
+        const editedChoice=op.pinned.choice && text!==op.pinned.text?text:undefined;
+        const pending=await pinnedAnswers(page,op.pinned,target.value,undefined,editedChoice);
+        if(binding!==op || page!==op.page || op.mode!==mode || await active().call("revision")!==op.revision) return;
+        if(text===op.pinned.text || editedChoice!==undefined) text=pending.text;
         const count=await writeAnswers(pending,text,preferences.overwriteWebAnswers,english());
         if(binding!==op) return;
         binding=undefined;
@@ -386,7 +380,7 @@ async function mount() {
                         top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale});
                     return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection),statementLayout,
                         statementAttempt:academy&&mode==="page"&&request.intent==="submit"},
-                        mode,target:target.value,preferences,signal:attempt.signal,valid,trace});
+                        mode,target:target.value,preferences,signal:attempt.signal,valid,trace,intent:request.intent});
                 },
                 fill:async card=>{
                     if(!card.identity) throw Error(tr("请检查原题答案"));

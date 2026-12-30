@@ -201,6 +201,12 @@ export function installCompletion(
                 : undefined,
             t,
         );
+        if (result.recognitionWarning) {
+            const notice = document.createElement("p");
+            notice.className = "ac-status";
+            notice.textContent = result.recognitionWarning;
+            slot.el.append(notice);
+        }
         slot.el.hidden = false;
         results.el.hidden = false;
     }
@@ -561,6 +567,29 @@ export function installCompletion(
                 ),
             ]);
             if (archived.status === "rejected") throw archived.reason;
+            if (
+                recognized.status === "fulfilled" &&
+                typeof recognized.value !== "string"
+            ) {
+                const { archiveId, readings, warning } = recognized.value;
+                const slot = view().addInto(results);
+                captureResultSlot(
+                    slot.el,
+                    recognitionPreview(
+                        readings.map((text) => ({ text, latex: text })),
+                        toolConfig()?.formulaFont,
+                    ).el,
+                    readings,
+                    (index) => invoke("copyWebAnswerReading", archiveId, index),
+                    undefined,
+                    t,
+                );
+                const notice = document.createElement("p");
+                notice.className = "ac-status";
+                notice.textContent = warning;
+                slot.el.append(notice);
+                results.el.hidden = false;
+            }
             const receipt = await invoke("webAnswerFill", submission.archiveId);
             if (recognized.status === "rejected") throw recognized.reason;
             if (receipt === null) {

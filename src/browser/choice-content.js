@@ -204,6 +204,12 @@ export async function matchPersonalChoice(field,transcription,calculate,explicit
             optionLabels:applicable.map(item=>`$${item.parsed.number}$`)},{ink:[reading.number]},calculate,()=>undefined);
     }
     const matches=new Set();
+    const explicitPower=!conditions.length && powerFeature(written);
+    if(explicitPower) for(const [index,label] of labels.entries()) {
+        const power=powerFeature(label);
+        if(power && power.lhs===explicitPower.lhs && power.base===explicitPower.base && sameNumber(power.exponent,explicitPower.exponent))
+            matches.add(field.options[index]);
+    }
     const math=mathSource(written);
     const textKey=value=>/^[A-Za-z]{2,}(?:[ -][A-Za-z]+)*$/.test(value)?value.toLowerCase():value;
     for(const [index,label] of labels.entries())
@@ -263,4 +269,21 @@ export async function matchPersonalChoice(field,transcription,calculate,explicit
     }
     if(matches.size===0 && !(/^[a-z]$/i.test(normalized) && labels.some(label=>/^[a-z]$/i.test(plainText(label)))))
         return explicitOption(field,written);
+}
+
+export function caseOnlyChoiceAlternative(field,value) {
+    const labels=field.optionLabels || [];
+    const selected=labels[field.options.indexOf(value)];
+    if(!selected) return false;
+    const text=normalize(selected).replace(/\s/g,"");
+    const power=powerFeature(selected);
+    return labels.some(label=>{
+        const other=normalize(label).replace(/\s/g,"");
+        if(other!==text && other.toLowerCase()===text.toLowerCase()) return true;
+        const alternative=powerFeature(label);
+        return power && alternative && sameNumber(power.exponent,alternative.exponent) &&
+            (power.base!==alternative.base || power.lhs!==alternative.lhs) &&
+            power.base.toLowerCase()===alternative.base.toLowerCase() &&
+            power.lhs?.toLowerCase()===alternative.lhs?.toLowerCase();
+    });
 }

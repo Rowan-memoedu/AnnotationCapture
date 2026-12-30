@@ -10,6 +10,7 @@ export type Recognition = {
     model: string;
     upstreamMs?: number;
     calculatorSupported?: boolean;
+    recognitionWarning?: string;
     calculatorParts?: (string | null)[];
     detectedType?: "text" | "markdown" | "mermaid" | "formula";
 };
@@ -30,6 +31,7 @@ export function normalizeRecognition(
         formulas?: unknown;
         calculatorParts?: unknown;
         calculatorSupported?: boolean;
+        recognitionWarning?: unknown;
         sourceFormulas?: unknown;
         sourceLatex?: unknown;
         detectedType?: Recognition["detectedType"];
@@ -84,6 +86,11 @@ export function normalizeRecognition(
         ...(formulas ? { formulas } : {}),
         ...(sourceFormulas ? { sourceFormulas } : {}),
         ...(calculatorParts ? { calculatorParts } : {}),
+        ...(typeof value.recognitionWarning === "string" &&
+        value.recognitionWarning.trim() &&
+        value.recognitionWarning.length <= 400
+            ? { recognitionWarning: value.recognitionWarning }
+            : {}),
     };
 }
 

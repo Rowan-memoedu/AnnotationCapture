@@ -230,6 +230,7 @@ export type FormulaResult = {
         model?: string;
     }[];
     outputIssue?: string;
+    recognitionWarning?: string;
     outputFormat?: OutputFormat;
     decimalPlaces?: number;
     detectedType?: "text" | "markdown" | "mermaid" | "formula";
@@ -480,8 +481,11 @@ export function guideCoversEntry(
 
 export type AnnotationMessages = {
     webAnswerTarget: () => WebAnswerLayout;
-    webAnswerRecognize: (input: WebAnswerRecognition) => string;
+    webAnswerRecognize: (
+        input: WebAnswerRecognition,
+    ) => string | { archiveId: string; readings: string[]; warning: string };
     webAnswerFill: (recognitionId: string) => WebAnswerPageReceipt | null;
+    copyWebAnswerReading: (archiveId: string, index?: number) => void;
     webAnswerRetryAvailable: () => void;
     openWebAnswerExtension: () => void;
     setAutoStart: (enabled: boolean) => StartupState;
@@ -534,6 +538,7 @@ export type AnnotationMessages = {
         | (Pick<FormulaResult, "latex" | "displayParts"> & {
               canFill: boolean;
               academyFormat: boolean;
+              recognitionWarning?: string;
           })
         | null;
     fillCaptureFormulaResult: (id: string) => WebAnswerPageReceipt | null;

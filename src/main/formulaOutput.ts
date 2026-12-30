@@ -65,6 +65,7 @@ export async function applyRecognition(
         | "status"
         | "message"
         | "outputIssue"
+        | "recognitionWarning"
         | "outputFormat"
         | "academyStudy"
     >,
@@ -78,6 +79,7 @@ export async function applyRecognition(
     result.recognizedLatex = recognized.latex;
     result.detectedType = recognized.detectedType;
     result.model = recognized.model;
+    result.recognitionWarning = recognized.recognitionWarning;
     result.displayParts =
         recognized.sourceFormulas?.map((text) => ({
             text,
@@ -175,6 +177,11 @@ export async function applyRecognition(
             result.message = result.outputIssue;
             return false;
         }
+    }
+    if (recognized.recognitionWarning) {
+        result.status = "review";
+        result.message = recognized.recognitionWarning;
+        return false;
     }
     return true;
 }

@@ -666,6 +666,27 @@ describe("formula task boundaries", () => {
             vi.unstubAllEnvs();
         }
     });
+    it("keeps readable uncertain recognition available for manual copy", async () => {
+        const warning = "Check the fraction strokes.";
+        const { jobs, create, writes } = await setup({
+            recognize: async () => ({
+                latex: "1+2",
+                formulas: ["1+2"],
+                sourceFormulas: ["1+2"],
+                recognitionWarning: warning,
+                model: "fixture",
+            }),
+        });
+        const job = await create("latex", true);
+        await jobs.run(job.id);
+        expect(job.status).toBe("review");
+        expect(job.recognitionWarning).toBe(warning);
+        expect(job.outputIssue).toBeUndefined();
+        expect(job.latex).toBe("1+2");
+        expect(writes).toEqual([]);
+        await jobs.copyCaptureResult(job.id);
+        expect(writes).toEqual(["1+2"]);
+    });
     it("adapts Math Academy locally and preserves the gateway transcription", async () => {
         const raw = "\\displaystyle \\dfrac{X+x}{2}";
         const recognize = vi.fn<FormulaProvider["recognize"]>(async () => ({

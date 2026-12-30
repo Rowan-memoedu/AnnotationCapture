@@ -87,6 +87,7 @@ describe("invitation sessions", () => {
             expect(JSON.parse(String(init?.body))).toEqual({
                 png: "ink",
                 context,
+                includeReadings: true,
             });
             return Response.json({
                 status: "ready",
