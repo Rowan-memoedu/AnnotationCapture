@@ -293,6 +293,7 @@ export class AnnotationAuth {
                 body: JSON.stringify({
                     png,
                     context,
+                    includeReadings: true,
                     ...(fieldBoxes.length ? { fieldBoxes } : {}),
                     ...(includeCalculation ? { includeCalculation } : {}),
                     ...(decimalPlaces !== undefined ? { decimalPlaces } : {}),
@@ -406,7 +407,9 @@ export class AnnotationAuth {
                             provider: sharedFormula ? undefined : provider,
                             formulaMode:
                                 mode ?? (sharedFormula ? "shared" : undefined),
-                            ...(multipleFormulas ? { multipleFormulas } : {}),
+                            ...(multipleFormulas
+                                ? { multipleFormulas, includeReadings: true }
+                                : {}),
                         }),
                         signal,
                         redirect: "error",
@@ -440,6 +443,7 @@ export class AnnotationAuth {
                     model: string;
                     upstreamMs?: unknown;
                     calculatorSupported?: boolean;
+                    recognitionWarning?: unknown;
                     calculatorParts?: unknown;
                     sourceLatex?: unknown;
                     sourceFormulas?: unknown;

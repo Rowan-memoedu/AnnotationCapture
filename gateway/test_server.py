@@ -1306,6 +1306,44 @@ class GatewayTests(unittest.TestCase):
         with patch("server.raised_fraction_ink", return_value=False):
             self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "b"}])
 
+    def test_submission_context_preserves_transcription_and_requires_ink_evidence(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": ["$s^{3/4}$", "$3s/4$", "$42$"]}
+        context = {"question": "Choose the matching expression. [[s1]]", "fields": [field], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png(), "includeReadings": True}
+        for review, expected in (("s^{3/4}", "a"), ("s^{2/4}", None)):
+            with self.subTest(review=review), patch("server.raised_fraction_ink", return_value=True):
+                self.upstream.replies = map(json.dumps, (handwritten("S^{3/4}"), handwritten("S^{3/4}"), handwritten(review)))
+                status, result = self.request("/answer-fields", payload, token)
+                self.assertEqual(status, 200)
+                self.assertIn("S^{3/4}", result["readings"])
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
+                    self.assertNotIn("answers", result)
+                messages = self.upstream.requests[-1]["body"]["messages"]
+                self.assertIn("notation vocabulary only", messages[0]["content"])
+                self.assertIn("s^{3/4}", messages[1]["content"][0]["text"])
+        field["optionLabels"] = ["$s^{3/4}$", "$S^{3/4}$", "$42$"]
+        self.upstream.replies = map(json.dumps, (handwritten("S^{3/4}"), handwritten("S^{3/4}"), handwritten("s^{3/4}")))
+        with patch("server.raised_fraction_ink", return_value=True):
+            status, result = self.request("/answer-fields", payload, token)
+        self.assertEqual((status, result["status"]), (200, "clarify"))
+        self.assertIn("S^{3/4}", result["readings"])
+        self.assertNotIn("answers", result)
+
+    def test_mapped_fill_refusal_keeps_independent_readings(self):
+        token = self.login()
+        context = {"question": "Fill [[s1]], [[s2]]", "fields": [
+            {"id": "s1", "format": "latex", "current": ""}, {"id": "s2", "format": "latex", "current": ""}]}
+        with patch.object(self.provider, "_recognize_fields", side_effect=lambda *args: (
+                args[4].update(reading=json.dumps(handwritten("x+7"))) or {"status": "clarify", "message": "uncertain fields"})):
+            status, result = self.request("/answer-fields", {"png": png(), "context": context, "includeReadings": True}, token)
+        self.assertEqual((status, result["status"], result["readings"]), (200, "clarify", ["x+7"]))
+        self.assertNotIn("answers", result)
+
     def test_choice_uniform_length_units_allow_only_unique_numeric_content(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d", "e"],
@@ -2175,6 +2213,14 @@ class GatewayTests(unittest.TestCase):
                     with self.assertRaises(AmbiguousFractionSelection):
                         self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", ink, "calculator")
                     read.assert_called_once()
+
+    def test_recognition_returns_readable_fraction_with_warning_even_if_fill_unsafe(self):
+        original = r"\frac{1}{7}+\frac{1}{7}"
+        with patch.object(self.provider, "_formula_completion", return_value=json.dumps({"f": original})):
+            result = self.provider.recognize_multiple_formulas(fraction_ink_png("left"), "calculator", True)
+        self.assertEqual(result["sourceFormulas"], [original])
+        self.assertEqual(result["formulas"], [calculator_selection_notation(original)])
+        self.assertTrue(result["recognitionWarning"])
 
     def test_fraction_preflight_overlaps_primary_without_waiting_for_ordinary_ink(self):
         formula = r"\frac{2}{7}+\frac{1}{3}"

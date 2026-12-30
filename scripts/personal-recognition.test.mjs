@@ -110,7 +110,14 @@ test("personal choice OCR returns independent ink and locally matches option con
             context:{question:"[[s1]]",fields:[field],targetIds:["s1"]}});
         assert.match(JSON.stringify(sent),/lower panels are magnified components/);
         assert.ok(!JSON.stringify(sent).includes("2x+6"));
+        const contextual=await personalRecognize(config,"answer-fields",{png,includeReadings:true,
+            context:{question:"Choose the equivalent expression. [[s1]]",fields:[field],targetIds:["s1"]}});
+        assert.deepEqual(contextual.ink,["2(x+3)"]);
+        assert.deepEqual(contextual.review.ink,["2(x+3)"]);
+        assert.match(JSON.stringify(sent),/notation vocabulary only/);
+        assert.match(JSON.stringify(sent),/2x\+6/);
         const check=(optionLabels,ink,more={})=>matchPersonalChoice({...field,optionLabels},{ink:[ink],...more},calculate,explicit);
+        assert.equal(await check(["$s^{3/4}$","$3s/4$","$42$"],"s^{(3/4)}"),"a");
         assert.equal(await check(["$1/3$","$1/2$","$2/3$"],"0.5"),"b");
         assert.equal(await check(["$\\tfrac13$","$\\dfrac12$","$\\frac23$"],"0.5"),"b");
         assert.equal(await check(["$h(t)=2t+3$","$h(t)=\\dfrac52t+3$","$h(t)=2.5t-3$"],"h(t)=2.5t+3"),"b");

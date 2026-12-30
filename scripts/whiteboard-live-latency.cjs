@@ -45,9 +45,9 @@ async function trial(browser,worker,sample,i) {
             }
             await page.mouse.up();
         }
-        const lookup=(selector,watch=false)=>worker.evaluate(async({url,selector,watch,format,expectRefusal})=>{
+        const lookup=(selector,watch=false)=>worker.evaluate(async({url,selector,watch,format,expectReview})=>{
             const [tab]=await chrome.tabs.query({url});
-            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:({selector,watch,format,expectRefusal})=>{
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:({selector,watch,format,expectReview})=>{
                 const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
                 const node=root.querySelector(selector);
                 if(!node?.offsetWidth) return null;
@@ -68,19 +68,20 @@ async function trial(browser,worker,sample,i) {
                                 return math.length?math:format.startsWith("calculator")?[preview.textContent.trim()].filter(Boolean):[];
                             });
                             const fill=document.querySelector("input").value;
-                            const refused=expectRefusal && !parts.length && !fill && /Select a smaller area or adjust the ink|无法辨认/.test(status);
-                            if(refused || parts.length && (watch==="Recognize" || (fill && /verified/i.test(status)))) {
+                            const reviewed=expectReview && parts.length>0 && !fill &&
+                                !!root.querySelector(".inkResults .inkResultWarning") && !root.querySelector(".inkResults .ac-fill-result");
+                            if(reviewed || parts.length && !expectReview && (watch==="Recognize" || (fill && /verified/i.test(status)))) {
                                 requestAnimationFrame(()=>{globalThis.whiteboardTiming={start:performance.timeOrigin+t,
-                                    ms:Math.round(performance.now()-t),parts,fill,status,refused};});
+                                    ms:Math.round(performance.now()-t),parts,fill,status,reviewed};});
                             } else if(performance.now()-t<31000) requestAnimationFrame(check);
                         };
                         requestAnimationFrame(check);
                     },{once:true,capture:true});
                 }
                 return [b.x,b.y,b.width,b.height];
-            },args:[{selector,watch,format,expectRefusal}]});
+            },args:[{selector,watch,format,expectReview}]});
             return result;
-        },{url,selector,watch,format,expectRefusal:expected===null});
+        },{url,selector,watch,format,expectReview:expected===null});
         async function point(selector,watch) {
             for(let j=0;j<60;j++) {
                 const b=await lookup(selector,watch);
@@ -127,7 +128,7 @@ async function trial(browser,worker,sample,i) {
         assert.equal(await page.evaluate(()=>window.graded),0);
         const normalize=s=>s.replace(/\s+/g,"").replace(/\^\{(\d)\}/g,"^$1");
         const entries=expected===null?[]:expected.split("\n");
-        const correct=expected===null?timing.refused===true:timing.parts?.length===entries.length &&
+        const correct=expected===null?timing.reviewed===true:timing.parts?.length===entries.length &&
             timing.parts.every((value,n)=>typeof value==="string" && normalize(value)===normalize(entries[n])) &&
             (intent!=="Submit" || normalize(timing.fill)===normalize(expected));
         const calls=await worker.evaluate(()=>self.ocrTimings.splice(0));

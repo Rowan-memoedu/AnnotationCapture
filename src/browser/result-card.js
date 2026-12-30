@@ -28,7 +28,8 @@ export async function recognitionCard(value, format, calculate, decimals, academ
         ? normalized.calculatorParts?.[0] ?? (normalized.calculatorSupported===false
             ? undefined : normalized.formulas?.[0] || normalized.latex) : undefined;
     return {text:output.latex,displayParts,parts:displayParts.map(part=>part.text),calculationSource,outputFormat:format,
-        warning:ok?undefined:output.message,review:!ok};
+        warning:ok?undefined:output.message,review:!ok,
+        ...(normalized.recognitionWarning && normalized.sourceFormulas?{sourceReadings:normalized.sourceFormulas}:{})};
 }
 
 function inlineParts(text) {

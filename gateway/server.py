@@ -396,6 +396,69 @@ def answer_reading(content, box_ids, field_count, calculation=False, option_ids=
             if key in box_ids and value.strip() and key not in overlaps}, items
 
 
+def observed_readings(trace):
+    """Collect visual transcriptions, never answers derived by the mapping model."""
+    values = []
+    def add(value):
+        if isinstance(value, str) and 0 < len(value.strip()) <= 8192:
+            value = value.strip()
+            if value not in values and len(values) < 12:
+                values.append(value)
+    for stage in ("reading", "review", "choiceReview", "exponentLayoutReview", "contextReview"):
+        raw = trace.get(stage)
+        if not isinstance(raw, str):
+            continue
+        try:
+            reading = answer_object(raw)
+        except ValueError:
+            continue
+        for candidate in reading.get("candidates", []) if isinstance(reading.get("candidates"), list) else []:
+            if isinstance(candidate, dict):
+                text = candidate.get("text")
+                conditions = candidate.get("conditions")
+                if isinstance(text, str) and isinstance(conditions, list) and all(isinstance(row, str) for row in conditions):
+                    text = ";".join([text, *conditions])
+                add(text)
+        for row in reading.get("row", []) if isinstance(reading.get("row"), list) else []:
+            add(row)
+        if isinstance(reading.get("inBlanks"), dict):
+            for value in reading["inBlanks"].values():
+                add(value)
+        add(reading.get("marked"))
+        add(reading.get("option"))
+    return values
+
+
+def contextual_ink_agrees(readings, candidate, raised=False, primary=()):
+    def notation(text):
+        try:
+            return calculator_notation(dropdown_label(text))
+        except ValueError:
+            return None
+    def structure(value):
+        try:
+            return ast.dump(ast.parse(value.replace("^", "**"), mode="eval")).casefold()
+        except SyntaxError:
+            return value.casefold()
+    target = notation(candidate)
+    if target is None:
+        return any(value.strip().casefold() == candidate.strip().casefold() for value in readings)
+    originals = [value for text in readings if (value := notation(text)) is not None]
+    if any(structure(value) == structure(target) for value in originals):
+        return True
+    if not raised or not has_fractional_exponent(candidate):
+        return False
+    # Independent spatial evidence can resolve the attachment of a fraction
+    # to its base. Require the same written letters, numbers and other signs.
+    def glyphs(value):
+        return (re.findall(r"[A-Za-zα-ωΑ-Ω]", value.casefold()),
+                re.findall(r"\d+(?:\.\d+)?", value),
+                re.findall(r"[+\-=<>]", value))
+    fragments = [notation(value) for value in primary]
+    sources = originals + ([" ".join(fragments)] if len(fragments) == 2 and all(fragments) else [])
+    return any(glyphs(value) == glyphs(target) for value in sources)
+
+
 def answer_field_layout(question, field_ids):
     stem, separator, extra = question.rpartition(FIELD_LAYOUT_PREFIX)
     if not separator or not extra.endswith(FIELD_LAYOUT_SUFFIX):
@@ -1337,7 +1400,21 @@ class Provider:
         }, timeout=timeout)
 
     def recognize_fields(self, png, context, boxes=None, calculation=False, trace=None, decimal_places=None, review_png=None,
-                         review_layout=None):
+                         review_layout=None, include_readings=False):
+        # Keep OCR evidence independent of the outcome of field matching.
+        observed = trace if trace is not None else {} if include_readings else None
+        started = time.monotonic()
+        result = self._recognize_fields(png, context, boxes, calculation, observed, decimal_places, review_png, review_layout)
+        if not include_readings:
+            return result
+        readings = observed_readings(observed)
+        if result.get("status") == "clarify" and readings:
+            result = self.contextual_choice_recovery(png, context, result, readings, started+40, observed)
+            readings = observed_readings(observed)
+        return {**result, "readings": readings or result.get("readings", [])}
+
+    def _recognize_fields(self, png, context, boxes=None, calculation=False, trace=None, decimal_places=None, review_png=None,
+                          review_layout=None):
         boxes = boxes or []
         empty = target_fields(context)
         dropdowns = {key: field for key, field in empty.items() if field["format"] == "dropdown"}
@@ -1784,6 +1861,56 @@ class Provider:
                                 return ANSWER_CONDITIONS_CLARIFY
         return result
 
+    def contextual_choice_recovery(self, png, context, result, readings, deadline, trace):
+        empty = target_fields(context)
+        choice = choice_content_labels(context["question"], empty)
+        if not choice or deadline-time.monotonic() <= 0:
+            return result
+        key, labels = choice
+        domain = choice_domain_exclusions(context["question"].partition(f"[[{key}]]")[0])
+        raised = raised_fraction_ink(png)
+        try:
+            _, primary = answer_reading(trace.get("reading", ""), set(), 1)
+        except ValueError:
+            return result
+        if len(primary) > 1 and not raised:
+            return result
+        # A physically verified decimal point must not be lost to a competing
+        # integer. Context can resolve legible notation, never erase ink.
+        if leading_decimal_ink(png) and not all(explicit_leading_decimal(text) for text in readings):
+            return result
+        observed = set().union(*(match_choice_content(labels, [{"text": text, "rows": []}], domain=domain)
+                                 for text in readings if ";" not in text))
+        if len(observed) > 1:
+            return result
+        try:
+            reading = self._formula_completion(
+                png, (FRACTIONAL_EXPONENT_READING_PROMPT if raised else CHOICE_CONTENT_READING_PROMPT) +
+                " The printed question and options are a notation vocabulary only. Use them to disambiguate actually "
+                "visible handwriting, never to solve the problem, choose an option by elimination, change written values "
+                "or infer missing strokes. Return the complete expression or separate candidates exactly as written.",
+                json.dumps({"question": context["question"], "optionLabels": list(labels.values())}, ensure_ascii=False),
+                json_output=True, max_tokens=1164, timeout=min(10, deadline-time.monotonic()),
+            )
+            trace["contextReview"] = reading
+            _, candidates = answer_reading(reading, set(), 1, calculation=True)
+        except (ValueError, OSError, TimeoutError):
+            return result
+        if len(candidates) != 1 or candidates[0].get("conditions"):
+            return result
+        candidate = candidates[0]["text"]
+        matches = match_choice_content(labels, candidates, domain=domain)
+        if len(matches) != 1 or observed and matches != observed:
+            return result
+        option = next(iter(matches))
+        if case_only_choice_alternative(labels, option):
+            return result
+        if raised and "^" not in candidate:
+            return result
+        if not contextual_ink_agrees(readings, candidate, raised, [item["text"] for item in primary]):
+            return result
+        return fill_result(json.dumps({key: option}), context)
+
     def confirm_fractional_exponent_choice(self, png, context, key, labels, candidates, domain, deadline, trace, raised):
         primary = match_choice_content(labels, candidates, domain=domain) if len(candidates) == 1 else set()
         if len(primary) > 1 or len(candidates) > 1 and not raised:
@@ -1911,16 +2038,16 @@ class Provider:
                 return {"latex": latex, "model": self.model, "calculatorSupported": False}
         return {"latex": normalize_output(latex, output_format), "model": self.model}
 
-    def recognize_multiple_formulas(self, png: str, output_format: str, *, timeout=None) -> dict:
+    def recognize_multiple_formulas(self, png: str, output_format: str, include_readings=False, *, timeout=None) -> dict:
         deadline = time.monotonic() + (timeout if timeout is not None else 40)
         stop_preflight = threading.Event()
         preflight = self.start_fraction_preflight(png, deadline, stop_preflight) if output_format == "calculator" else None
         try:
-            return self._recognize_multiple_formulas(png, output_format, timeout, deadline, preflight)
+            return self._recognize_multiple_formulas(png, output_format, timeout, deadline, preflight, include_readings)
         finally:
             stop_preflight.set()
 
-    def _recognize_multiple_formulas(self, png, output_format, timeout, deadline, preflight):
+    def _recognize_multiple_formulas(self, png, output_format, timeout, deadline, preflight, include_readings):
         response = answer_object(self._formula_completion(
             png, MULTIPLE_FORMULA_PROMPT,
             "手写变量没有明确的大小写对比时按小写转写。保留同一变量的大小写差异及印刷体大小写。保留每个完整表达式及其条件。",
@@ -1964,11 +2091,19 @@ class Provider:
                 # Keep a token boundary between LaTeX commands and letters. Never infer an operator.
                 latex = normalize_latex(previous + " " + latex)
             groups.append((latex, conditions))
+        recognition_warning = None
         if output_format == "calculator" and len(groups) == 1 and not groups[0][1]:
             latex = groups[0][0]
             signature = flat_fraction_signature(latex)
             if signature:
-                groups[0] = (self.confirm_flat_fractions(png, latex, signature, deadline, preflight), [])
+                try:
+                    groups[0] = (self.confirm_flat_fractions(png, latex, signature, deadline, preflight), [])
+                except (AmbiguousFractionSelection, TimeoutError, OSError, ValueError):
+                    if not include_readings:
+                        raise
+                    # Verification remains useful, but a readable primary
+                    # transcription survives disagreement or a failed review.
+                    recognition_warning = "分式复核未能确认，请核对笔迹后填写。"
         source, calculation = [], []
         for latex, conditions in groups:
             source.append(latex if not conditions else
@@ -1984,6 +2119,7 @@ class Provider:
             supported = all(len(item.split(";", 1)[0]) <= 400 for item in calculation)
         formulas = calculation if output_format == "calculator" and supported else source
         return {"latex": "\n".join(formulas), "formulas": formulas, "model": self.model,
+                **({"recognitionWarning": recognition_warning} if recognition_warning else {}),
                 **({"sourceFormulas": source} if output_format == "calculator" else {}),
                 **({"calculatorSupported": False, "calculatorParts": calculation}
                    if output_format == "calculator" and not supported else {})}
@@ -3655,6 +3791,13 @@ def match_choice_content(labels, candidates, guide=None, domain=()):
         except ValueError:
             continue
     matches = set()
+    # An explicitly written full power has the same value and domain when its
+    # rational exponent is written with extra parentheses or a stacked fraction.
+    # Unlike the bare-exponent shortcut, this does not require a common base
+    # across all options and does not match a base or prefix that differs.
+    explicit_power = power_choice_feature(entries[0]) if len(entries) == len(candidates) == 1 else None
+    if explicit_power is not None:
+        matches.update(key for key, label in labels.items() if power_choice_feature(label) == explicit_power)
     math_options = {}
     for key, label in labels.items():
         normalized = dropdown_label(label)
@@ -4318,6 +4461,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             multiple = value.get("multipleFormulas", False)
             if type(multiple) is not bool or multiple and (self.path != "/recognize" or mode != "shared" or not shared_formula):
                 raise ValueError("Invalid multiple formula mode")
+            include_readings = value.get("includeReadings", False)
+            if type(include_readings) is not bool:
+                raise ValueError("Invalid readings flag")
             context = fill_context(value.get("context")) if self.path == "/answer-fields" else None
             boxes = fill_boxes(value.get("fieldBoxes", []), context) if context else None
             review_png = value.get("reviewPng")
@@ -4374,12 +4520,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     operation, args = "whitespace", (png, options)
                 elif context is not None:
                     operation, args = "recognize_fields", (png, context, boxes, calculation, trace, decimal_places, review_png, review_layout)
+                    if include_readings:
+                        args += (True,)
                 elif mode == "completion":
                     operation, args = "recognize_completion", (png,)
                 elif mode == "derivation":
                     operation, args = "recognize_derivation", (png,)
                 elif multiple:
                     operation, args = "recognize_multiple_formulas", (png, output_format)
+                    if include_readings:
+                        args += (True,)
                 elif shared_formula:
                     operation, args = "recognize_formula", (png, output_format)
                 else:

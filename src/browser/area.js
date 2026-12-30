@@ -353,8 +353,8 @@ export async function captureRecognition({container,layer=container,frame,signal
     }
 }
 
-// Intention is never passed to OCR. Only a validated, complete card can
-// opt into the additional write, without a second recognition or grading.
+// Transcription and question-aware mapping have separate intents. Only
+// a validated card can opt into a write, without grading.
 export async function recognizeCapture({read,valid,pin,fill,close,report,feedback,...options}) {
     const {english,signal}=options;
     const current=async()=>{

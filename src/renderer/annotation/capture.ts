@@ -25,7 +25,8 @@ import { bindDefaultFormat, formatLabel } from "./recognitionControls";
 import { recognitionPreview } from "./recognitionPreview";
 import { annotationStyles } from "./styles";
 
-const { ipcRenderer } = require("electron") as typeof import("electron");
+const { ipcRenderer, clipboard } =
+    require("electron") as typeof import("electron");
 
 export type CaptureSnapshot = {
     composite: HTMLCanvasElement;
@@ -201,6 +202,12 @@ export function installCompletion(
                 : undefined,
             t,
         );
+        if (result.recognitionWarning) {
+            const notice = document.createElement("p");
+            notice.className = "ac-status";
+            notice.textContent = result.recognitionWarning;
+            slot.el.append(notice);
+        }
         slot.el.hidden = false;
         results.el.hidden = false;
     }
@@ -561,6 +568,37 @@ export function installCompletion(
                 ),
             ]);
             if (archived.status === "rejected") throw archived.reason;
+            if (
+                recognized.status === "fulfilled" &&
+                typeof recognized.value !== "string"
+            ) {
+                const { readings, warning } = recognized.value;
+                const slot = view().addInto(results);
+                captureResultSlot(
+                    slot.el,
+                    recognitionPreview(
+                        readings.map((text) => ({ text, latex: text })),
+                        toolConfig()?.formulaFont,
+                    ).el,
+                    readings,
+                    async (index) => {
+                        const text =
+                            index === undefined
+                                ? readings.join("\n")
+                                : readings[index];
+                        await clipboard.writeText(text);
+                        if ((await clipboard.readText()) !== text)
+                            throw Error("剪贴板写入未确认");
+                    },
+                    undefined,
+                    t,
+                );
+                const notice = document.createElement("p");
+                notice.className = "ac-status";
+                notice.textContent = warning;
+                slot.el.append(notice);
+                results.el.hidden = false;
+            }
             const receipt = await invoke("webAnswerFill", submission.archiveId);
             if (recognized.status === "rejected") throw recognized.reason;
             if (receipt === null) {

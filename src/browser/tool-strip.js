@@ -392,7 +392,7 @@ export function resultRack(container,english=false) {
     rack.setAttribute("aria-label",english?"Recognition results":"识别结果");
     rack.setAttribute("aria-live","polite");
     container.append(rack);
-    function pin({text, displayParts, parts=[text], typeset, fill, fillPart, edit, insert}) {
+    function pin({text, displayParts, parts=[text], typeset, fill, fillPart, edit, insert, matchedLabel, sourceReadings, warning}) {
         if(!text.trim()) return;
         const slot=document.createElement("div");
         const values=displayParts || parts.map(text=>({text}));
@@ -405,6 +405,25 @@ export function resultRack(container,english=false) {
                 index===undefined?text:values[index].text),fill,translate,rows);
         const actions=document.createElement("div");
         actions.className="inkPinActions";
+        const match=matchedLabel && document.createElement("div");
+        const matchLabel=match && document.createElement("span");
+        if(match) {
+            match.className="inkResultMatch";
+            match.append(matchLabel,preview({text:matchedLabel}));
+            slot.append(match);
+        }
+        if(sourceReadings?.length) {
+            const source=document.createElement("div");
+            source.className="inkResultMatch";
+            for(const text of sourceReadings) source.append(preview({text,latex:text}));
+            slot.append(source);
+        }
+        if(warning) {
+            const notice=document.createElement("div");
+            notice.className="inkResultMatch inkResultWarning";
+            notice.textContent=warning;
+            slot.append(notice);
+        }
         const add=(title,icon,run)=>{
             const b=document.createElement("button");
             b.type="button";
@@ -419,6 +438,7 @@ export function resultRack(container,english=false) {
         add("移除","close",()=>slot.remove());
         const labels=()=>{
             relabel();
+            if(matchLabel) matchLabel.textContent=english?"Matched option: ":"匹配选项：";
             for(const button of actions.children) {
                 button.title=translate(button.dataset.label);
                 button.setAttribute("aria-label",button.title);

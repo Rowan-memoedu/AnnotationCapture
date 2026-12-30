@@ -102,8 +102,8 @@ setQuestion(93);
                         !data.context.question.includes("Choose the larger number.") || data.context.targetIds.join()!=="s1")
                         throw Error("Missing actual choice content");
                     self.reads.push({path:"answer-fields",ticket:data.operationId});
-                    return self.choiceInk?Response.json({status:"ready",answers:[{id:"s1",value:self.choiceInk}]}):
-                        Response.json({status:"clarify",message:"Select a single option."});
+                    return self.choiceInk?Response.json({status:"ready",answers:[{id:"s1",value:self.choiceInk}],readings:[self.choiceInk==="c"?"3":"5"]}):
+                        Response.json({status:"clarify",message:"Select a single option.",...(self.choiceReadings?{readings:self.choiceReadings}:{})});
                 }
                 throw Error("Unexpected fixture service");
             };
@@ -276,8 +276,8 @@ setQuestion(93);
         await region();
         await page.waitForFunction(()=>document.querySelector('[aria-checked=true]')?.id.endsWith('-c'));
         assert.deepEqual(await worker.evaluate(()=>self.reads.map(r=>r.path)),["answer-fields"]);
-        // Ambiguous option ink keeps the general transcription available
-        // through a new transaction and cannot write a guessed option.
+        // Ordinary recognition is independent of choice matching. A later
+        // submit that cannot match anything keeps the raw result visible.
         await page.evaluate(()=>setQuestion(95));
         paper=await canvas();
         assert.ok(await ink(paper)>10,"replacing controls without changing the question retains its ink");
@@ -288,12 +288,32 @@ setQuestion(93);
         await page.waitForTimeout(250);
         await action('header [aria-label="Recognize"]');
         await region();
-        for(let n=0;n<40 && (await worker.evaluate(()=>self.reads.length))<2;n++) await page.waitForTimeout(100);
+        for(let n=0;n<40 && (await worker.evaluate(()=>self.reads.length))<1;n++) await page.waitForTimeout(100);
         const reads=await worker.evaluate(()=>self.reads);
-        assert.deepEqual(reads.map(r=>r.path),["answer-fields","recognize"]);
-        assert.notEqual(reads[0].ticket,reads[1].ticket);
+        assert.deepEqual(reads.map(r=>r.path),["recognize"]);
         assert.equal(await page.locator('[aria-checked=true]').count(),0);
         assert.equal(await page.evaluate(()=>window.grades),0);
+        await worker.evaluate(()=>{self.reads=[];self.choiceReadings=["2","3"];});
+        await page.mouse.move(box.x+100,box.y+90);
+        await page.mouse.move(box.x+100,box.y+4,{steps:8});
+        await page.waitForTimeout(250);
+        await action('header [aria-label="Submit"]');
+        await region();
+        for(let n=0;n<40 && (await worker.evaluate(()=>self.reads.length))<1;n++) await page.waitForTimeout(100);
+        await page.waitForTimeout(350);
+        assert.deepEqual(await worker.evaluate(()=>self.reads.map(r=>r.path)),["answer-fields"]);
+        const unmatched=await worker.evaluate(async lesson=>{
+            const [tab]=await chrome.tabs.query({url:lesson});
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+                const card=chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-annotation-board]')).querySelector('.inkResults > div');
+                return {rows:card.querySelectorAll('.ac-result-row').length,fill:!!card.querySelector('.ac-fill-result')};
+            }});
+            return result;
+        },lesson);
+        assert.deepEqual(unmatched,{rows:2,fill:false});
+        assert.equal(await page.locator('[aria-checked=true]').count(),0);
+        assert.equal(await page.evaluate(()=>window.grades),0);
+        await worker.evaluate(()=>{self.choiceReadings=undefined;});
         await page.evaluate(()=>{
             setQuestion(98);
             const values=['p(7+√(3pp))','p(7+√(3pq))','q(7+√(3pq))'];
