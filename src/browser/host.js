@@ -11,8 +11,7 @@ import {createEditor,rpc} from "./editor";
 import {layout} from "./layout";
 import {readInk,calculate,writeAnswers,pinnedAnswers,choiceAnswer} from "./recognition";
 import {matchPersonalChoice} from "./choice-content";
-import {calculatorEngine} from "./engine";
-import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
+import {calculateWhiteboardResult,warmWhiteboardCalculator} from "../main/whiteboardCalculator";
 import {numericDisplay} from "../main/formulaOutput";
 import {siteAdapter} from "../../browser/sites.mjs";
 import {graspRoot} from "../../browser/grasp-annotation.js";
@@ -89,6 +88,7 @@ async function mount() {
     }
     let page,mode,passing=false,permanent=false,operation=0,busy=false,binding,detached=false;
     let preferences={},generation=0,tracking,raf,checking=false,contextTimer;
+    let boundRoot,waitingForQuestion=false;
     const active=()=>boards.get(mode);
     function syncInteraction() {
         interaction?.set(active()?.iframe,directClicks() && mode==="page" && !passing);
@@ -99,7 +99,7 @@ async function mount() {
     function scheduleCheck() {
         // Native navigation may replace the visible step without changing its
         // URL. Rebind promptly after its handlers have run.
-        if(!contextTimer && mode && directClicks()) contextTimer=setTimeout(()=>{
+        if(!contextTimer && mode && academy) contextTimer=setTimeout(()=>{
             contextTimer=undefined;
             void check();
         },120);
@@ -357,8 +357,7 @@ async function mount() {
             void board.call("prepareTypeset").catch(()=>{});
             const format=request.format || preferences.outputFormat;
             if(format?.startsWith("calculator"))
-                void calculatorEngine().then(engine=>engine.warmCalculator(
-                    format==="calculatorCas"?"symbolic":"expression")).catch(()=>{});
+                void warmWhiteboardCalculator().catch(()=>{});
             const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
             await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
                 english:english(),target,signal:attempt.signal,valid,pin,close,report:text=>message(text,true),
@@ -426,6 +425,7 @@ async function mount() {
             board.call("cancelPlace").catch(()=>{});
         }
         mode=undefined;views.show(null);
+        waitingForQuestion=false;boundRoot=undefined;
         syncInteraction();
         if(!preserveMode) rememberMode();
         section.hidden=true;dockState(false);
@@ -480,8 +480,9 @@ async function mount() {
         try {
             await board.load(info.page,preferences);
             if(generation!==request) return;
-            section.inert=false;
             mode=next;page=info.page;
+            boundRoot=info.root?document.getElementById(info.root):undefined;
+            waitingForQuestion=false;
             review.close();footer.hidden=true;binding=undefined;permanent=passing=false;
             for(const item of boards.values()) item.show(item===board,false);
             pointer.hidden=next!=="page";
@@ -516,6 +517,10 @@ async function mount() {
             try {await board.call("present");}
             catch(error) {if(generation===request && mode===next && !busy) message(error.message);}
         }
+        if(generation===request && mode===next && !waitingForQuestion) {
+            section.inert=false;
+            board.iframe.focus({preventScroll:true});
+        }
     }
     async function check() {
         if(!chrome.runtime?.id) return dispose();
@@ -531,6 +536,10 @@ async function mount() {
                     close(true);
                     await open(previous);
                 }
+            } else if(mode && waitingForQuestion) {
+                boundRoot=info.root?document.getElementById(info.root):undefined;
+                waitingForQuestion=false;
+                section.inert=false;
             }
         } catch(error) {message(error.message);}
         finally {checking=false;}
@@ -546,8 +555,29 @@ async function mount() {
     handle.onkeydown=e=>{
         if(e.key==="ArrowLeft" || e.key==="ArrowRight") views.resize(handle.getBoundingClientRect().left+(e.key==="ArrowLeft"?-24:24));
     };
+    function questionChanged(records) {
+        if(!boundRoot) return false;
+        if(!boundRoot.isConnected || !boundRoot.getClientRects().length) return true;
+        const current=boundRoot.closest("[id^='step-q']") || boundRoot;
+        const otherVisible=element=>element!==current && !current.contains(element) && element.getClientRects().length>0;
+        for(const record of records) {
+            if(record.type==="attributes" && record.target.matches?.("[id^='step-q']") && otherVisible(record.target)) return true;
+            for(const node of record.addedNodes) if(node instanceof Element) {
+                if(node.matches("[id^='step-q']") && otherVisible(node)) return true;
+                if([...node.querySelectorAll("[id^='step-q']")].some(otherVisible)) return true;
+            }
+        }
+        return false;
+    }
     const observer=new MutationObserver(records=>{
         const contentChanged=records.some(record=>record.type!=="attributes");
+        if(academy && mode && questionChanged(records)) {
+            // Replacing a question can hide the old anchored ink before the
+            // new journal has loaded. Do not accept strokes in that interval.
+            waitingForQuestion=true;
+            section.inert=true;
+            scheduleCheck();
+        }
         views.refresh(records);
         if(contentChanged) position();
         else interaction?.schedule();

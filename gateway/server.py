@@ -2940,7 +2940,7 @@ def additive_choice_terms(value):
 
 def numeric_choice_frame(value):
     label = dropdown_label(value)
-    if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+[A-Za-z]", label):
+    if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s+[A-Za-z]|[mM])", label):
         return None
     try:
         source = calculator_notation(label)

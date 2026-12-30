@@ -124,6 +124,7 @@ test("personal choice OCR returns independent ink and locally matches option con
         assert.equal(await check(["45 cm","45 ft","50 cm"],"45 ft"),"b");
         assert.equal(await check(["45 cm","45.0 cm","50 cm"],"45"),undefined);
         assert.equal(await check(["$45 m$","$30 m$","$50 m$"],"45"),undefined);
+        assert.equal(await check(["$45m$","$30m$","$50m$"],"45"),undefined);
         assert.equal(await check(["$\\sqrt{8}$","$2\\sqrt{2}$","$3$"],"2\\sqrt{2}"),undefined);
         assert.equal(await check(["$x=3$","$x=2$","$x=4$"],"2x=4"),"b");
         assert.equal(await check(["Positive","Negative","Neither"],"negative"),"b");

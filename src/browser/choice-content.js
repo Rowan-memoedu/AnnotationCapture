@@ -88,7 +88,7 @@ function additiveTerms(label) {
     return terms.length>1?terms:undefined;
 }
 function numericFrame(label) {
-    if(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+[A-Za-z]$/.test(normalize(label))) return;
+    if(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s+[A-Za-z]|[mM])$/.test(normalize(label))) return;
     const math=mathSource(label);
     if(!math||relationPattern.test(math.source)) return;
     const source=math.source.replace(/\s/g,"");

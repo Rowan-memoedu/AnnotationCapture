@@ -1,5 +1,5 @@
 import {selectWebAnswerFields,positionedWebAnswerField,formatWebAnswers,calculateWebAnswers,resolveCaptureResultAnswers} from "../main/webAnswerFormats";
-import {calculateWhiteboardResult} from "../main/whiteboardCalculator";
+import {calculateWhiteboardResult,warmWhiteboardCalculator} from "../main/whiteboardCalculator";
 import {recognitionCard, recognitionRequest} from "./result-card";
 import {rpc} from "./editor";
 
@@ -15,6 +15,11 @@ export async function calculate(expression,decimalPlaces,cas=true) {
 }
 export async function readInk({page,image,mode,target,preferences,signal,valid}) {
     const {format,decimalPlaces}=image;
+    // The format selected in the capture dialog may differ from the saved
+    // default. Both exact and decimal whiteboard calculation use the symbolic
+    // engine; warm it alongside the handwriting request, never before a user
+    // has selected a calculation format.
+    if(format?.startsWith("calculator")) void warmWhiteboardCalculator().catch(()=>{});
     // Bind the current multi-blank or dropdown controls once for either button.
     const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
     const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields,mapChoice:!image.screen}),asPng(image.png)]);

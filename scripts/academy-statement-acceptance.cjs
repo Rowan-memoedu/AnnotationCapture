@@ -14,7 +14,7 @@ ol{padding-left:38px}p{margin:12px 0}
 </style><div id="wrap"><header id="header"><button id="progressBar">Progress</button></header>
 <main id="stepsFrame"><div id="questions"></div></main></div><script>
 window.grades=0;
-function setQuestion(id,kind='table',duplicate=false) {
+function setQuestion(id,kind='table',duplicate=false,append=false) {
     const area=document.getElementById('questions');
     const words=['A hexagon has six sides.','A square has three sides.','A triangle has three sides.'];
     let rows;
@@ -23,14 +23,18 @@ function setQuestion(id,kind='table',duplicate=false) {
     else rows='<div>'+words.map((word,index)=>'<span class="statement" style="display:inline-block">'+['I.','II.','III.'][index]+' '+word+'</span>').join('<br>')+'</div>';
     const labels=kind==='list'?['1 only','2 only','1 and 3 only','All']:['I only','II only','I and III only','All'];
     if(duplicate) labels[3]=labels[2];
-    area.innerHTML='<section id="step-q'+id+'"><div class="questionWidget"><p>Which statements hold?</p>'+rows+
+    const html='<section id="step-q'+id+'"><div class="questionWidget"><p>Which statements hold?</p>'+rows+
         '<table class="questionWidget-choicesTable">'+labels.map((label,index)=>'<tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-'+id+'-'+String.fromCharCode(97+index)+'">'+String.fromCharCode(65+index)+'</div></td><td>'+label+'</td></tr>').join('')+'</table>'+
         '<button class="questionWidget-submitButton" disabled>Submit</button></div></section>';
-    const button=area.querySelector('button');
+    if(append) {
+        const previous=area.lastElementChild.querySelector('button');previous.textContent='Correct';previous.disabled=true;
+        area.insertAdjacentHTML('beforeend',html);
+    } else area.innerHTML=html;
+    const current=area.lastElementChild,button=current.querySelector('button');
     window.selected='';
     button.onclick=()=>window.grades++;
-    for(const node of area.querySelectorAll('.questionWidget-choiceLetterCircle')) node.onclick=()=>{
-        for(const choice of area.querySelectorAll('.questionWidget-choiceLetterCircle')) choice.removeAttribute('aria-checked');
+    for(const node of current.querySelectorAll('.questionWidget-choiceLetterCircle')) node.onclick=()=>{
+        for(const choice of current.querySelectorAll('.questionWidget-choiceLetterCircle')) choice.removeAttribute('aria-checked');
         node.setAttribute('aria-checked','true');window.selected=node.id.at(-1);button.disabled=false;
     };
 }
@@ -106,16 +110,58 @@ setQuestion(93);
             const board=await canvas(),frame=await (await board.elementHandle()).ownerFrame();
             const before=await ink();
             const [x,y]=points[0];
+            await page.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.hasAttribute("data-annotation-board"),[x,y]);
             await frame.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.id==="board",[x,y]);
-            await page.mouse.move(x,y);await page.mouse.down();
+            await frame.evaluate(()=>{
+                window.fixtureAbort?.abort();
+                window.fixtureAbort=new AbortController();
+                window.fixturePointer=null;
+                window.fixtureEvents=[];
+                const board=document.getElementById("board");
+                for(const type of ["pointerdown","pointerup","pointercancel","lostpointercapture"]) board.addEventListener(type,event=>{
+                    window.fixtureEvents.push({type:event.type,trusted:event.isTrusted,buttons:event.buttons});
+                },{once:true,signal:window.fixtureAbort.signal});
+                board.addEventListener("pointermove",event=>{
+                    if(event.isTrusted) window.fixturePointer=[event.clientX,event.clientY];
+                },{once:true,signal:window.fixtureAbort.signal});
+            });
+            await page.mouse.move(x,y);
+            await frame.waitForFunction(()=>window.fixturePointer!==null);
+            await page.mouse.down();
             for(const [x,y] of points.slice(1)) await page.mouse.move(x,y,{steps:6});
-            await page.mouse.up();await page.waitForTimeout(170);
-            assert.ok(await ink()>before+5,"each mark actually reached the whiteboard");
+            await page.mouse.up();
+            let after=0;
+            for(let attempt=0;attempt<20;attempt++) {
+                after=await ink(); if(after>before+5) break;
+                await page.waitForTimeout(100);
+            }
+            if(after<=before+5) {
+                const state=await frame.evaluate(()=>({events:window.fixtureEvents,buttons:[...document.querySelectorAll('button')]
+                    .filter(button=>/Undo|Redo/.test(button.title||button.getAttribute('aria-label')||""))
+                    .map(button=>({label:button.title,disabled:button.disabled}))}));
+                throw Error(`Mark missing (question ${id}, at ${x},${y}, ink ${before} → ${after}): ${JSON.stringify(state)}`);
+            }
         }
         async function check(index,offset=0,horizontal=0) {
-            const row=await page.locator(".statement").nth(index).boundingBox();
+            const row=await page.locator(`#step-q${id} .statement`).nth(index).boundingBox();
             const x=row.x-13+horizontal,y=row.y+row.height/2+offset;
             await stroke([[x-10,y-2],[x-4,y+5],[x+11,y-9]]);
+        }
+        async function assertMarks(indices) {
+            const board=await canvas(),bounds=await board.boundingBox();
+            const rows=await Promise.all(indices.map(index=>page.locator(`#step-q${id} .statement`).nth(index).boundingBox()));
+            const marks=await board.evaluate((node,{bounds,rows})=>{
+                const scale=node.width/bounds.width,context=node.getContext("2d");
+                return rows.map(row=>{
+                    const x=Math.max(0,Math.floor((row.x-bounds.x-28)*scale));
+                    const y=Math.max(0,Math.floor((row.y-bounds.y)*scale));
+                    const data=context.getImageData(x,y,Math.ceil(32*scale),Math.floor(row.height*scale)).data;
+                    let red=0;
+                    for(let i=0;i<data.length;i+=4) if(data[i]>data[i+1]+50&&data[i+3]>60) red++;
+                    return red;
+                });
+            },{bounds,rows});
+            assert.ok(marks.every(count=>count>5),"all checked rows retain their own actual ink: "+marks.join());
         }
         async function prepareSubmit() {
             await page.mouse.move(700,180);await page.mouse.move(700,4,{steps:8});
@@ -147,8 +193,8 @@ setQuestion(93);
             throw Error("Unexpected terminal: "+JSON.stringify({id,rows,status:await inspect("section>output"),requests:await worker.evaluate(()=>self.requests),selected:await page.evaluate(()=>selected)}));
         }
         let id=93;
-        async function next(kind,duplicate=false) {
-            await page.evaluate(({id,kind,duplicate})=>setQuestion(id,kind,duplicate),{id:++id,kind,duplicate});
+        async function next(kind,duplicate=false,append=false) {
+            await page.evaluate(({id,kind,duplicate,append})=>setQuestion(id,kind,duplicate,append),{id:++id,kind,duplicate,append});
             for(let i=0;i<30;i++) {if(await ink()===0) break;await page.waitForTimeout(100);}
             assert.equal(await ink(),0,"a new question has no old ink");
         }
@@ -158,16 +204,23 @@ setQuestion(93);
                 const {academyQuestion}=await import("./math-academy/question.mjs");
                 const [tab]=await chrome.tabs.query({url});
                 const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",func:academyQuestion,args:[null,[],false,{partial:true,dropdown:true}]});
-                return result;
+                const [{result:identity}]=await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",func:academyQuestion,args:[null,[],false,{identityOnly:true}]});
+                return {...result,identity};
             },lesson);
             assert.ok(native.statementLayout,JSON.stringify(native));
             assert.equal(native.statementLayout.rows.length,3);
+            assert.equal(native.identity.root,`step-q${id}`);
             await check(0,2);await check(2,-2);
             assert.ok(await ink()>15,"real checks were painted");
+            await assertMarks([0,2]);
             await submit();await terminal("Filled and verified");
             assert.equal(await page.evaluate(()=>selected),"c",kind);
             assert.equal(await page.evaluate(()=>grades),0,"the original native Submit was not triggered");
         }
+        await next("table",false,true);
+        assert.equal(await page.locator("#questions>section").count(),2,"the old graded question stays visible");
+        await check(0);await check(2);await assertMarks([0,2]);await submit();await terminal("Filled and verified");
+        assert.equal(await page.evaluate(()=>selected),"c");
         await next("table",true);await check(0);await check(2);await submit();
         await terminal("do not identify a unique option");assert.equal(await page.evaluate(()=>selected),"");
         await next("table");await check(0);await check(0,4,37);await submit();

@@ -510,7 +510,7 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         if (options.identityOnly) return {step:identity, part:part?.id, task:diagnosticPage ? activity?.taskId : activity?.id,
             attempt:diagnosticPage ? activity?.diagnosticId : assessment?.attemptId ?? activity?.attemptId,
             question:diagnosticPage ? questionId : step?.questionId ?? step?.question?.id,
-            root:root?.id, submitted:!!widget?.answerSubmitted};
+            root:root?.id || root?.closest("[id^='step-']")?.id, submitted:!!widget?.answerSubmitted};
         if (
             !root ||
             (quiz && assessment.questionDiv !== root) ||
