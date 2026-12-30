@@ -266,15 +266,6 @@ async function main() {
     await canvas.waitForFunction(() => document.body.dataset.acReady === 'true');
     await isolateWindow(app, canvas, true);
     await canvas.waitForFunction(() => document.querySelector('#draw_free_pencil')?.classList.contains('select'));
-    // The refused result uses the renderer clipboard API. Supply a fixture
-    // clipboard in that process so the real desktop clipboard is untouched.
-    await canvas.evaluate(() => {
-        const { clipboard } = require('electron');
-        let copied = '';
-        clipboard.writeText = value => { copied = value; };
-        clipboard.readText = () => copied;
-        window.fixtureCopiedReading = () => copied;
-    });
     const geometry = await canvas.locator('#main_photo').boundingBox();
     await drag(canvas, [geometry.x + 260, geometry.y + 180], [geometry.x + 298, geometry.y + 204]);
     await canvas.locator('#tool_web_answer_submit').click();
@@ -285,7 +276,9 @@ async function main() {
     assert.equal(await rail.locator('.ac-fill-result').count(), 0);
     await rail.locator('.ac-capture-result').click();
     await canvas.waitForFunction(() => document.querySelector('.ac-capture-result')?.dataset.copy === 'success');
-    assert.equal(await canvas.evaluate(() => window.fixtureCopiedReading()), refusal.readings.join('\n'));
+    // Use the main-process fixture clipboard installed above. The sandboxed
+    // renderer must not require native clipboard access or touch real data.
+    assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), refusal.readings.join('\n'));
     assert.equal(fills.length, beforeFills);
     assert.deepEqual(requests.slice(beforeRequests).map(call => call.route), ['/answer-fields']);
     assert.equal(requests.at(-1).input.context.fields[0].current, 'b');
