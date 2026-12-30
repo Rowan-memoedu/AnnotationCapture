@@ -30,6 +30,7 @@ const bundle = (entry, target, extra = {}) => esbuild.build({
 });
 async function stage() {
 await bundle("src/browser/personal-recognition.js", "personal-recognition.js", {format:"esm",platform:"browser"});
+await bundle("src/browser/diagnostic-encryption.js", "diagnostic-encryption.js", {format:"esm",platform:"browser"});
 await bundle("src/browser/personal-options.js", "personal-options.js", {format:"esm",platform:"browser"});
 fs.copyFileSync(require.resolve("tom-select/dist/css/tom-select.default.css"),path.join(out,"tom-select.css"));
 await bundle("src/renderer/annotation/whiteboardEditor.ts", "editor.js");
@@ -46,6 +47,7 @@ const notice = ["@webext-core/isolated-element", "perfect-freehand", "ai", "@ai-
     "@ai-sdk/google", "@ai-sdk/anthropic", "@ai-sdk/openai-compatible", "tom-select"].map(name =>
     name + "\n" + read("node_modules/" + name + "/LICENSE"));
 notice.push(read("scripts/build-inputs/calculator/vendor/calculator/LICENSES.txt"));
+notice.push("jose 6.3.1\n" + read("node_modules/jose/LICENSE.md"));
 fs.writeFileSync(path.join(out, "THIRD_PARTY_NOTICES.txt"), notice.join("\n\n"));
 for(const file of browserSources) {
     if(!fs.readFileSync(source(file)).equals(fs.readFileSync(path.join(out,file.slice(8)))))

@@ -6,6 +6,11 @@ import { gunzipSync } from "node:zlib";
 import { compactDecrypt, exportSPKI, generateKeyPair } from "jose";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DiagnosticConsent } from "../../lib/annotation";
+import { encryptRecognitionDiagnostic } from "../../src/browser/diagnostic-encryption.js";
+import {
+    recognitionDiagnostic,
+    recognitionLog,
+} from "../../src/browser/recognition-feedback.js";
 import { DiagnosticOutbox } from "../../src/main/annotationDiagnostics";
 
 const { publicKey, privateKey } = await generateKeyPair("RSA-OAEP-256", {
@@ -13,6 +18,60 @@ const { publicKey, privateKey } = await generateKeyPair("RSA-OAEP-256", {
     extractable: true,
 });
 const recipient = await exportSPKI(publicKey);
+
+test("browser recognition logs only contain the actual selection and authorized result", async () => {
+    const selection = {
+        png: "data:image/png;base64,ink-only",
+        scope: "region",
+        format: "latex",
+        decimalPlaces: 3,
+        screen: false,
+        previewVisible: true,
+        page: "private page",
+        context: { question: "private question" },
+    };
+    const record = {
+        ...recognitionLog(selection, "submit"),
+        owner: "private identity",
+        consent: "private consent",
+        output: { text: "synthetic expression" },
+        version: "fixture",
+        outcome: "filled",
+    };
+    const id = randomUUID();
+    const data = await recognitionDiagnostic(record, id, "feedback");
+    const encrypted = await encryptRecognitionDiagnostic(data, recipient);
+    const { plaintext, protectedHeader } = await compactDecrypt(
+        encrypted,
+        privateKey,
+    );
+    expect(protectedHeader).toEqual({
+        alg: "RSA-OAEP-256",
+        enc: "A256GCM",
+        cty: "application/gzip",
+    });
+    const parsed = JSON.parse(gunzipSync(plaintext).toString());
+    expect(parsed.payload.backgroundIncluded).toBe(false);
+    expect(JSON.parse(parsed.payload.input).png).toBe(selection.png);
+    expect(JSON.stringify(parsed)).not.toContain("private");
+    const background = recognitionLog(
+        {
+            ...selection,
+            screen: true,
+            png: "data:image/png;base64,selected-background",
+        },
+        "recognize",
+    );
+    const omitted = await recognitionDiagnostic(
+        { ...background, output: { text: "result" } },
+        id,
+        "feedback",
+        { image: false, result: false },
+    );
+    expect(omitted.payload.backgroundIncluded).toBe(true);
+    expect(omitted.payload.input).toBeUndefined();
+    expect(omitted.payload.output).toBeUndefined();
+});
 const created: Array<{ directory: string; outbox: DiagnosticOutbox }> = [];
 
 async function setup(

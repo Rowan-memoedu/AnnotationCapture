@@ -13,8 +13,9 @@ export async function calculate(expression,decimalPlaces,cas=true) {
     const result=await calculateWhiteboardResult(expression,cas,decimalPlaces,true);
     return result.text;
 }
-export async function readInk({page,image,mode,target,preferences,signal,valid}) {
+export async function readInk({page,image,mode,target,preferences,signal,valid,trace}) {
     const {format,decimalPlaces}=image;
+    const read=message=>trace?trace.read(message.png,()=>rpc("read",message),message.options?.reviewPng):rpc("read",message);
     // Bind the current multi-blank or dropdown controls once for either button.
     const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
     const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields,mapChoice:!image.screen}),asPng(image.png)]);
@@ -44,7 +45,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
                 return choiceCard(begin,field,{id:field.id,value});
             }
         }
-        const choice=await readChoice(begin,png,format,decimalPlaces);
+        const choice=await readChoice(begin,png,format,decimalPlaces,read);
         if(choice.identity || choice.review) return choice;
         choiceClarify=choice.warning;
         // An ambiguous choice can still be copied as ordinary transcription.
@@ -60,7 +61,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
             signal?.throwIfAborted();
             if(valid && !await valid()) throw Error("笔迹或页面已变化，请重新识别");
             signal?.throwIfAborted();
-            const reading=rpc("read",{ticket,png:calculationPng,options});
+            const reading=read({ticket,png:calculationPng,options});
             // A cold symbolic module can take time to parse on the page's
             // main thread. Dispatch the vision request before starting it.
             if(format?.startsWith("calculator")) void warmWhiteboardCalculator().catch(()=>{});
@@ -72,7 +73,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
             const views=await prepareIsolatedInk(png);
             value=await confirmIsolatedGlyph(views,async view=>{
                 await retryRead();
-                try {return await rpc("read",{ticket,png:view,options});}
+                try {return await read({ticket,png:view,options});}
                 catch(reviewError) {if(reviewError.message!==unreadable) throw reviewError;}
             });
             if(!value) throw error;
@@ -119,7 +120,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
     const options={targetIds:selection.context.targetIds,fieldBoxes:selection.guides,includeCalculation,
         layout:selection.context.question.slice(context.question.length)};
     if(format==="calculatorDecimal") options.decimalPlaces=decimalPlaces;
-    const reading=rpc("read",{ticket,png,options});
+    const reading=read({ticket,png,options});
     if(includeCalculation) void warmWhiteboardCalculator().catch(()=>{});
     const data=await reading;
     if(data.status!=="ready" || !data.answers?.length) throw Error(data.message || "请选中独立答案或指定答题框");
@@ -136,7 +137,7 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
     const calculationSource=includeCalculation && answers.length===1?data.answers[0].calculation:undefined;
     return {ticket,answers,identity:begin.identity,displayParts,calculationSource,outputFormat:format,text:answers.map(a=>a.value).join("\n")};
 }
-async function readChoice(begin,png,format,decimalPlaces) {
+async function readChoice(begin,png,format,decimalPlaces,read) {
     const field=begin.context.fields[0];
     const options={targetIds:[field.id],includeCalculation:format==="calculatorCas" || format==="calculatorDecimal"};
     if(format==="calculatorDecimal") options.decimalPlaces=decimalPlaces;
@@ -147,7 +148,7 @@ async function readChoice(begin,png,format,decimalPlaces) {
         const view=await prepareComponentReview(png);
         if(view) {options.reviewPng=view;options.choiceReviewLayout="components";}
     }
-    const data=await rpc("read",{ticket:begin.ticket,png:prepared.png,options});
+    const data=await read({ticket:begin.ticket,png:prepared.png,options});
     if(data.status==="transcribed") {
         const declared=[...begin.context.question.matchAll(/\bto\s+\$?(\d+)\$?\s+decimal places?\b/gi)].map(match=>Number(match[1]));
         const precision=new Set(declared);

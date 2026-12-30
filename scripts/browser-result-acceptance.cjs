@@ -14,6 +14,50 @@ async function check(browser) {
         route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset=utf-8><main style="position:relative;height:640px;width:520px"></main>'}));
     await page.goto(origin+"/");
     await page.addStyleTag({content:fs.readFileSync("src/browser/edge-tools.css","utf8")});
+    await page.evaluate(async()=>{
+        const {recognitionFeedback}=await import('/runtime.js');
+        window.reports=[];window.queued=[];window.consent=undefined;
+        const header=document.createElement('header');document.body.prepend(header);
+        const feedback=recognitionFeedback({header,container:document.body,local:(zh,en)=>en,
+            identity:()=>({owner:'fixture',auto:!!window.consent,consent:window.consent}),
+            encrypt:async record=>JSON.stringify(record), upload:async record=>{
+                window.reports.push(JSON.parse(record.envelope));return {id:record.id};},
+            enqueue:async record=>window.queued.push(JSON.parse(record.envelope)),
+            source:'fixture', version:'fixture',reveal:()=>{}});
+        window.feedbackRecord=async (screen,png)=>{
+            const trace=feedback.begin({screen,png,scope:'region',format:'latex',previewVisible:true,question:'private context'},'recognize');
+            await trace.read(png,async()=>({latex:'x+1',context:'private context'}));
+            trace.finish({text:'x+1'},'recognized');
+            await new Promise(resolve=>setTimeout(resolve,0));
+        };
+        await window.feedbackRecord(false,'data:image/png;base64,ink');
+        await window.feedbackRecord(true,'data:image/png;base64,selected-page');
+    });
+    const feedbackButton=page.getByRole('button',{name:'Report recognition problem'});
+    await feedbackButton.click();
+    const feedbackDialog=page.getByRole('dialog',{name:'Report recognition problem'});
+    await feedbackDialog.getByRole('button',{name:'Close',exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>window.reports),[]);
+    assert.deepEqual(await page.evaluate(()=>window.queued),[]);
+    await feedbackButton.click();
+    await feedbackDialog.getByRole('button',{name:'More',exact:true}).click();
+    await feedbackDialog.getByRole('checkbox',{name:/Ink only/}).check();
+    await feedbackDialog.getByRole('checkbox',{name:/Recognition images/}).uncheck();
+    await feedbackDialog.getByRole('button',{name:'Send report'}).click();
+    await feedbackDialog.getByText('Report sent').waitFor();
+    const manual=await page.evaluate(()=>window.reports);
+    assert.equal(manual.length,2);
+    assert.deepEqual(manual.map(record=>record.payload.backgroundIncluded),[true,false]);
+    assert.ok(manual.every(record=>!record.payload.input && !record.payload.reads[0].png && record.payload.output));
+    assert.ok(!JSON.stringify(manual).includes('private context'));
+    await feedbackDialog.getByRole('button',{name:'Close',exact:true}).click();
+    await page.evaluate(async()=>{window.consent='explicit';await window.feedbackRecord(false,'data:image/png;base64,ink');});
+    await page.waitForFunction(()=>window.queued.length===1);
+    const automatic=await page.evaluate(()=>window.queued[0]);
+    assert.equal(automatic.payload.backgroundIncluded,false);
+    assert.equal(JSON.parse(automatic.payload.input).png,'data:image/png;base64,ink');
+    assert.equal(automatic.payload.mode,'automatic');
+    await page.evaluate(()=>{window.consent=undefined;document.querySelector('header').remove();});
     const normalization=await page.evaluate(async()=>{
         const {prepareCalculationInk}=await import('/runtime.js');
         const canvas=document.createElement('canvas');canvas.width=60;canvas.height=30;

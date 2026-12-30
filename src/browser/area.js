@@ -355,7 +355,7 @@ export async function captureRecognition({container,layer=container,frame,signal
 
 // Intention is never passed to OCR. Only a validated, complete card can
 // opt into the additional write, without a second recognition or grading.
-export async function recognizeCapture({read,valid,pin,fill,close,report,...options}) {
+export async function recognizeCapture({read,valid,pin,fill,close,report,feedback,...options}) {
     const {english,signal}=options;
     const current=async()=>{
         if(signal.aborted) return false;
@@ -366,24 +366,33 @@ export async function recognizeCapture({read,valid,pin,fill,close,report,...opti
     const selection=await captureRecognition(options);
     if(!selection || !await current()) return;
     report(english?"Recognizing…":"正在识别…");
-    const card=await read(selection);
-    if(!await current()) return;
-    report(card.warning || (english?"Recognition complete":"识别完成"));
-    if(!selection.exit || card.review) pin(card);
-    if(card.review) return;
-    if(options.intent==="submit") {
-        let written=false;
-        try {written=await fill(card);}
-        finally {if(!written && selection.exit && !signal.aborted) pin(card);}
-        if(!written || !await current()) return;
-    }
-    if(selection.exit) {
-        try {await navigator.clipboard.writeText(card.text);}
-        catch {
-            pin(card);
-            report(english?"Use Copy on the result card.":"浏览器未允许自动复制，请在识别结果中点复制");
-            return;
+    const trace=feedback?.begin({...selection,scope:options.scope},options.intent);
+    let card, outcome="error";
+    try {
+        card=await read(selection,trace);
+        if(!await current()) return;
+        report(card.warning || (english?"Recognition complete":"识别完成"));
+        if(!selection.exit || card.review) pin(card);
+        outcome=card.review?"review":"recognized";
+        if(card.review) return;
+        if(options.intent==="submit") {
+            let written=false;
+            outcome="fill-failed";
+            try {written=await fill(card);}
+            finally {if(!written && selection.exit && !signal.aborted) pin(card);}
+            if(!written || !await current()) return;
+            outcome="filled";
         }
-        if(await current()) close();
+        if(selection.exit) {
+            try {await navigator.clipboard.writeText(card.text);}
+            catch {
+                pin(card);
+                report(english?"Use Copy on the result card.":"浏览器未允许自动复制，请在识别结果中点复制");
+                return;
+            }
+            if(await current()) close();
+        }
+    } finally {
+        trace?.finish(card,signal.aborted?"aborted":outcome);
     }
 }

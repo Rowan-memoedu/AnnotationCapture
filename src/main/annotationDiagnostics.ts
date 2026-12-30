@@ -17,18 +17,7 @@ const localLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const filename =
     /^(annotations|screenshots|recognition|logs)\.([0-9a-f-]{36})\.([0-9a-f-]{36})\.jwe$/;
 
-// Only the public key is distributed. The owner retains the decryption key.
-export const diagnosticsPublicKey = `-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsbMdHpkIRUGGHDKXQMei
-OfR6VgDkt8T6PETyvkSnY683L5ocm+Bw05vGL0/mL5KJt0Xd3kM50zUeY/9vkKLP
-xIXjRNGtcMxoaN0JLlr+/H7N3njoQqZnjEpYVB+7UefSZw5LIn2PvVvIkqTO0ypH
-5pZQKW2AjNTWEWLSXPibzrqRiXxNK5n2xKS0B0GbC6a0PiD667sY5wlk37Cdy2RU
-kAWpr68eytmNG+akXJc6BgQ6DNFdTQtqWPjSlkjwgfwDnkU/f6vgWu9fQaSuiL1h
-edF6gSsh3iMf4KviH0I3p62+op+lrOSyqnZTEawr4sISo0Igtm6x3MtsXAL2gRz9
-bAvY6OTilFidszZvAIn+GenFKGs8wN+X38qO47gbHGDCVLYJelF7rxm+KYK7kCfa
-JIygmA2WWUJ8v89NFGN/98mNaIC/onz2PsoSDhtruGSiAz8AyH1yPsYRapByhj3b
-LPFBsPm8rPthnXxZNuMJuLmRYm2EwEbG9RJUXY5BxrudAgMBAAE=
------END PUBLIC KEY-----`;
+export { diagnosticsPublicKey } from "../../lib/diagnosticsPublicKey";
 
 export class DiagnosticOutbox {
     private status: DiagnosticStatus = { pending: 0, state: "idle" };

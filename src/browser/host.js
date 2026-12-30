@@ -2,7 +2,7 @@ import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mj
 import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
 import {edgeTray} from "./edge-tools";
-import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,resultRack} from "./tool-strip";
+import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,resultRack,recognitionFeedback} from "./tool-strip";
 import {recognizeCapture} from "./area";
 import {captureTab} from "./capture-page";
 import {createIsolatedElement} from "@webext-core/isolated-element";
@@ -191,6 +191,12 @@ async function mount() {
     submit.hidden=!academy;
     const formula=tool("识别","ocr",()=>actions.start("recognize"),"识别 · Ctrl+Shift+Enter");
     if(!academy) formula.classList.add("primary");
+    const feedback=recognitionFeedback({header:tools,container:root,local:(zh,en)=>english()?en:zh,
+        identity:async()=>{const state=await rpc("diagnostic-status");return {owner:state.account||"local",auto:state.enabled,consent:state.consent};},
+        encrypt:record=>rpc("diagnostic-encrypt",{record}),
+        upload:body=>rpc("diagnostic-upload",body),enqueue:body=>rpc("diagnostic-queue",body),report:message,
+        source:"browser-extension",version:chrome.runtime.getManifest().version,
+        reveal:()=>{if(mode) tray.near(true);}});
     const extra=tool("更多","setting",()=>{});
     tool("关闭","close",close);
     function shelf(trigger,click=false) {
@@ -361,7 +367,7 @@ async function mount() {
             const format=request.format || preferences.outputFormat;
             prepareFormat(format);
             const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
-            await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
+            await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,feedback,
                 english:english(),target,signal:attempt.signal,valid,pin,close,prepareFormat,report:text=>message(text,true),
                 frame:board.iframe,layer:section,
                 screenCapture:async (signal,local)=>{
@@ -372,7 +378,7 @@ async function mount() {
                         return captureTab(signal,local);
                     }
                 },
-                read:image=>{
+                read:(image,trace)=>{
                     const frame=board.iframe.getBoundingClientRect();
                     const box=snapshot.geometry;
                     const scale=image.screen?image.bitmapWidth/innerWidth:image.bitmapWidth/box.width;
@@ -380,7 +386,7 @@ async function mount() {
                         top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale});
                     return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection),statementLayout,
                         statementAttempt:academy&&mode==="page"&&request.intent==="submit"},
-                        mode,target:target.value,preferences,signal:attempt.signal,valid});
+                        mode,target:target.value,preferences,signal:attempt.signal,valid,trace});
                 },
                 fill:async card=>{
                     if(!card.identity) throw Error(tr("请检查原题答案"));
@@ -462,6 +468,7 @@ async function mount() {
             actions.fields(count,true);
         }
         preferences=settings.preferences||{};
+        void feedback.refresh().catch(()=>{});
         review.reset();
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
             message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>actions.start("recognize"),
@@ -622,6 +629,7 @@ async function mount() {
     }
     const heartbeat=setInterval(()=>{if(!chrome.runtime?.id) dispose();},2000);
     function dispose() {
+        feedback.dispose();
         if(detached) return;
         detached=true;
         recognition?.abort();

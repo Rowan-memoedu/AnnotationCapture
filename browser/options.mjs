@@ -177,6 +177,27 @@ function display(state) {
         row.append(control);
         elem("prefs").append(row);
     }
+    const row=document.createElement("label");
+    const checkbox=document.createElement("input");
+    checkbox.type="checkbox";
+    checkbox.disabled=true;
+    row.textContent=english?"Automatically upload recognition logs (encrypted)":"自动上传识别日志（加密）";
+    row.title=english?"Only inputs actually used in recognition, results and operation status. Applies to this browser and account.":"仅上传本次实际识别的图片、结果和操作状态。仅对本浏览器及当前账号生效。";
+    row.append(checkbox);
+    elem("prefs").append(row);
+    void request("diagnostic-status").then(value=>{
+        checkbox.checked=value.enabled===true;
+        checkbox.disabled=!value.account;
+    }).catch(showError);
+    checkbox.onchange=async()=>{
+        checkbox.disabled=true;
+        try {
+            const value=await request("diagnostic-setting",{enabled:checkbox.checked});
+            checkbox.checked=value.enabled===true;
+            info(english?"Saved on this device":"已保存在本机");
+        } catch(error) {checkbox.checked=!checkbox.checked;showError(error);}
+        finally {checkbox.disabled=false;}
+    };
 }
 async function login(code){
     info("正在登录…");
