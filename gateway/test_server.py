@@ -1287,6 +1287,25 @@ class GatewayTests(unittest.TestCase):
         for value in (r"$\frac{5x}{7}$", "$x^2/7$", "$7$"):
             self.assertFalse(has_fractional_exponent(value))
 
+    def test_fractional_exponent_case_only_alternatives_require_clarification(self):
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": ["$x^{5/7}+X$", "$X^{5/7}+X$", "$x^{5/7}+x$"]}
+        context = {"question": "Choose the matching expression. [[s1]]", "fields": [field], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png()}
+        self.upstream.replies = map(json.dumps, (handwritten(r"x^{5/7}+x"), handwritten(r"x^{5/7}+x")))
+        with patch("server.raised_fraction_ink", return_value=True):
+            result = self.request("/answer-fields", payload, token)[1]
+        self.assertEqual(result["status"], "clarify")
+        self.assertNotIn("answers", result)
+        field["optionLabels"] = ["$x^{5/7}$", "$X^{(5/7)}$", "$q^{5/7}$"]
+        self.upstream.replies = map(json.dumps, (handwritten("q^{5/7}"), handwritten("q^{5/7}")))
+        with patch("server.raised_fraction_ink", return_value=True):
+            self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "c"}])
+        self.upstream.replies = iter([json.dumps(handwritten("b"))])
+        with patch("server.raised_fraction_ink", return_value=False):
+            self.assertEqual(self.request("/answer-fields", payload, token)[1]["answers"], [{"id": "s1", "value": "b"}])
+
     def test_choice_uniform_length_units_allow_only_unique_numeric_content(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d", "e"],

@@ -1545,6 +1545,8 @@ class Provider:
                 if len(candidates) > 1:
                     return CHOICE_CLARIFY
                 content_choice = (key, next(iter(matches)))
+                if fractional_exponent_choice and case_only_choice_alternative(labels, content_choice[1]):
+                    return choice_review_clarify(candidates)
                 if choice_review_required and review_layout != "components":
                     return choice_review_clarify(candidates)
                 if review_png:
@@ -1668,7 +1670,10 @@ class Provider:
                 if reviewed and (len(candidates) == 1 or reviewed_fraction_fragments(candidates, reviewed)):
                     matches = match_choice_content(labels, [reviewed], domain=choice_domain)
                     if len(matches) == 1:
-                        direct[key] = next(iter(matches))
+                        option = next(iter(matches))
+                        if fractional_exponent_choice and case_only_choice_alternative(labels, option):
+                            return choice_review_clarify(candidates, reviewed)
+                        direct[key] = option
                         remaining.remove(key)
             if remaining:
                 return CHOICE_CLARIFY
@@ -1798,7 +1803,10 @@ class Provider:
             if (not corroborated or corroborated.get("conditions") or raised and "^" not in corroborated["text"] or
                     match_choice_content(labels, [corroborated], domain=domain) != confirmed):
                 return choice_review_clarify([*candidates, reviewed], corroborated)
-        return fill_result(json.dumps({key: next(iter(confirmed))}), context)
+        option = next(iter(confirmed))
+        if case_only_choice_alternative(labels, option):
+            return choice_review_clarify(candidates, reviewed)
+        return fill_result(json.dumps({key: option}), context)
 
     def review_numeric_choice(self, png, question, deadline, trace, require_single=False, review_layout=None,
                               leading_decimal=False, fractional_exponent=False, alternate_layout=False, raised_layout=False):
@@ -3277,6 +3285,32 @@ def has_fractional_exponent(value):
     return any(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow)
                and any(isinstance(term, ast.BinOp) and isinstance(term.op, ast.Div) for term in ast.walk(node.right))
                for node in ast.walk(expression))
+
+
+def case_only_choice_alternative(labels, selected):
+    """Case-only mathematical alternatives are unsafe when the ink cannot confirm case."""
+    def structure(label):
+        if not mathematical_choice_label(label):
+            return None
+        try:
+            source = calculator_notation(dropdown_label(label))
+        except ValueError:
+            return None
+        try:
+            return ast.dump(ast.parse(source.replace("^", "**"), mode="eval"))
+        except SyntaxError:
+            return source
+
+    original = structure(labels[selected])
+    if original is None:
+        return False
+    for key, label in labels.items():
+        if key == selected:
+            continue
+        other = structure(label)
+        if other and other != original and other.casefold() == original.casefold():
+            return True
+    return False
 
 
 def bare_choice_conflicts_with_content(written, labels):
