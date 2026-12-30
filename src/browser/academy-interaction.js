@@ -51,6 +51,29 @@ export function interactionClip(width,height,openings,protectedFields) {
     return `path(evenodd, "${path}")`;
 }
 
+export function pageInteractionTargets(host, extra = []) {
+    const targets=new Set(document.querySelectorAll(controls));
+    for(const label of document.querySelectorAll("label[for]"))
+        if(label.control?.matches("input:is([type=radio],[type=checkbox])")) targets.add(label);
+    for(const element of document.querySelectorAll("div[class],span[class],td[class],tr[class],[onclick],[onmousedown]")) {
+        if(getComputedStyle(element).cursor==="pointer" &&
+            getComputedStyle(element.parentElement).cursor!=="pointer") targets.add(element);
+    }
+    const fields=[...document.querySelectorAll(writing)];
+    for(const target of targets) {
+        if(host.contains(target) || target.closest(writing) || target.querySelector(writing)) targets.delete(target);
+    }
+    for(const target of extra) if(!host.contains(target)) targets.add(target);
+    return {targets,fields};
+}
+
+export function pageInteractionClip(host, view, extra = [], direct = true, interactive) {
+    const {targets,fields}=interactive || (direct?pageInteractionTargets(host,extra):{targets:extra,fields:[]});
+    return interactionClip(view.width,view.height,
+        [...(direct?targets:extra)].flatMap(element=>bounds(element,view)),
+        direct?fields.flatMap(element=>bounds(element,view)):[]);
+}
+
 export function academyInteraction(host,signal,onControl) {
     let frame,active=false,raf=0,targets=new Set();
     const observed=new Set();
@@ -62,24 +85,13 @@ export function academyInteraction(host,signal,onControl) {
         if(!active || !frame || !frame.isConnected) return;
         const view=frame.getBoundingClientRect();
         if(!view.width || !view.height) return;
-        targets=new Set(document.querySelectorAll(controls));
-        for(const label of document.querySelectorAll("label[for]"))
-            if(label.control?.matches("input:is([type=radio],[type=checkbox])")) targets.add(label);
-        // MA also uses div/span controls with generated class names (help,
-        // progress navigation, etc.). Its pointer cursor is the affordance.
-        for(const element of document.querySelectorAll("div[class],span[class],td[class],tr[class],[onclick],[onmousedown]")) {
-            if(getComputedStyle(element).cursor==="pointer" &&
-                getComputedStyle(element.parentElement).cursor!=="pointer") targets.add(element);
-        }
-        const fields=[...document.querySelectorAll(writing)];
-        for(const target of targets) {
-            if(host.contains(target) || target.closest(writing) || target.querySelector(writing)) targets.delete(target);
-        }
+        const interactive=pageInteractionTargets(host);
+        const {fields}=interactive;
+        targets=interactive.targets;
         const next=new Set([...targets,...fields]);
         for(const element of observed) if(!next.has(element)) {resize.unobserve(element);observed.delete(element);}
         for(const element of next) if(!observed.has(element)) {resize.observe(element);observed.add(element);}
-        frame.style.clipPath=interactionClip(view.width,view.height,
-            [...targets].flatMap(element=>bounds(element,view)),fields.flatMap(element=>bounds(element,view)));
+        frame.style.clipPath=pageInteractionClip(host,view,[],true,interactive);
     }
     function set(next,enabled) {
         if(frame && (!enabled || frame!==next)) frame.style.removeProperty("clip-path");
