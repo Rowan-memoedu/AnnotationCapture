@@ -149,13 +149,21 @@ setQuestion(93);
                 const observed=await page.evaluate(([x,y])=>({point:[x,y],hit:document.elementFromPoint(x,y)?.outerHTML.slice(0,160),host:document.querySelector("[data-annotation-board]")?.getBoundingClientRect().toJSON()}),[x,y]);
                 throw Error("Canvas pointer target not ready: "+JSON.stringify(observed),{cause:error});
             });
-            await page.mouse.move(x,y);await page.mouse.down();
+            const frame=await (await board.elementHandle()).ownerFrame();
+            await board.evaluate(node=>{
+                window.fixturePointerReady=false;
+                node.addEventListener("pointermove",event=>{if(event.isTrusted) window.fixturePointerReady=true;},{once:true});
+            });
+            await page.mouse.move(x+2,y+2);
+            await page.mouse.move(x,y);
+            await frame.waitForFunction(()=>window.fixturePointerReady);
+            await page.mouse.down();
             const strokes=value==="3"?[[15,0],[25,7],[25,14],[15,20],[25,26],[25,36],[15,44],[0,43]]:
                 [[-25,0],[-26,21],[-10,21],[0,29],[0,37],[-13,45],[-26,40]];
             for(const [dx,dy] of strokes)
                 await page.mouse.move(x+dx,y+dy,{steps:6});
             await page.mouse.up();
-            await page.waitForTimeout(300);
+            for(let n=0;n<15 && !(await ink(board)>10);n++) await page.waitForTimeout(100);
             assert.ok(await ink(board)>10);
         };
         const point=async selector=>worker.evaluate(async({lesson,selector})=>{
@@ -237,7 +245,9 @@ setQuestion(93);
                     select.value=format;select.dispatchEvent(new Event('change',{bubbles:true}));
                 },args:[format]});
             },{lesson,format});
-            const [x,y,w,h]=await point(selector);
+            const preview=await point(selector);
+            assert.ok(preview,"the region selection preview opened");
+            const [x,y,w,h]=preview;
             assert.ok(w>20 && h<780 && y>20,"scaled preview leaves room for controls");
             await page.mouse.move(x+w-3,y+h-3);
             await page.mouse.down();
@@ -269,6 +279,9 @@ setQuestion(93);
         // Ambiguous option ink keeps the general transcription available
         // through a new transaction and cannot write a guessed option.
         await page.evaluate(()=>setQuestion(95));
+        paper=await canvas();
+        assert.ok(await ink(paper)>10,"replacing controls without changing the question retains its ink");
+        box=await paper.boundingBox();
         await worker.evaluate(()=>{self.reads=[];self.choiceInk="";self.plainInk="2, 3";});
         await page.mouse.move(box.x+100,box.y+90);
         await page.mouse.move(box.x+100,box.y+4,{steps:8});
