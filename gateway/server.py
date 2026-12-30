@@ -3115,7 +3115,7 @@ def bare_choice_conflicts_with_content(written, labels):
 def choice_needs_component_review(labels):
     """Roots and neighboring variables are vulnerable to glyph substitution."""
     for label in labels.values():
-        if not mathematical_choice_label(label) or re.search(r"\\(?:text|mathrm)\b", label):
+        if not mathematical_choice_label(label) or split_choice_unit(label, label=True) or re.search(r"\\(?:text|textrm|mathrm)\b", label):
             continue
         glyphs = re.sub(r"\\[A-Za-z]+", " ", label)
         roots = re.sub(r"\\(?!sqrt\b)[A-Za-z]+", " ", label)
@@ -3160,15 +3160,18 @@ def split_choice_unit(text, label=False):
         value = normalize_latex(text)
     except ValueError:
         return None
-    wrapper = re.fullmatch(r"(.+?)\s*\\(?:mathrm|text)\s*\{\s*([A-Za-z]+)\s*\}", value)
-    plain = re.fullmatch(r"(.+?)(?:\s+|\\[,;:! ]\s*|\\(?:quad|qquad)\s+|~)([A-Za-z]+)", value)
+    power = r"\s*(\^\s*(?:\{[23]\}|[23])|[²³])?"
+    wrapper = re.fullmatch(r"(.+?)\s*\\(?:mathrm|text|textrm)\s*\{\s*([A-Za-z]+)\s*\}" + power, value)
+    plain = re.fullmatch(r"(.+?)(?:\s+|\\[,;:! ]\s*|\\(?:quad|qquad)\s+|~)([A-Za-z]+)" + power, value)
     match = wrapper or plain
     if not match:
         return None
-    number, unit = match.groups()
+    number, unit, dimension = match.groups()
     if label and not wrapper and len(unit) == 1:
         return None  # A bare one-letter option suffix may be an algebraic variable.
     unit = CHOICE_LENGTH_UNITS.get(unit.casefold())
+    if unit and dimension:
+        unit += "^2" if "2" in dimension or "²" in dimension else "^3"
     number = re.sub(r"(?:\s|~|\\[,;:! ]|\\(?:quad|qquad))*$", "", number)
     return (number, unit) if unit and choice_numeric_value(number) else None
 
@@ -3294,6 +3297,49 @@ def numeric_feature(value):
         return None
 
 
+def power_exponent(value):
+    try:
+        text = dropdown_label(value).strip()
+        exponent = numeric_feature(text)
+        while exponent is None and text.startswith("(") and text.endswith(")"):
+            text = text[1:-1].strip()
+            exponent = numeric_feature(text)
+        return exponent
+    except ValueError:
+        return None
+
+
+def power_choice_feature(value):
+    try:
+        label = re.sub(r"\\(?:left|right)\b", "", dropdown_label(value))
+    except ValueError:
+        return None
+    match = re.fullmatch(r"\s*(?:([A-Za-z])\s*=\s*)?([A-Za-z])\s*\^\s*(?:\{(.+)\}|\((.+)\)|([0-9]))\s*", label)
+    if not match:
+        return None
+    exponent = power_exponent(next(part for part in match.groups()[2:] if part is not None))
+    return (match[1], match[2], exponent) if exponent is not None else None
+
+
+def power_choice_matches(labels, entry):
+    # Compare the explicitly displayed exponent only when every choice has
+    # the same single variable base and the same optional equality prefix.
+    # No simplification of the base or assumption about its domain is needed.
+    powers = {key: power_choice_feature(label) for key, label in labels.items()}
+    if not all(powers.values()) or len({power[:2] for power in powers.values()}) != 1:
+        return None
+    lhs, base, _ = next(iter(powers.values()))
+    wanted = power_exponent(entry)
+    if wanted is None:
+        power = power_choice_feature(entry)
+        if not power:
+            return None
+        if power[1] != base or power[0] is not None and power[0] != lhs:
+            return set()
+        wanted = power[2]
+    return {key for key, power in powers.items() if power[2] == wanted}
+
+
 def additive_choice_terms(value):
     try:
         text = calculator_notation(dropdown_label(value))
@@ -3389,6 +3435,10 @@ def match_choice_content(labels, candidates, guide=None, domain=()):
     units = choice_unit_labels(labels)
     if units:
         return match_choice_units(labels, units, entries)
+    if len(entries) == 1 and len(candidates) <= 1:
+        power_matches = power_choice_matches(labels, entries[0])
+        if power_matches is not None:
+            return power_matches
     functions = function_choice_rhs(labels) if entries and not any(re.search(r"[=<>≤≥]", entry) for entry in entries) else None
     if functions:
         return match_choice_content(functions, candidates, guide, domain)

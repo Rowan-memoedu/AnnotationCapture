@@ -1080,6 +1080,25 @@ class GatewayTests(unittest.TestCase):
         status, result = self.request("/answer-fields", {"context": {"question": "Choose [[s1]]", "fields": [field]}, "png": png()}, token)
         self.assertEqual((status, result), (200, {"status":"ready", "answers":[{"id":"s1", "value":"b"}]}))
 
+    def test_rational_exponent_choice_requires_common_base_and_unique_exponent(self):
+        labels = ["$p=q^{1/4}$", r"$p=q^{\dfrac{3}{4}}$", "$p=q^{5/7}$"]
+        for options, ink, expected in [
+            (labels, r"\frac{6}{8}", {"b"}), (labels, "q^(3/4)", {"b"}),
+            (labels, "q^{(5/7)}", {"c"}), (labels, "(5/7)", {"c"}),
+            (labels, "p=q^{0.75}", {"b"}), (labels, "3q/4", set()), (labels, "q^3/4", set()),
+            (labels, "r^{3/4}", set()), (labels, "r=q^{3/4}", set()),
+            ([*labels[:2], "$p=q^{6/8}$"], "0.75", {"b", "c"}),
+            ([labels[0], "$p=r^{3/4}$", labels[2]], "3/4", set()),
+            ([labels[0], "$r=q^{3/4}$", labels[2]], "3/4", set()),
+        ]:
+            with self.subTest(options=options, ink=ink):
+                self.assertEqual(match_choice_content(dict(zip("abc", options)), handwritten(ink)["candidates"]), expected)
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"], "optionLabels": labels}
+        self.upstream.content = json.dumps(handwritten(r"\frac{3}{4}"))
+        status, result = self.request("/answer-fields", {"context": {"question": "Given positive p and q, choose [[s1]]", "fields": [field]}, "png": png()}, token)
+        self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": "s1", "value": "b"}]}))
+
     def test_mixed_choice_can_reassemble_independently_read_fraction_fragments(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d"],
@@ -1197,6 +1216,33 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
         field["optionLabels"] = ["$45m$", "$42m$", "$30m$", "$40m$", "$50m$"]
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+    def test_choice_area_and_volume_units_require_unique_dimension_and_value(self):
+        tokens = [self.login(), self.login(self.bob)]
+        area = [r"$12\:\textrm{cm}^2$", r"$15\,\mathrm{cm}^{2}$", "21 cm²"]
+        volume = [r"$12\:\textrm{ft}^3$", r"$15\,\text{ft}^{3}$", "21 ft³"]
+        constants = [r"$\frac{5\pi}{3} ft$", r"$\frac{7\pi}{3} ft$", r"$\sqrt{3} ft$"]
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}
+        payload = {"context": {"question": "Choose the measurement. [[s1]]", "fields": [field]}, "png": png()}
+        for index, (labels, ink, expected) in enumerate([
+            (area, "15", "b"), (area, "15 cm²", "b"), (area, r"15\textrm{cm}^{2}", "b"),
+            (area, "15 cm", None), (area, "15 cm³", None), (area, "15 ft²", None),
+            (volume, "15", "b"), (volume, "15 ft^3", "b"), (volume, "15 ft²", None),
+            (constants, r"\frac{7\pi}{3}", "b"), (constants, "7π/3", "b"),
+            (constants, r"\sqrt{3}", "c"), (constants, r"\frac{7\pi}{3} in", None),
+            (["15 cm²", "15 cm³", "21 cm²"], "15", None),
+            (["15 cm²", "15 cm³", "21 cm²"], "15 cm³", "b"),
+            (["15 cm²", "15.0 cm²", "21 cm²"], "15", None),
+        ]):
+            with self.subTest(labels=labels, ink=ink):
+                field["optionLabels"] = labels
+                self.upstream.content = json.dumps(handwritten(ink))
+                status, result = self.request("/answer-fields", payload, tokens[index % len(tokens)])
+                self.assertEqual(status, 200)
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
 
     def test_choice_review_detects_missing_sign_or_decimal_without_solving(self):
         token = self.login()

@@ -237,6 +237,26 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         await visible("iframe.page");
         await page.mouse.click(...await hit("#submit",true));
         assert.equal(await page.evaluate(()=>window.grades),1);
+        // Generated completion markup may have no classes, roles or inline
+        // handler attributes. Its native Continue is still a pointer control.
+        await page.evaluate(()=>{
+            document.querySelector("main").hidden=true;
+            const screen=document.createElement("div");
+            screen.id="generated-result";
+            screen.style.cssText="position:absolute;left:200px;top:150px;width:650px";
+            screen.innerHTML=`<h1>Congratulations! You've completed the review.</h1>
+                <p>You've been awarded points for this practice activity.</p>
+                <div id="completion-actions"><div style="cursor:pointer;width:160px;height:40px"><span>Continue</span></div></div>`;
+            window.completed=[];
+            screen.querySelector("#completion-actions > div").onclick=event=>completed.push(event.isTrusted);
+            document.body.append(screen);
+        });
+        await visible("iframe.page");
+        const completionInk=await ink();
+        await page.mouse.click(...await hit("#completion-actions > div:has(> span)",true));
+        assert.deepEqual(await page.evaluate(()=>completed),[true]);
+        assert.equal(await ink(),completionInk,"native completion click does not mark the canvas");
+        await hit("#generated-result p",false);
         await page.goBack();
         await page.waitForURL(lesson);
         await canvas();

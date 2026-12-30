@@ -125,6 +125,19 @@ test("personal choice OCR returns independent ink and locally matches option con
         assert.equal(await check(["45 cm","45.0 cm","50 cm"],"45"),undefined);
         assert.equal(await check(["$45 m$","$30 m$","$50 m$"],"45"),undefined);
         assert.equal(await check(["$45m$","$30m$","$50m$"],"45"),undefined);
+        const area=["$12\\:\\textrm{cm}^2$","$15\\,\\mathrm{cm}^{2}$","21 cm²"];
+        const volume=["$12\\:\\textrm{ft}^3$","$15\\,\\text{ft}^{3}$","21 ft³"];
+        const constants=["$\\frac{5\\pi}{3} ft$","$\\frac{7\\pi}{3} ft$","$\\sqrt{3} ft$"];
+        for(const [labels,ink,expected] of [
+            [area,"15","b"],[area,"15 cm²","b"],[area,"15\\textrm{cm}^{2}","b"],
+            [area,"15 cm",undefined],[area,"15 cm³",undefined],[area,"15 ft²",undefined],
+            [volume,"15","b"],[volume,"15 ft^3","b"],[volume,"15 ft²",undefined],
+            [constants,"\\frac{7\\pi}{3}","b"],[constants,"7π/3","b"],[constants,"\\sqrt{3}","c"],
+            [constants,"\\frac{7\\pi}{3} in",undefined],
+            [["15 cm²","15 cm³","21 cm²"],"15",undefined],
+            [["15 cm²","15 cm³","21 cm²"],"15 cm³","b"],
+            [["15 cm²","15.0 cm²","21 cm²"],"15",undefined],
+        ]) assert.equal(await check(labels,ink),expected,ink+" "+labels.join(" | "));
         assert.equal(await check(["$\\sqrt{8}$","$2\\sqrt{2}$","$3$"],"2\\sqrt{2}"),undefined);
         assert.equal(await check(["$x=3$","$x=2$","$x=4$"],"2x=4"),"b");
         assert.equal(await check(["Positive","Negative","Neither"],"negative"),"b");
@@ -142,6 +155,9 @@ test("symbolic roots and adjacent variable glyphs require component review",()=>
     assert.equal(choiceNeedsComponentReview(["$7\\big(\\sqrt{2}-3v\\big)$","$7v$"]),false);
     assert.equal(choiceNeedsComponentReview(["$3x+2y$","$2x+3y$"]),false);
     assert.equal(choiceNeedsComponentReview(["$2\\sqrt{3}$","$3$","Positive","Negative"]),false);
+    assert.equal(choiceNeedsComponentReview(["$12\\:\\textrm{cm}^2$","15 cm²","21 cm^2"]),false);
+    assert.equal(choiceNeedsComponentReview(["$12\\:\\textrm{ft}^3$","15 ft³","21 ft^3"]),false);
+    assert.equal(choiceNeedsComponentReview(["$\\frac{5\\pi}{3} ft$","$\\frac{7\\pi}{3} ft$","$\\sqrt{3} ft$"]),false);
 });
 
 test("short choice content matches shared function RHS and unique representative features",async()=>{
@@ -156,6 +172,17 @@ test("short choice content matches shared function RHS and unique representative
         [["$4x+6$","$4x+4$","$4x+10$"],"4",undefined],
         [["$3x+2$","$5x+2$","$8x+2$"],"5","b"],
         [["$x^2+1$","$x^3+1$","$x^4+1$"],"3","b"],
+        [["$p=q^{1/4}$","$p=q^{\\dfrac{3}{4}}$","$p=q^{5/7}$"],"\\frac{6}{8}","b"],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"q^(3/4)","b"],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"q^{(5/7)}","c"],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"(5/7)","c"],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"p=q^{0.75}","b"],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"3q/4",undefined],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"q^3/4",undefined],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{5/7}$"],"r^{3/4}",undefined],
+        [["$p=q^{1/4}$","$p=q^{3/4}$","$p=q^{6/8}$"],"0.75",undefined],
+        [["$p=q^{1/4}$","$p=r^{3/4}$","$p=q^{5/7}$"],"3/4",undefined],
+        [["$p=q^{1/4}$","$r=q^{3/4}$","$p=q^{5/7}$"],"3/4",undefined],
         [["$(2,5)$","$(3,7)$","$(4,9)$"],"7","b"],
         [["$(2,5)$","$(3,7)$","$(7,9)$"],"7",undefined],
         [["positive correlation","negative correlation","zero correlation"],"negative","b"],
