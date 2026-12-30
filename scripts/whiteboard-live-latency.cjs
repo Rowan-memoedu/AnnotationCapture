@@ -68,7 +68,7 @@ async function trial(browser,worker,sample,i) {
                                 return math.length?math:format.startsWith("calculator")?[preview.textContent.trim()].filter(Boolean):[];
                             });
                             const fill=document.querySelector("input").value;
-                            const reviewed=expectReview && parts.length>0 && !fill &&
+                            const reviewed=expectReview && parts.length>1 && !parts.some(value=>/Typesetting…|正在排版公式/.test(value)) && !fill &&
                                 !!root.querySelector(".inkResults .inkResultWarning") && !root.querySelector(".inkResults .ac-fill-result");
                             if(reviewed || parts.length && !expectReview && (watch==="Recognize" || (fill && /verified/i.test(status)))) {
                                 requestAnimationFrame(()=>{globalThis.whiteboardTiming={start:performance.timeOrigin+t,
