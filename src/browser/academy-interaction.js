@@ -55,7 +55,10 @@ export function pageInteractionTargets(host, extra = []) {
     const targets=new Set(document.querySelectorAll(controls));
     for(const label of document.querySelectorAll("label[for]"))
         if(label.control?.matches("input:is([type=radio],[type=checkbox])")) targets.add(label);
-    for(const element of document.querySelectorAll("div[class],span[class],td[class],tr[class],[onclick],[onmousedown]")) {
+    // Native completion controls can be generated without a class, role or
+    // inline handler attribute. Their independent pointer region is the cue.
+    for(const element of document.querySelectorAll("div,span,td,tr,[onclick],[onmousedown]")) {
+        if(host.contains(element)) continue;
         if(getComputedStyle(element).cursor==="pointer" &&
             getComputedStyle(element.parentElement).cursor!=="pointer") targets.add(element);
     }

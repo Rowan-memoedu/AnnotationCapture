@@ -15,7 +15,7 @@ import urllib.request
 import zlib
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
-from server import match_choice_content
+from server import match_choice_content, has_leading_decimal_mark, explicit_leading_decimal
 from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, FractionInkLayout, fraction_ink_ambiguous, fraction_ink_components, fraction_ink_layout, fraction_rgba, fraction_png_url, compact_fraction_digit_view
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
@@ -1080,6 +1080,25 @@ class GatewayTests(unittest.TestCase):
         status, result = self.request("/answer-fields", {"context": {"question": "Choose [[s1]]", "fields": [field]}, "png": png()}, token)
         self.assertEqual((status, result), (200, {"status":"ready", "answers":[{"id":"s1", "value":"b"}]}))
 
+    def test_rational_exponent_choice_requires_common_base_and_unique_exponent(self):
+        labels = ["$p=q^{1/4}$", r"$p=q^{\dfrac{3}{4}}$", "$p=q^{5/7}$"]
+        for options, ink, expected in [
+            (labels, r"\frac{6}{8}", {"b"}), (labels, "q^(3/4)", {"b"}),
+            (labels, "q^{(5/7)}", {"c"}), (labels, "(5/7)", {"c"}),
+            (labels, "p=q^{0.75}", {"b"}), (labels, "3q/4", set()), (labels, "q^3/4", set()),
+            (labels, "r^{3/4}", set()), (labels, "r=q^{3/4}", set()),
+            ([*labels[:2], "$p=q^{6/8}$"], "0.75", {"b", "c"}),
+            ([labels[0], "$p=r^{3/4}$", labels[2]], "3/4", set()),
+            ([labels[0], "$r=q^{3/4}$", labels[2]], "3/4", set()),
+        ]:
+            with self.subTest(options=options, ink=ink):
+                self.assertEqual(match_choice_content(dict(zip("abc", options)), handwritten(ink)["candidates"]), expected)
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"], "optionLabels": labels}
+        self.upstream.content = json.dumps(handwritten(r"\frac{3}{4}"))
+        status, result = self.request("/answer-fields", {"context": {"question": "Given positive p and q, choose [[s1]]", "fields": [field]}, "png": png()}, token)
+        self.assertEqual((status, result), (200, {"status": "ready", "answers": [{"id": "s1", "value": "b"}]}))
+
     def test_mixed_choice_can_reassemble_independently_read_fraction_fragments(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d"],
@@ -1169,6 +1188,46 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["status"], "clarify")
         self.assertEqual(self.request("/answer-fields", {**payload, "choiceReviewLayout": "unknown"}, token)[0], 400)
 
+    def test_visible_leading_decimal_never_fills_the_integer_distractor(self):
+        token = self.login()
+        context = {"question": "Choose the matching number. [[s1]]", "fields": [
+            {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+             "optionLabels": ["$0.7$", "$7$", "$42$"]}], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png(), "reviewPng": png()}
+        for raised, readings, expected in ((True, ["7"], None), (True, ["0.7", "7."], None),
+                                           (True, [".7", "0.7"], "a"), (False, ["7", "7"], "b"),
+                                           (False, ["0.7", "0.7"], "a")):
+            with self.subTest(raised=raised, readings=readings):
+                self.upstream.replies = (json.dumps(handwritten(value)) for value in readings)
+                with patch("server.leading_decimal_ink", return_value=raised):
+                    result = self.request("/answer-fields", payload, token)[1]
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
+                    self.assertNotIn("answers", result)
+                messages = self.upstream.requests[-1]["body"]["messages"]
+                if raised:
+                    self.assertIn("leading decimal point", messages[0]["content"])
+                    self.assertNotIn("$0.7$", messages[1]["content"][0]["text"])
+
+    def test_leading_decimal_geometry_excludes_a_midpoint_and_integer(self):
+        def part(left, top, right, bottom):
+            return left, top, right, bottom, {}
+        first = part(20, 5, 45, 60)
+        second = part(54, 5, 79, 60)
+        dot = part(7, 55, 12, 60)
+        self.assertTrue(has_leading_decimal_mark([first, dot]))
+        self.assertTrue(has_leading_decimal_mark([first, second, dot]))
+        self.assertFalse(has_leading_decimal_mark([first]))
+        self.assertFalse(has_leading_decimal_mark([first, part(7, 28, 12, 33)]))
+        self.assertFalse(has_leading_decimal_mark([first, second, part(47, 28, 51, 33)]))
+        self.assertFalse(has_leading_decimal_mark([first, second, part(6, 59, 6, 59)]))
+        for value in (".7", "0.7", ".25", "0.25"):
+            self.assertTrue(explicit_leading_decimal(value))
+        for value in ("7", "7.", "2.7", "2*7"):
+            self.assertFalse(explicit_leading_decimal(value))
+
     def test_choice_uniform_length_units_allow_only_unique_numeric_content(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d", "e"],
@@ -1197,6 +1256,33 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
         field["optionLabels"] = ["$45m$", "$42m$", "$30m$", "$40m$", "$50m$"]
         self.assertEqual(self.request("/answer-fields", payload, token)[1]["status"], "clarify")
+
+    def test_choice_area_and_volume_units_require_unique_dimension_and_value(self):
+        tokens = [self.login(), self.login(self.bob)]
+        area = [r"$12\:\textrm{cm}^2$", r"$15\,\mathrm{cm}^{2}$", "21 cm²"]
+        volume = [r"$12\:\textrm{ft}^3$", r"$15\,\text{ft}^{3}$", "21 ft³"]
+        constants = [r"$\frac{5\pi}{3} ft$", r"$\frac{7\pi}{3} ft$", r"$\sqrt{3} ft$"]
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"]}
+        payload = {"context": {"question": "Choose the measurement. [[s1]]", "fields": [field]}, "png": png()}
+        for index, (labels, ink, expected) in enumerate([
+            (area, "15", "b"), (area, "15 cm²", "b"), (area, r"15\textrm{cm}^{2}", "b"),
+            (area, "15 cm", None), (area, "15 cm³", None), (area, "15 ft²", None),
+            (volume, "15", "b"), (volume, "15 ft^3", "b"), (volume, "15 ft²", None),
+            (constants, r"\frac{7\pi}{3}", "b"), (constants, "7π/3", "b"),
+            (constants, r"\sqrt{3}", "c"), (constants, r"\frac{7\pi}{3} in", None),
+            (["15 cm²", "15 cm³", "21 cm²"], "15", None),
+            (["15 cm²", "15 cm³", "21 cm²"], "15 cm³", "b"),
+            (["15 cm²", "15.0 cm²", "21 cm²"], "15", None),
+        ]):
+            with self.subTest(labels=labels, ink=ink):
+                field["optionLabels"] = labels
+                self.upstream.content = json.dumps(handwritten(ink))
+                status, result = self.request("/answer-fields", payload, tokens[index % len(tokens)])
+                self.assertEqual(status, 200)
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
 
     def test_choice_review_detects_missing_sign_or_decimal_without_solving(self):
         token = self.login()

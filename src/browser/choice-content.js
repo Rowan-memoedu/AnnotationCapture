@@ -7,7 +7,7 @@ const normalize=value=>value.trim().replace(/^\$+|\$+$/g,"").replace(/\s+/g," ")
 const plainText=value=>normalize(value).replace(/^\\(?:text|mathrm)\{([^{}]*)\}$/,"$1");
 
 function mathSource(value) {
-    const source=normalize(value).replace(/\\(?:left|right)\b/g,"")
+    const source=normalize(value).replace(/π/g,"\\pi").replace(/\\(?:left|right)\b/g,"")
         .replace(/\\(?:bigg|Bigg|big|Big)[lrm]?(?=\s*[()[\]])/g,"")
         .replace(/\\(?:dfrac|tfrac)(?![A-Za-z])/g,"\\frac");
     if(!source || source.length>400 || [...source.matchAll(/\\([a-z]+)/gi)].some(match=>!commands.has(match[1]))) return;
@@ -38,12 +38,13 @@ function unitlessMath(value) {
 }
 function choiceUnit(value,label=false) {
     const text=normalize(value);
-    const wrapper=/^(.+?)\s*\\(?:mathrm|text)\s*\{\s*([A-Za-z]+)\s*\}$/.exec(text);
-    const match=wrapper || /^(.+?)(?:\s+|\\[,;:! ]\s*|\\(?:quad|qquad)\s+|~)([A-Za-z]+)$/.exec(text);
+    const wrapper=/^(.+?)\s*\\(?:mathrm|text|textrm)\s*\{\s*([A-Za-z]+)\s*\}\s*(\^\s*(?:\{[23]\}|[23])|[²³])?$/.exec(text);
+    const match=wrapper || /^(.+?)(?:\s+|\\[,;:! ]\s*|\\(?:quad|qquad)\s+|~)([A-Za-z]+)\s*(\^\s*(?:\{[23]\}|[23])|[²³])?$/.exec(text);
     if(!match) return;
     if(label && !wrapper && match[2].length===1) return;
     const number=match[1].replace(/(?:\s|~|\\[,;:! ]|\\(?:quad|qquad))*$/g,"");
-    const unit=lengthUnits.get(match[2].toLowerCase());
+    let unit=lengthUnits.get(match[2].toLowerCase());
+    if(unit && match[3]) unit+=/[2²]/.test(match[3])?"^2":"^3";
     if(unit && unitlessMath(number)) return {number,unit};
 }
 export function choiceHasUnits(labels=[]) {return labels.some(label=>!!choiceUnit(label,true));}
@@ -73,6 +74,35 @@ function numericKey(value) {
     return [(fraction?.[1]==="-"?-1n:1n)*numerator[0]*denominator[1],numerator[1]*denominator[0]];
 }
 const sameNumber=(left,right)=>left[0]*right[1]===right[0]*left[1];
+function powerExponent(value) {
+    let text=normalize(value),exponent=numericKey(text);
+    while(!exponent&&text.startsWith("(")&&text.endsWith(")")) {
+        text=text.slice(1,-1).trim();
+        exponent=numericKey(text);
+    }
+    return exponent;
+}
+function powerFeature(value) {
+    const label=normalize(value).replace(/\\(?:left|right)\b/g,"");
+    const match=/^(?:([A-Za-z])\s*=\s*)?([A-Za-z])\s*\^\s*(?:\{(.+)\}|\((.+)\)|([0-9]))$/.exec(label);
+    if(!match) return;
+    const exponent=powerExponent(match[3]??match[4]??match[5]);
+    if(exponent) return {lhs:match[1],base:match[2],exponent};
+}
+function powerChoices(field,written) {
+    const powers=field.optionLabels.map(powerFeature);
+    if(!powers.every(Boolean)) return;
+    const {lhs,base}=powers[0];
+    if(!powers.every(power=>power.lhs===lhs&&power.base===base)) return;
+    let wanted=powerExponent(written);
+    if(!wanted) {
+        const power=powerFeature(written);
+        if(!power) return;
+        if(power.base!==base||power.lhs!==undefined&&power.lhs!==lhs) return [];
+        wanted=power.exponent;
+    }
+    return powers.flatMap((power,index)=>sameNumber(wanted,power.exponent)?[field.options[index]]:[]);
+}
 function additiveTerms(label) {
     const math=mathSource(label);
     if(!math||relationPattern.test(math.source)) return;
@@ -154,6 +184,10 @@ export async function matchPersonalChoice(field,transcription,calculate,explicit
     const written=entries[0], normalized=plainText(written);
     const labels=field.optionLabels;
     if(!Array.isArray(labels) || labels.length!==field.options.length) return explicitOption(field,written);
+    if(!conditions.length) {
+        const powers=powerChoices(field,written);
+        if(powers) return powers.length===1?powers[0]:undefined;
+    }
     const functions=!conditions.length&&!relationPattern.test(normalized)?functionRhsLabels(labels):null;
     if(functions) return matchPersonalChoice({...field,optionLabels:functions},transcription,calculate,explicitOption,decimalPlaces);
     const units=labels.map((label,index)=>({index,parsed:choiceUnit(label,true)})).filter(item=>item.parsed);

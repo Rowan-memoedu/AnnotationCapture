@@ -1,3 +1,5 @@
+import {choiceHasUnits} from "./choice-content.js";
+
 // Tiny disconnected marks can disappear during vision-model downsampling.
 // Prepare two high-contrast views without inventing new disconnected strokes.
 export function normalizeChoiceInk(pixels,width,height) {
@@ -78,7 +80,7 @@ export function choiceNeedsComponentReview(labels=[]) {
     return labels.some(label=>{
         const value=label.trim();
         if(!/^\$.*\$$/.test(value) && !/[+*/^=<>≤≥−-]/.test(value)) return false;
-        if(/\\(?:text|mathrm)\b/.test(value)) return false;
+        if(choiceHasUnits([value]) || /\\(?:text|textrm|mathrm)\b/.test(value)) return false;
         const glyphs=value.replace(/\\[A-Za-z]+/g," ");
         const roots=value.replace(/\\(?!sqrt\b)[A-Za-z]+/g," ");
         return /[A-Za-zα-ωΑ-Ω]/.test(glyphs) && (/\\sqrt(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*?[A-Za-zα-ωΑ-Ω]/.test(roots) ||
