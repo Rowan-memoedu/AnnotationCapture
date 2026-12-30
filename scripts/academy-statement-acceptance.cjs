@@ -60,7 +60,7 @@ setQuestion(93);
             const {record}=await import("./board-store.mjs");
             await chrome.storage.local.set({whiteboardLanguage:"en",academyFocusMode:false});
             await record("accounts","current",()=>({accountId:"fixture",token:crypto.randomUUID()}));
-            await record("accounts","preferences.fixture",()=>({preferences:{outputFormat:"text",exitAfterRecognition:false}}));
+            await record("accounts","preferences.fixture",()=>({preferences:{outputFormat:"text",exitAfterRecognition:false,overwriteWebAnswers:false}}));
         });
         await worker.evaluate(()=>{
             self.requests=0;
@@ -230,6 +230,17 @@ setQuestion(93);
         await terminal("positions are unclear");assert.equal(await page.evaluate(()=>selected),"");
         await next("table");await check(0);await stroke([[90,500],[99,508],[115,490]]);await submit();
         await terminal("positions are unclear");assert.equal(await page.evaluate(()=>selected),"");
+        await next("table");
+        await page.evaluate(id=>document.getElementById(`questionWidget-choiceLetterCircle-${id}-b`).click(),id);
+        await check(0);await check(2);
+        let overwritePrompt;
+        page.once("dialog",async dialog=>{
+            overwritePrompt=dialog.message();
+            await dialog.dismiss();
+        });
+        await submit();await terminal("Replacement cancelled");
+        assert.match(overwritePrompt,/Replace existing answers/);
+        assert.equal(await page.evaluate(()=>selected),"b","cancelling the overwrite preserves the original selection");
         await next("table");await check(0);await check(2);
         const pending=await prepareSubmit();
         await page.evaluate(id=>setQuestion(id,"table"),++id);
