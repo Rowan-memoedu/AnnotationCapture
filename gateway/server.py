@@ -1818,6 +1818,14 @@ class Provider:
 
     def recognize_multiple_formulas(self, png: str, output_format: str, *, timeout=None) -> dict:
         deadline = time.monotonic() + (timeout if timeout is not None else 40)
+        stop_preflight = threading.Event()
+        preflight = self.start_fraction_preflight(png, deadline, stop_preflight) if output_format == "calculator" else None
+        try:
+            return self._recognize_multiple_formulas(png, output_format, timeout, deadline, preflight)
+        finally:
+            stop_preflight.set()
+
+    def _recognize_multiple_formulas(self, png, output_format, timeout, deadline, preflight):
         response = answer_object(self._formula_completion(
             png, MULTIPLE_FORMULA_PROMPT,
             "手写变量没有明确的大小写对比时按小写转写。保留同一变量的大小写差异及印刷体大小写。保留每个完整表达式及其条件。",
@@ -1865,7 +1873,7 @@ class Provider:
             latex = groups[0][0]
             signature = flat_fraction_signature(latex)
             if signature:
-                groups[0] = (self.confirm_flat_fractions(png, latex, signature, deadline), [])
+                groups[0] = (self.confirm_flat_fractions(png, latex, signature, deadline, preflight), [])
         source, calculation = [], []
         for latex, conditions in groups:
             source.append(latex if not conditions else
@@ -1885,7 +1893,7 @@ class Provider:
                 **({"calculatorSupported": False, "calculatorParts": calculation}
                    if output_format == "calculator" and not supported else {})}
 
-    def confirm_flat_fractions(self, png, original, signature, deadline):
+    def read_fraction_pair(self, png, deadline):
         def read(prompt):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1893,16 +1901,51 @@ class Provider:
             return answer_object(self._formula_completion(png, prompt, "Read the actual handwritten ink.",
                                                            json_output=True, max_tokens=640, timeout=remaining))
 
-        # The ink check and the two independent readings inspect the same
-        # original image without consuming each other's output.
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            shape_check = pool.submit(fraction_ink_ambiguous, png, len(signature[1]))
+        with ThreadPoolExecutor(max_workers=2) as pool:
             complete_reading = pool.submit(read, FLAT_FRACTION_REVIEW_PROMPT)
             digit_reading = pool.submit(read, FLAT_FRACTION_DIGITS_PROMPT)
-            if shape_check.result():
-                raise AmbiguousFractionSelection("A fraction digit has an unclear stroke shape")
-            reviewed = complete_reading.result()
-            confirmed = fraction_digit_reading(digit_reading.result())
+            return complete_reading.result(), digit_reading.result()
+
+    def start_fraction_preflight(self, png, deadline, stop):
+        if not FRACTION_PREFLIGHT_SLOTS.acquire(blocking=False):
+            return None
+
+        def analyze():
+            layout = fraction_ink_layout(png, wait=0)
+            if layout is None or not layout[2] or layout[1] or stop.is_set():
+                return layout, None
+            if not FRACTION_REVIEW_PAIR.acquire(blocking=False):
+                return layout, None
+            try:
+                return layout, None if stop.is_set() else self.read_fraction_pair(png, deadline)
+            finally:
+                FRACTION_REVIEW_PAIR.release()
+
+        try:
+            pending = FRACTION_PREFLIGHT_POOL.submit(analyze)
+        except RuntimeError:
+            FRACTION_PREFLIGHT_SLOTS.release()
+            raise
+        pending.add_done_callback(lambda _: FRACTION_PREFLIGHT_SLOTS.release())
+        return pending
+
+    def confirm_flat_fractions(self, png, original, signature, deadline, preflight=None):
+        layout, readings = preflight.result() if preflight is not None else (None, None)
+        if layout is None:
+            layout = fraction_ink_layout(png, wait=max(0, deadline-time.monotonic()))
+        if layout is None:
+            raise TimeoutError("Fraction ink verification is busy")
+        if layout[0] == len(signature[1]) and layout[1]:
+            raise AmbiguousFractionSelection("A fraction digit has an unclear stroke shape")
+        if readings is None:
+            if not FRACTION_REVIEW_PAIR.acquire(timeout=max(0, deadline-time.monotonic())):
+                raise TimeoutError("Fraction verification timed out")
+            try:
+                readings = self.read_fraction_pair(png, deadline)
+            finally:
+                FRACTION_REVIEW_PAIR.release()
+        reviewed, digits = readings
+        confirmed = fraction_digit_reading(digits)
         if not isinstance(reviewed.get("f"), str):
             raise AmbiguousFractionSelection("Fraction verification could not read one expression")
         alternate = normalize_latex(reviewed["f"])
@@ -2173,6 +2216,12 @@ def fraction_digit_reading(response):
 
 
 FRACTION_INK_SLOT = threading.BoundedSemaphore(1)
+FRACTION_PREFLIGHT_SLOTS = threading.BoundedSemaphore(2)
+FRACTION_PREFLIGHT_POOL = ThreadPoolExecutor(max_workers=2)
+# Two recognition slots may already be occupied by primary vision requests.
+# Reserve at most one independent pair so speculative work cannot raise that
+# existing four-request peak, even when the first reading is still pending.
+FRACTION_REVIEW_PAIR = threading.Lock()
 
 
 def fraction_ink_components(width, height, pixels):
@@ -2255,16 +2304,16 @@ def unclear_fraction_side(parts):
     return False
 
 
-def fraction_ink_ambiguous(png, expected_count):
-    """Conservatively check unidentifiable strokes inside visible fraction stacks."""
+def fraction_ink_layout(png, wait=0.35):
+    """Return count, ambiguity evidence and conservative flat-stack geometry."""
     data = base64.b64decode(png[22:])
     width, height = struct.unpack(">II", data[16:24])
     if min(width, height) < 16 or width * height > 4_000_000:
         raise AmbiguousFractionSelection("Fraction crop is too small or large to verify")
     scale = min(1, 768 / max(width, height))
     w, h = max(2, round(width * scale)), max(2, round(height * scale))
-    if not FRACTION_INK_SLOT.acquire(timeout=0.35):
-        raise TimeoutError("Fraction ink verification is busy")
+    if not FRACTION_INK_SLOT.acquire(timeout=wait):
+        return None
     try:
         decoded = subprocess.run([
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-max_alloc", "33554432",
@@ -2296,12 +2345,31 @@ def fraction_ink_ambiguous(png, expected_count):
             if top > y1 and top - y1 <= bar_width:
                 below.append(part)
         if above and below:
-            found_groups.append((above, below))
-    # Only use local geometry when the visible fraction bars correspond to
-    # the number of transcribed fraction bars. Never infer a missing digit.
-    return len(found_groups) == expected_count and any(
-        unclear_fraction_side(side) for group in found_groups for side in group
-    )
+            found_groups.append(((x0, y0, x1, y1), above, below))
+    ambiguous = any(unclear_fraction_side(side) for _, above, below in found_groups for side in (above, below))
+    bars = sorted(group[0] for group in found_groups)
+    centers = [(bar[1] + bar[3]) / 2 for bar in bars]
+    likely_flat = (2 <= len(bars) <= 20 and max(centers)-min(centers) <= h*0.18
+                   and all(left[2] < right[0] for left, right in zip(bars, bars[1:])))
+    if likely_flat:
+        # Radical hooks covering fractions and vertically separated rows do
+        # not qualify. A visible neighboring glyph between each pair of bars
+        # is necessary to distinguish a connected expression from whitespace.
+        covered = any(left < bar[0] and right > bar[2] and top < bar[1] and bottom > bar[1]
+                      for bar in bars for left, top, right, bottom, _ in parts)
+        connected = all(any(a[2] < (left+right)/2 < b[0]
+                            and abs((top+bottom)/2-((a[1]+a[3]+b[1]+b[3])/4)) <= h*0.23
+                            for left, top, right, bottom, _ in parts)
+                        for a, b in zip(bars, bars[1:]))
+        likely_flat = not covered and connected
+    return len(bars), ambiguous, likely_flat
+
+
+def fraction_ink_ambiguous(png, expected_count):
+    layout = fraction_ink_layout(png)
+    if layout is None:
+        raise TimeoutError("Fraction ink verification is busy")
+    return layout[0] == expected_count and layout[1]
 
 
 CALCULATOR_OPERATORS = {
