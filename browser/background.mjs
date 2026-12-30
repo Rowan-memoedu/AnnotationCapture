@@ -6,8 +6,8 @@ import { getShortcutMode } from "./shortcut-mode.mjs";
 import { desktopSync } from "./board-account.mjs";
 
 let port;
-export function startWhiteboard(personalRecognize) {
-    if (chrome.action) installWhiteboard(writeQuestion, () => port, personalRecognize);
+export function startWhiteboard(personalRecognize, encryptDiagnostic) {
+    if (chrome.action) installWhiteboard(writeQuestion, () => port, personalRecognize, encryptDiagnostic);
 }
 let binding;
 let bindingGeneration = 0;

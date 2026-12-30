@@ -32,7 +32,7 @@ async function build() {
     if(!option) return process.stdout.write(code);
     if(option==="--edges") return process.stdout.write(edges);
     if(option==="--inputs") return process.stdout.write(JSON.stringify([
-        ...Object.keys(metafile.inputs).filter(file=>file!=="<stdin>").map(file=>file.split("?")[0]),
+        ...Object.keys(metafile.inputs).filter(file=>file!=="<stdin>" && !file.includes("node_modules/")).map(file=>file.split("?")[0]),
         "src/browser/edge-tools.css","scripts/build-whiteboard-runtime.cjs","pnpm-lock.yaml",
     ].sort()));
     if(option!=="--check-site" || !site) throw Error("Expected --check-site <published directory>");
