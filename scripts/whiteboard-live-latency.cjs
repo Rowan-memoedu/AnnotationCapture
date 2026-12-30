@@ -54,7 +54,9 @@ async function trial(browser,worker,sample,i) {
                 const b=node.getBoundingClientRect();
                 if(watch) {
                     // Per-action choices only. Never change saved defaults.
-                    root.querySelector(".inkCapture select").value=format;
+                    const select=root.querySelector(".inkCapture select");
+                    select.value=format;
+                    select.dispatchEvent(new Event("change",{bubbles:true}));
                     root.querySelector(".inkCapture input[type=checkbox]").checked=false;
                     const trigger=root.querySelector(".inkCapture").dataset.scope==="full"?"click":"pointerup";
                     root.addEventListener(trigger,()=>{

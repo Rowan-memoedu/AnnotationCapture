@@ -19,6 +19,41 @@ async function decode(source) {
     return image;
 }
 
+// A sufficiently large, visually single-line selection does not need a
+// larger vision input. Keep the enlarged path for small or stacked marks,
+// superscripts, isolated glyphs and other uncertain layouts.
+function clearCalculationLine(pixels,width,height) {
+    if(height<160 || width*height>1_000_000) return false;
+    const size=width*height,mask=new Uint8Array(size),queue=new Int32Array(size),parts=[];
+    for(let i=0;i<size;i++) mask[i]=Math.min(pixels[4*i],pixels[4*i+1],pixels[4*i+2])<205?1:0;
+    for(let start=0;start<size;start++) {
+        if(!mask[start]) continue;
+        mask[start]=0;queue[0]=start;
+        let head=0,tail=1,x0=width,x1=0,y0=height,y1=0;
+        while(head<tail) {
+            const at=queue[head++],x=at%width,y=Math.floor(at/width);
+            x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+            for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
+                const nx=x+dx,ny=y+dy;
+                if(nx<0 || nx>=width || ny<0 || ny>=height) continue;
+                const next=ny*width+nx;
+                if(mask[next]) {mask[next]=0;queue[tail++]=next;}
+            }
+        }
+        if(tail>=4) parts.push({width:x1-x0+1,height:y1-y0+1,top:y0,bottom:y1});
+        if(parts.length>24) return false;
+    }
+    if(parts.length<2) return false;
+    const top=Math.min(...parts.map(part=>part.top)),bottom=Math.max(...parts.map(part=>part.bottom));
+    const extent=bottom-top+1;
+    if(extent<100) return false;
+    return parts.every(part=>{
+        const center=((part.top+part.bottom)/2-top)/extent;
+        return center>=.27 && center<=.73 && Math.max(part.width,part.height)>=extent*.25 &&
+            part.width<=extent*1.4 && !(part.height<extent*.18 && part.width>extent*.75);
+    });
+}
+
 // Small colored ink selections can lose digit detail in the upstream vision
 // encoder. Enlarge the grayscale view without moving or thickening strokes.
 // Keep page screenshots and non-calculation formats in the original color.
@@ -34,6 +69,7 @@ export async function prepareCalculationInk(png,format,screen=false) {
     ctx.fillStyle="white";ctx.fillRect(0,0,width,height);
     ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,width,height);
+    if(clearCalculationLine(pixels.data,width,height)) return png;
     for(let i=0;i<pixels.data.length;i+=4) {
         const gray=Math.round(.299*pixels.data[i]+.587*pixels.data[i+1]+.114*pixels.data[i+2]);
         pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=gray;
