@@ -153,6 +153,11 @@ CHOICE_CONTENT_READING_PROMPT = (
     'Return JSON {"candidates":[{"text":"complete LaTeX or text","rows":[]}]} with up to four independent candidates. '
     'For aligned entries use rows to preserve their grouping. If no writing can be read, return {"candidates":[]}.'
 )
+LEADING_DECIMAL_PROMPT = (
+    " A small independent mark lies at the lower left of the first tall glyph. Inspect the actual mark: "
+    "if it is a leading decimal point, preserve it before the digits, even when no leading zero was written. "
+    "Do not move it after the digits or omit it. If it cannot be distinguished from a stray mark, return no candidate."
+)
 CHOICE_COMPONENT_REVIEW_PROMPT = (
     " The image contains the complete original handwritten expression in the top panel. Below it are separately "
     "magnified connected components of exactly the same ink, ordered by horizontal position. The lower panels "
@@ -1336,6 +1341,7 @@ class Provider:
         choice_labels = choice_content_labels(stem, empty)
         choice_domain = choice_domain_exclusions(stem.partition(f"[[{choice_labels[0]}]]")[0]) if choice_labels else []
         choice_units = choice_unit_labels(choice_labels[1]) if choice_labels else {}
+        leading_decimal = bool(choice_spec and leading_decimal_ink(png))
         choice_review_required = bool(choice_labels and not choice_spec and
                                       (review_layout == "components" or choice_needs_component_review(choice_labels[1])))
         reading_input = {"fieldBoxes": boxes, "question": stem, "fields": context["fields"]}
@@ -1363,6 +1369,8 @@ class Provider:
             reading_prompt += ANSWER_CONDITIONS_PROMPT
         if choice_spec or choice_labels:
             reading_prompt += CHOICE_CALCULATION_PROMPT
+        if leading_decimal:
+            reading_prompt += LEADING_DECIMAL_PROMPT
         plain_row = (not boxes and len(field_rows) == 1 and len(field_rows[0]) == len(empty) > 1
                      and all(field["format"] == "latex" for field in empty.values()))
         if plain_row:
@@ -1398,6 +1406,8 @@ class Provider:
             if not single_radio and not choice_labels:
                 raise
             in_blanks, candidates = {}, []
+        if leading_decimal and (in_blanks or len(candidates) != 1 or not explicit_leading_decimal(candidates[0]["text"])):
+            return {"status": "clarify", "message": "检测到前导小数点，但未能确认完整小数，请检查小数点后重新圈选。"}
         if choice_labels and not in_blanks and not candidates:
             if choice_review_required and review_layout != "components":
                 return CHOICE_CLARIFY
@@ -1564,11 +1574,13 @@ class Provider:
                 if trace is not None and result:
                     trace["choiceCalculation"] = result
                 first_option = result.get("option")
-                check_required = bool(first_option and result.get("reviewRequired") and candidate and
+                check_required = bool(leading_decimal or first_option and result.get("reviewRequired") and candidate and
                                       WRITTEN_NUMBER.fullmatch(candidate["text"]))
                 if not first_option or review_png or check_required:
                     reviewed = self.review_numeric_choice(review_png or png, "Read the complete final handwriting.", deadline, trace,
-                                                          review_layout=review_layout)
+                                                          review_layout=review_layout, leading_decimal=leading_decimal)
+                    if leading_decimal and (not reviewed or not explicit_leading_decimal(reviewed["text"])):
+                        return {"status": "clarify", "message": "两次笔迹识别未能确认前导小数点，请检查后重新圈选。"}
                     checked = {}
                     if reviewed and reviewed["text"].casefold() not in options:
                         if candidate and (reviewed["text"], reviewed.get("conditions", [])) == (candidate["text"], candidate.get("conditions", [])):
@@ -1731,7 +1743,8 @@ class Provider:
                                 return ANSWER_CONDITIONS_CLARIFY
         return result
 
-    def review_numeric_choice(self, png, question, deadline, trace, require_single=False, review_layout=None):
+    def review_numeric_choice(self, png, question, deadline, trace, require_single=False, review_layout=None,
+                              leading_decimal=False):
         timeout = min(10, deadline - time.monotonic())
         if timeout <= 0:
             return None
@@ -1746,7 +1759,8 @@ class Provider:
                 "When a fraction bar is visible between stacked entries, read the entire numerator and denominator as one fraction. "
                 "Never join separate entries into a fraction if no fraction bar is visible. "
                 "If a term ends at a binomial coefficient, keep it exactly as written. Never complete an omitted factor." +
-                (CHOICE_COMPONENT_REVIEW_PROMPT if review_layout == "components" else ""),
+                (CHOICE_COMPONENT_REVIEW_PROMPT if review_layout == "components" else "") +
+                (LEADING_DECIMAL_PROMPT if leading_decimal else ""),
                 json.dumps({"question": question, "fieldBoxes": []}, ensure_ascii=False),
                 json_output=True, max_tokens=1164, timeout=timeout,
             )
@@ -2268,6 +2282,51 @@ def fraction_ink_components(width, height, pixels):
             parts.append((x0, y0, x1, y1, rows))
         start = mask.find(b"\1", start+1)
     return parts
+
+
+def choice_ink_components(png):
+    """Bounded pixel geometry without assigning glyph identities."""
+    if not FRACTION_INK_SLOT.acquire(blocking=False):
+        return []
+    try:
+        data = base64.b64decode(png[22:])
+        width, height = struct.unpack(">II", data[16:24])
+        if min(width, height) < 16 or width*height > 4_000_000:
+            return []
+        scale = min(1, 768/max(width, height))
+        width, height = max(2, round(width*scale)), max(2, round(height*scale))
+        return fraction_ink_components(width, height, fraction_rgba(data, width, height))
+    except (OSError, subprocess.SubprocessError, AmbiguousFractionSelection, ValueError, struct.error):
+        return []
+    finally:
+        FRACTION_INK_SLOT.release()
+
+
+def has_leading_decimal_mark(parts):
+    if len(parts) < 2:
+        return False
+    point, *digits = sorted(parts, key=lambda part: part[0])
+    left, top, right, bottom, _ = point
+    point_width, point_height = right-left+1, bottom-top+1
+    next_left, next_top, _, next_bottom, _ = digits[0]
+    height = next_bottom-next_top+1
+    if (height < 16 or min(point_width, point_height) < 3 or max(point_width, point_height) > height*0.22
+            or not 0.45 <= point_width/point_height <= 2.2
+            or not 0 <= next_left-right <= height*0.55
+            or not next_bottom-height*0.22 <= (top+bottom)/2 <= next_bottom+height*0.12):
+        return False
+    # All subsequent strokes must look like an adjacent run of tall, aligned
+    # glyphs. A separate operator, row or off-baseline dot is not this case.
+    return all(p[3]-p[1]+1 >= height*0.65 and abs(p[3]-next_bottom) <= height*0.22 for p in digits) and all(
+        b[0]-a[2] <= height*0.5 for a, b in zip(digits, digits[1:]))
+
+
+def leading_decimal_ink(png):
+    return has_leading_decimal_mark(choice_ink_components(png))
+
+
+def explicit_leading_decimal(value):
+    return bool(re.fullmatch(r"0*\.[0-9]+", dropdown_label(value).strip()))
 
 
 def incomplete_crossed_stroke(part):
