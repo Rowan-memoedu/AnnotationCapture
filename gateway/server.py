@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 
 from diagnostic_upload import GitHubDiagnostics, MAX_ENVELOPE
 from windows_update import WindowsUpdateMirror
@@ -1883,17 +1884,24 @@ class Provider:
                 **({"calculatorSupported": False, "calculatorParts": calculation}
                    if output_format == "calculator" and not supported else {})}
 
-    def read_fraction_pair(self, png, deadline):
-        def read(prompt):
+    def read_fraction_pair(self, png, deadline, layout=None):
+        def read(image, prompt):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("Fraction verification timed out")
-            return answer_object(self._formula_completion(png, prompt, "Read the actual handwritten ink.",
+            return answer_object(self._formula_completion(image, prompt, "Read the actual handwritten ink.",
                                                            json_output=True, max_tokens=640, timeout=remaining))
 
+        def read_digits():
+            image = png
+            if layout and layout.digit_strips and deadline-time.monotonic() > 1:
+                image = compact_fraction_digit_view(png, layout.digit_strips)
+            return read(image, FLAT_FRACTION_DIGITS_PROMPT)
+
+        review_image = layout.review_png if layout and layout.review_png else png
         with ThreadPoolExecutor(max_workers=2) as pool:
-            complete_reading = pool.submit(read, FLAT_FRACTION_REVIEW_PROMPT)
-            digit_reading = pool.submit(read, FLAT_FRACTION_DIGITS_PROMPT)
+            complete_reading = pool.submit(read, review_image, FLAT_FRACTION_REVIEW_PROMPT)
+            digit_reading = pool.submit(read_digits)
             return complete_reading.result(), digit_reading.result()
 
     def start_fraction_preflight(self, png, deadline, stop):
@@ -1902,12 +1910,12 @@ class Provider:
 
         def analyze():
             layout = fraction_ink_layout(png, wait=0)
-            if layout is None or not layout[2] or layout[1] or stop.is_set():
+            if layout is None or not layout.likely_flat or layout.ambiguous or stop.is_set():
                 return layout, None
             if not FRACTION_REVIEW_PAIR.acquire(blocking=False):
                 return layout, None
             try:
-                return layout, None if stop.is_set() else self.read_fraction_pair(png, deadline)
+                return layout, None if stop.is_set() else self.read_fraction_pair(png, deadline, layout)
             finally:
                 FRACTION_REVIEW_PAIR.release()
 
@@ -1925,13 +1933,18 @@ class Provider:
             layout = fraction_ink_layout(png, wait=max(0, deadline-time.monotonic()))
         if layout is None:
             raise TimeoutError("Fraction ink verification is busy")
-        if layout[0] == len(signature[1]) and layout[1]:
+        if layout.count == len(signature[1]) and layout.ambiguous:
             raise AmbiguousFractionSelection("A fraction digit has an unclear stroke shape")
+        if layout.count != len(signature[1]):
+            # A smaller digit view is usable only when its physical stacks
+            # correspond to every transcribed fraction. Keep the full-image
+            # verification when the geometry and transcription disagree.
+            layout, readings = None, None
         if readings is None:
             if not FRACTION_REVIEW_PAIR.acquire(timeout=max(0, deadline-time.monotonic())):
                 raise TimeoutError("Fraction verification timed out")
             try:
-                readings = self.read_fraction_pair(png, deadline)
+                readings = self.read_fraction_pair(png, deadline, layout)
             finally:
                 FRACTION_REVIEW_PAIR.release()
         reviewed, digits = readings
@@ -2212,17 +2225,20 @@ FRACTION_PREFLIGHT_POOL = ThreadPoolExecutor(max_workers=2)
 # Reserve at most one independent pair so speculative work cannot raise that
 # existing four-request peak, even when the first reading is still pending.
 FRACTION_REVIEW_PAIR = threading.Lock()
+FractionInkLayout = collections.namedtuple("FractionInkLayout", "count ambiguous likely_flat review_png digit_strips",
+                                          defaults=(None, None))
+FRACTION_GRAY_THRESHOLD = bytes(255-value > 50 for value in range(256))
 
 
 def fraction_ink_components(width, height, pixels):
-    mask = bytearray(width * height)
-    for i in range(len(mask)):
-        r, g, b, alpha = pixels[i * 4:i * 4 + 4]
-        mask[i] = (255 - min(r, g, b)) * alpha > 50 * 255
+    red, green, blue, alpha = pixels[0::4], pixels[1::4], pixels[2::4], pixels[3::4]
+    if red == green == blue and alpha.count(255) == width*height:
+        mask = bytearray(red.translate(FRACTION_GRAY_THRESHOLD))
+    else:
+        mask = bytearray((255-min(r, g, b))*a > 50*255 for r, g, b, a in zip(red, green, blue, alpha))
     parts = []
-    for start in range(len(mask)):
-        if not mask[start]:
-            continue
+    start = mask.find(b"\1")
+    while start != -1:
         mask[start] = 0
         queue = [start]
         rows = {}
@@ -2240,6 +2256,7 @@ def fraction_ink_components(width, height, pixels):
                         queue.append(neighbor)
         if len(queue) >= 4:
             parts.append((x0, y0, x1, y1, rows))
+        start = mask.find(b"\1", start+1)
     return parts
 
 
@@ -2294,6 +2311,82 @@ def unclear_fraction_side(parts):
     return False
 
 
+def fraction_rgba(data, width, height):
+    decoded = subprocess.run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-max_alloc", "33554432",
+        "-protocol_whitelist", "pipe", "-threads", "1", "-filter_threads", "1",
+        "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0", "-frames:v", "1",
+        "-vf", f"scale={width}:{height}", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
+    ], input=data, capture_output=True, check=True, timeout=1).stdout
+    if len(decoded) != width * height * 4:
+        raise AmbiguousFractionSelection("Could not decode fraction ink")
+    return decoded
+
+
+def fraction_png_url(pixels, width, height):
+    def chunk(kind, content):
+        return struct.pack(">I", len(content)) + kind + content + struct.pack(">I", zlib.crc32(kind + content))
+    rows = b"".join(b"\0" + pixels[4*y*width:4*(y+1)*width] for y in range(height))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def fraction_digit_strips(groups, parts, width, height, original_width, original_height):
+    """Return disjoint native-pixel strips only when discarded ink is on the baseline."""
+    if len(parts) > 512:
+        return None
+    strips = []
+    for (x0, y0, x1, y1), above, below in groups:
+        margin = max(3, round((x1-x0+1)*0.12))
+        left = max(0, min(x0, *(p[0] for p in above + below)) - margin)
+        right = min(width, max(x1, *(p[2] for p in above + below)) + margin + 1)
+        # Never cut through an adjacent component. Include it intact, or
+        # keep the original view if the two bounded strips would overlap.
+        for _ in range(len(parts)):
+            crossing = [p for p in parts if p[0] < left <= p[2] or p[0] < right <= p[2]]
+            if not crossing:
+                break
+            left = max(0, min(left, min(p[0] for p in crossing) - margin))
+            right = min(width, max(right, max(p[2] for p in crossing) + margin + 1))
+        strips.append((left, right))
+    strips.sort()
+    if any(a[1] >= b[0] for a, b in zip(strips, strips[1:])):
+        return None
+    # Omitted ink must lie on the arithmetic baseline. Any off-baseline
+    # component outside the strips might be part of a fraction or a mark.
+    center = sum((bar[1] + bar[3]) / 2 for bar, _, _ in groups) / len(groups)
+    for left, top, right, bottom, _ in parts:
+        if any(a <= left and right < b for a, b in strips):
+            continue
+        if not (top <= center + height*0.12 and bottom >= center - height*0.12
+                and abs((top+bottom)/2-center) <= height*0.17):
+            return None
+    native = tuple((math.floor(a*original_width/width), math.ceil(b*original_width/width)) for a, b in strips)
+    gap = max(12, round(original_height*0.08))
+    if sum(b-a for a, b in native) + gap*(len(native)-1) >= original_width*0.75:
+        return None
+    return native
+
+
+def compact_fraction_digit_view(png, strips):
+    if not FRACTION_INK_SLOT.acquire(blocking=False):
+        return png
+    try:
+        data = base64.b64decode(png[22:])
+        width, height = struct.unpack(">II", data[16:24])
+        pixels = fraction_rgba(data, width, height)
+        gap = max(12, round(height*0.08))
+        gutter = b"\xff" * (gap*4)
+        rows = [gutter.join(pixels[(y*width+a)*4:(y*width+b)*4] for a, b in strips) for y in range(height)]
+        new_width = sum(b-a for a, b in strips) + gap*(len(strips)-1)
+        return fraction_png_url(b"".join(rows), new_width, height)
+    except (OSError, subprocess.SubprocessError, AmbiguousFractionSelection):
+        return png
+    finally:
+        FRACTION_INK_SLOT.release()
+
+
 def fraction_ink_layout(png, wait=0.35):
     """Return count, ambiguity evidence and conservative flat-stack geometry."""
     data = base64.b64decode(png[22:])
@@ -2305,15 +2398,8 @@ def fraction_ink_layout(png, wait=0.35):
     if not FRACTION_INK_SLOT.acquire(timeout=wait):
         return None
     try:
-        decoded = subprocess.run([
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-max_alloc", "33554432",
-            "-protocol_whitelist", "pipe", "-threads", "1", "-filter_threads", "1",
-            "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0", "-frames:v", "1",
-            "-vf", f"scale={w}:{h}", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
-        ], input=data, capture_output=True, check=True, timeout=1)
-        if len(decoded.stdout) != w * h * 4:
-            raise AmbiguousFractionSelection("Could not decode fraction ink")
-        parts = fraction_ink_components(w, h, decoded.stdout)
+        decoded = fraction_rgba(data, w, h)
+        parts = fraction_ink_components(w, h, decoded)
     except (OSError, subprocess.SubprocessError) as error:
         raise AmbiguousFractionSelection("Could not decode fraction ink") from error
     finally:
@@ -2352,14 +2438,22 @@ def fraction_ink_layout(png, wait=0.35):
                             for left, top, right, bottom, _ in parts)
                         for a, b in zip(bars, bars[1:]))
         likely_flat = not covered and connected
-    return len(bars), ambiguous, likely_flat
+    review_png, digit_strips = None, None
+    if likely_flat and not ambiguous:
+        # Use a whole-expression view only when the reduced fraction sides
+        # still have enough pixels for a visually independent reading.
+        if (w != width or h != height) and all(max(p[3] for p in side)-min(p[1] for p in side) >= 24
+                                                for _, above, below in found_groups for side in (above, below)):
+            review_png = fraction_png_url(decoded, w, h)
+        digit_strips = fraction_digit_strips(found_groups, parts, w, h, width, height)
+    return FractionInkLayout(len(bars), ambiguous, likely_flat, review_png, digit_strips)
 
 
 def fraction_ink_ambiguous(png, expected_count):
     layout = fraction_ink_layout(png)
     if layout is None:
         raise TimeoutError("Fraction ink verification is busy")
-    return layout[0] == expected_count and layout[1]
+    return layout.count == expected_count and layout.ambiguous
 
 
 CALCULATOR_OPERATORS = {
