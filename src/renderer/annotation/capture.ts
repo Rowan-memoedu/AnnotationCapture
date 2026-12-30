@@ -25,8 +25,7 @@ import { bindDefaultFormat, formatLabel } from "./recognitionControls";
 import { recognitionPreview } from "./recognitionPreview";
 import { annotationStyles } from "./styles";
 
-const { ipcRenderer, clipboard } =
-    require("electron") as typeof import("electron");
+const { ipcRenderer } = require("electron") as typeof import("electron");
 
 export type CaptureSnapshot = {
     composite: HTMLCanvasElement;
@@ -572,7 +571,7 @@ export function installCompletion(
                 recognized.status === "fulfilled" &&
                 typeof recognized.value !== "string"
             ) {
-                const { readings, warning } = recognized.value;
+                const { archiveId, readings, warning } = recognized.value;
                 const slot = view().addInto(results);
                 captureResultSlot(
                     slot.el,
@@ -581,15 +580,7 @@ export function installCompletion(
                         toolConfig()?.formulaFont,
                     ).el,
                     readings,
-                    async (index) => {
-                        const text =
-                            index === undefined
-                                ? readings.join("\n")
-                                : readings[index];
-                        await clipboard.writeText(text);
-                        if ((await clipboard.readText()) !== text)
-                            throw Error("剪贴板写入未确认");
-                    },
+                    (index) => invoke("copyWebAnswerReading", archiveId, index),
                     undefined,
                     t,
                 );

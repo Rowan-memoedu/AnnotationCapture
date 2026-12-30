@@ -485,6 +485,7 @@ export type AnnotationMessages = {
         input: WebAnswerRecognition,
     ) => string | { archiveId: string; readings: string[]; warning: string };
     webAnswerFill: (recognitionId: string) => WebAnswerPageReceipt | null;
+    copyWebAnswerReading: (archiveId: string, index?: number) => void;
     webAnswerRetryAvailable: () => void;
     openWebAnswerExtension: () => void;
     setAutoStart: (enabled: boolean) => StartupState;

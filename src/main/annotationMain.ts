@@ -160,6 +160,7 @@ const captureResults = new Map<
     string,
     Awaited<ReturnType<FormulaJobs["captureResult"]>>
 >();
+const captureReviewReadings = new Map<string, string[]>();
 let webAnswerTarget: WebAnswerTarget | undefined;
 let webAnswerReason = "";
 let webAnswerBinding: Promise<void> | undefined;
@@ -408,6 +409,7 @@ function prepareCaptureWindow() {
             refreshTray();
         }
         captureResults.clear();
+        captureReviewReadings.clear();
         webCapture = undefined;
         webAnswerTarget = undefined;
         webAnswerReason = "";
@@ -1415,9 +1417,12 @@ handle(
             if (
                 readings.length &&
                 !request.signal.aborted &&
-                target === webAnswerTarget
-            )
+                target === webAnswerTarget &&
+                activeCapture
+            ) {
+                captureReviewReadings.set(archiveId, readings);
                 return { archiveId, readings, warning: log.error };
+            }
             throw error;
         } finally {
             if (webAnswerRequest === request) webAnswerRequest = undefined;
@@ -1513,6 +1518,19 @@ handle("webAnswerFill", async (id) => {
         await archive.saveWebAnswer(log);
     }
     return log.receipt;
+});
+handle("copyWebAnswerReading", async (archiveId, index) => {
+    const readings = captureReviewReadings.get(archiveId);
+    if (!activeCapture || !readings)
+        throw Error("批注已切换，请重新识别");
+    if (
+        index !== undefined &&
+        (!Number.isInteger(index) || index < 0 || index >= readings.length)
+    )
+        throw Error("无效的识别结果编号");
+    await jobs.copyResultText(
+        index === undefined ? readings.join("\n") : readings[index],
+    );
 });
 handle("configure", (input) => {
     const rollback = registerShortcuts(input);
