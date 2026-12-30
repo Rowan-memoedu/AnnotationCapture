@@ -15,7 +15,7 @@ import urllib.request
 import zlib
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
-from server import match_choice_content
+from server import match_choice_content, has_leading_decimal_mark, explicit_leading_decimal
 from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, FractionInkLayout, fraction_ink_ambiguous, fraction_ink_components, fraction_ink_layout, fraction_rgba, fraction_png_url, compact_fraction_digit_view
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
@@ -1187,6 +1187,46 @@ class GatewayTests(unittest.TestCase):
         self.upstream.replies = iter([json.dumps(handwritten(wrong))])
         self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["status"], "clarify")
         self.assertEqual(self.request("/answer-fields", {**payload, "choiceReviewLayout": "unknown"}, token)[0], 400)
+
+    def test_visible_leading_decimal_never_fills_the_integer_distractor(self):
+        token = self.login()
+        context = {"question": "Choose the matching number. [[s1]]", "fields": [
+            {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+             "optionLabels": ["$0.7$", "$7$", "$42$"]}], "targetIds": ["s1"]}
+        payload = {"context": context, "png": png(), "reviewPng": png()}
+        for raised, readings, expected in ((True, ["7"], None), (True, ["0.7", "7."], None),
+                                           (True, [".7", "0.7"], "a"), (False, ["7", "7"], "b"),
+                                           (False, ["0.7", "0.7"], "a")):
+            with self.subTest(raised=raised, readings=readings):
+                self.upstream.replies = (json.dumps(handwritten(value)) for value in readings)
+                with patch("server.leading_decimal_ink", return_value=raised):
+                    result = self.request("/answer-fields", payload, token)[1]
+                if expected:
+                    self.assertEqual(result["answers"], [{"id": "s1", "value": expected}])
+                else:
+                    self.assertEqual(result["status"], "clarify")
+                    self.assertNotIn("answers", result)
+                messages = self.upstream.requests[-1]["body"]["messages"]
+                if raised:
+                    self.assertIn("leading decimal point", messages[0]["content"])
+                    self.assertNotIn("$0.7$", messages[1]["content"][0]["text"])
+
+    def test_leading_decimal_geometry_excludes_a_midpoint_and_integer(self):
+        def part(left, top, right, bottom):
+            return left, top, right, bottom, {}
+        first = part(20, 5, 45, 60)
+        second = part(54, 5, 79, 60)
+        dot = part(7, 55, 12, 60)
+        self.assertTrue(has_leading_decimal_mark([first, dot]))
+        self.assertTrue(has_leading_decimal_mark([first, second, dot]))
+        self.assertFalse(has_leading_decimal_mark([first]))
+        self.assertFalse(has_leading_decimal_mark([first, part(7, 28, 12, 33)]))
+        self.assertFalse(has_leading_decimal_mark([first, second, part(47, 28, 51, 33)]))
+        self.assertFalse(has_leading_decimal_mark([first, second, part(6, 59, 6, 59)]))
+        for value in (".7", "0.7", ".25", "0.25"):
+            self.assertTrue(explicit_leading_decimal(value))
+        for value in ("7", "7.", "2.7", "2*7"):
+            self.assertFalse(explicit_leading_decimal(value))
 
     def test_choice_uniform_length_units_allow_only_unique_numeric_content(self):
         token = self.login()
