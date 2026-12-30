@@ -15,7 +15,7 @@ import urllib.request
 import zlib
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
-from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, fraction_ink_ambiguous
+from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, fraction_ink_ambiguous, fraction_ink_layout
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
@@ -24,7 +24,7 @@ def png():
     return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 8, 8) + bytes(20)).decode()
 
 
-def fraction_ink_png(crossed=None):
+def fraction_ink_png(crossed=None, *, connector=True, radical=False):
     width, height = 220, 130
     pixels = bytearray(b"\xff\xff\xff\xff" * width * height)
 
@@ -44,8 +44,13 @@ def fraction_ink_png(crossed=None):
         line(x+45, 79, x+24, 119)
         line(x+27, 98, x+46, 98)
         line(x+28, 12, x+32, 53)
-    line(100, 42, 100, 86)
-    line(91, 64, 110, 64)
+    if connector:
+        line(100, 42, 100, 86)
+        line(91, 64, 110, 64)
+    if radical:
+        line(4, 70, 10, 122)
+        line(10, 122, 15, 5)
+        line(15, 5, 210, 5)
     if crossed == "left":
         line(49, 32, 25, 32)
     elif crossed == "right":
@@ -1938,7 +1943,7 @@ class GatewayTests(unittest.TestCase):
                     self.assertEqual(prompt, FLAT_FRACTION_DIGITS_PROMPT)
                     return json.dumps({"fractions": digits})
                 with patch.object(self.provider, "_formula_completion", side_effect=reply) as read:
-                    with patch("server.fraction_ink_ambiguous", return_value=False):
+                    with patch("server.fraction_ink_layout", return_value=(2, False, False)):
                         if expected is None:
                             with self.assertRaises(AmbiguousFractionSelection):
                                 self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", png(), "calculator")
@@ -1964,7 +1969,44 @@ class GatewayTests(unittest.TestCase):
                 })) as read:
                     with self.assertRaises(AmbiguousFractionSelection):
                         self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", ink, "calculator")
-                    self.assertEqual(read.call_count, 3)
+                    read.assert_called_once()
+
+    def test_fraction_preflight_overlaps_primary_without_waiting_for_ordinary_ink(self):
+        formula = r"\frac{2}{7}+\frac{1}{3}"
+        digits = [["2", "7"], ["1", "3"]]
+        ready = threading.Event()
+        readers = threading.Barrier(2, timeout=2)
+        def reply(_png, prompt, _input, **_kwargs):
+            if prompt == MULTIPLE_FORMULA_PROMPT:
+                self.assertTrue(ready.wait(2), "independent reads must start before the primary returns")
+                return json.dumps({"f": formula})
+            readers.wait()
+            ready.set()
+            return json.dumps({"f":formula,"fractions":digits} if prompt==FLAT_FRACTION_REVIEW_PROMPT else {"fractions":digits})
+        with patch("server.fraction_ink_layout", return_value=(2, False, True)), patch.object(self.provider, "_formula_completion", side_effect=reply) as read:
+            self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], [formula])
+            self.assertEqual(read.call_count, 3)
+
+        hold, finished = threading.Event(), threading.Event()
+        def later(*_args, **_kwargs):
+            try:
+                self.assertTrue(hold.wait(2))
+                return 0, False, False
+            finally:
+                finished.set()
+        with patch("server.fraction_ink_layout", side_effect=later), patch.object(self.provider, "_formula_completion", return_value='{"f":"3+5"}') as read:
+            try:
+                self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["formulas"], ["3+5"])
+                self.assertFalse(finished.is_set())
+            finally:
+                hold.set()
+                self.assertTrue(finished.wait(2))
+            read.assert_called_once()
+
+    def test_fraction_preflight_geometry_identifies_connected_stacks(self):
+        self.assertEqual(fraction_ink_layout(fraction_ink_png()), (2, False, True))
+        self.assertEqual(fraction_ink_layout(fraction_ink_png(connector=False)), (2, False, False))
+        self.assertEqual(fraction_ink_layout(fraction_ink_png(radical=True)), (2, False, False))
 
     def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
         token = self.login()
