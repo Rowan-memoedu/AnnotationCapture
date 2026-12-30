@@ -5,7 +5,7 @@ const assert=require("node:assert/strict");
 const {openTestBoard}=require("./acceptance-whiteboard.cjs");
 
 async function trial(browser,worker,sample,i) {
-    const {ink,expected,mode="page",intent="Recognize",scope="region"}=sample;
+    const {ink,expected,mode="page",intent="Recognize",scope="region",format="latex",performanceGroup="ordinary"}=sample;
     const url="https://www.mathacademy.com/tasks/1/topics/"+(100+i)+"/lesson";
     const page=await browser.newPage();
     try {
@@ -45,36 +45,40 @@ async function trial(browser,worker,sample,i) {
             }
             await page.mouse.up();
         }
-        const lookup=(selector,watch=false)=>worker.evaluate(async({url,selector,watch})=>{
+        const lookup=(selector,watch=false)=>worker.evaluate(async({url,selector,watch,format,expectRefusal})=>{
             const [tab]=await chrome.tabs.query({url});
-            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:({selector,watch})=>{
+            const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:({selector,watch,format,expectRefusal})=>{
                 const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
                 const node=root.querySelector(selector);
                 if(!node?.offsetWidth) return null;
                 const b=node.getBoundingClientRect();
                 if(watch) {
                     // Per-action choices only. Never change saved defaults.
-                    root.querySelector(".inkCapture select").value="latex";
+                    root.querySelector(".inkCapture select").value=format;
                     root.querySelector(".inkCapture input[type=checkbox]").checked=false;
                     const trigger=root.querySelector(".inkCapture").dataset.scope==="full"?"click":"pointerup";
                     root.addEventListener(trigger,()=>{
                         const t=performance.now();
                         const check=()=>{
                             const status=root.querySelector("section > output")?.textContent||"";
-                            const parts=[...root.querySelectorAll(".inkResults .ac-recognition-math")].map(e=>e.getAttribute("aria-label"));
+                            const parts=[...root.querySelectorAll(".inkResults .inkPreview")].flatMap(preview=>{
+                                const math=[...preview.querySelectorAll(".ac-recognition-math")].map(e=>e.getAttribute("aria-label"));
+                                return math.length?math:format.startsWith("calculator")?[preview.textContent.trim()].filter(Boolean):[];
+                            });
                             const fill=document.querySelector("input").value;
-                            if(parts.length && (watch==="Recognize" || (fill && /verified/i.test(status)))) {
+                            const refused=expectRefusal && !parts.length && !fill && /Select a smaller area or adjust the ink|无法辨认/.test(status);
+                            if(refused || parts.length && (watch==="Recognize" || (fill && /verified/i.test(status)))) {
                                 requestAnimationFrame(()=>{globalThis.whiteboardTiming={start:performance.timeOrigin+t,
-                                    ms:Math.round(performance.now()-t),parts,fill,status};});
+                                    ms:Math.round(performance.now()-t),parts,fill,status,refused};});
                             } else if(performance.now()-t<31000) requestAnimationFrame(check);
                         };
                         requestAnimationFrame(check);
                     },{once:true,capture:true});
                 }
                 return [b.x,b.y,b.width,b.height];
-            },args:[{selector,watch}]});
+            },args:[{selector,watch,format,expectRefusal}]});
             return result;
-        },{url,selector,watch});
+        },{url,selector,watch,format,expectRefusal:expected===null});
         async function point(selector,watch) {
             for(let j=0;j<60;j++) {
                 const b=await lookup(selector,watch);
@@ -120,15 +124,15 @@ async function trial(browser,worker,sample,i) {
         },url);
         assert.equal(await page.evaluate(()=>window.graded),0);
         const normalize=s=>s.replace(/\s+/g,"").replace(/\^\{(\d)\}/g,"^$1");
-        const entries=expected.split("\n");
-        const correct=timing.parts?.length===entries.length &&
+        const entries=expected===null?[]:expected.split("\n");
+        const correct=expected===null?timing.refused===true:timing.parts?.length===entries.length &&
             timing.parts.every((value,n)=>typeof value==="string" && normalize(value)===normalize(entries[n])) &&
             (intent!=="Submit" || normalize(timing.fill)===normalize(expected));
         const calls=await worker.evaluate(()=>self.ocrTimings.splice(0));
         const spans=calls.map(c=>({startMs:Math.round(c.start-timing.start),headersMs:Math.round(c.headers-timing.start),
             receivedMs:Math.round(c.end-timing.start),upstreamMs:c.upstreamMs}));
         delete timing.start;
-        return {index:i,mode,scope,intent,...timing,spans,correct:!!correct};
+        return {index:i,mode,scope,intent,format,performanceGroup,...timing,spans,correct:!!correct};
     } finally {await page.close();}
 }
 
@@ -137,9 +141,19 @@ async function main() {
     assert.ok(["--personal","--managed"].includes(route),"Choose --personal or --managed");
     const samples=JSON.parse(fs.readFileSync(process.argv[3],"utf8"));
     assert.ok(Array.isArray(samples) && samples.length && samples.length<=60);
+    for (const sample of samples) {
+        assert.ok(sample.expected===null || typeof sample.expected==="string");
+        assert.ok(["ordinary","highRiskFraction"].includes(sample.performanceGroup??"ordinary"));
+        if (sample.performanceGroup==="highRiskFraction") {
+            assert.ok(["calculatorDecimal","calculatorCas"].includes(sample.format) && (sample.intent??"Recognize")==="Recognize",
+                "High-risk fractional calculation requires a calculator recognition fixture");
+        }
+    }
     const personal=route==="--personal";
+    const gatewayFixture=process.env.ANNOTATION_TEST_GATEWAY;
+    assert.ok(!gatewayFixture || !personal,"A local gateway fixture is only supported by managed recognition");
     const {browser,dispose}=await openTestBoard({width:1440,height:890},
-        {fixtureHosts:personal?["https://api.deepseek.com/*"]:[]});
+        {fixtureHosts:personal?["https://api.deepseek.com/*"]:[],gatewayFixture});
     let setup;
     try {
         const worker=browser.serviceWorkers()[0]||await browser.waitForEvent("serviceworker");
@@ -185,11 +199,15 @@ async function main() {
             console.log(JSON.stringify(result));
             results.push(result);
         }
-        const times=results.map(r=>r.ms??Infinity).sort((a,b)=>a-b);
-        const quantile=p=>times[Math.ceil(times.length*p)-1];
-        console.log(JSON.stringify({route,total:times.length,p50:quantile(.5),p95:quantile(.95),max:times.at(-1),
-            subsecond:results.filter(r=>r.correct && r.ms<1000).length,correct:results.filter(r=>r.correct).length}));
-        if(!results.every(r=>r.correct) || quantile(.95)>=1000) process.exitCode=1;
+        for (const performanceGroup of new Set(results.map(r=>r.performanceGroup))) {
+            const group=results.filter(r=>r.performanceGroup===performanceGroup);
+            const times=group.map(r=>r.ms??Infinity).sort((a,b)=>a-b);
+            const quantile=p=>times[Math.ceil(times.length*p)-1];
+            const targetMs=performanceGroup==="highRiskFraction"?3000:1000;
+            console.log(JSON.stringify({route,performanceGroup,targetMs,total:times.length,p50:quantile(.5),p95:quantile(.95),max:times.at(-1),
+                subsecond:group.filter(r=>r.correct && r.ms<1000).length,correct:group.filter(r=>r.correct).length}));
+            if(!group.every(r=>r.correct) || quantile(.95)>=targetMs) process.exitCode=1;
+        }
     } finally {
         try {
             if(!personal && setup) await setup.evaluate(async()=>{

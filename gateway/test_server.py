@@ -12,14 +12,56 @@ import unittest
 from unittest.mock import call, patch
 import urllib.error
 import urllib.request
+import zlib
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
+from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, fraction_ink_ambiguous
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
 
 def png():
     return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 8, 8) + bytes(20)).decode()
+
+
+def fraction_ink_png(crossed=None):
+    width, height = 220, 130
+    pixels = bytearray(b"\xff\xff\xff\xff" * width * height)
+
+    def line(x0, y0, x1, y1):
+        steps = max(abs(x1-x0), abs(y1-y0), 1)
+        for i in range(steps+1):
+            x = round(x0 + (x1-x0)*i/steps)
+            y = round(y0 + (y1-y0)*i/steps)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    at = ((y+dy)*width+x+dx)*4
+                    pixels[at:at+4] = b"\0\0\0\xff"
+
+    for x in (20, 132):
+        line(x, 65, x+65, 65)
+        line(x+11, 79, x+45, 79)
+        line(x+45, 79, x+24, 119)
+        line(x+27, 98, x+46, 98)
+        line(x+28, 12, x+32, 53)
+    line(100, 42, 100, 86)
+    line(91, 64, 110, 64)
+    if crossed == "left":
+        line(49, 32, 25, 32)
+    elif crossed == "right":
+        line(49, 32, 73, 32)
+    elif crossed == "detached-left":
+        line(44, 32, 25, 32)
+    elif crossed == "detached-right":
+        line(56, 32, 73, 32)
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data))
+
+    raw = b"".join(b"\0"+pixels[y*width*4:(y+1)*width*4] for y in range(height))
+    image = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(image).decode()
 
 
 class DiagnosticUploadTests(unittest.TestCase):
@@ -1875,30 +1917,54 @@ class GatewayTests(unittest.TestCase):
         alternate = r"\frac{2}{7}\times14+\frac{1}{9}\times3"
         unchanged = [["2", "7"], ["6", "9"]]
         corrected = [["2", "7"], ["1", "9"]]
-        for digit_reply, expected in ((corrected, alternate), (unchanged, original)):
-            self.upstream.replies = iter(map(json.dumps, [
-                {"f": original}, {"f": alternate, "fractions": corrected}, {"fractions": digit_reply},
-            ]))
-            result = self.provider.recognize_multiple_formulas(png(), "calculator")
-            self.assertEqual(result["sourceFormulas"], [expected])
-            self.assertEqual(result["formulas"], [calculator_selection_notation(expected)])
-            prompts = [item["body"]["messages"][0]["content"] for item in self.upstream.requests[-3:]]
-            self.assertIn("independent results", prompts[0])
-            self.assertIn("complete expression", prompts[1])
-            self.assertIn("fraction bars", prompts[2])
-        self.upstream.replies = iter(map(json.dumps, [{"f": original}, {"f": original, "fractions": unchanged}]))
-        self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], [original])
-        for review, digits in (({"f":alternate, "fractions":unchanged}, None),
-                               ({"f":alternate.replace("14", "15"), "fractions":corrected}, None),
-                               ({"f":alternate, "fractions":corrected}, [["2", "7"], ["8", "9"]])):
-            self.upstream.replies = iter(map(json.dumps, [{"f":original}, review, {"fractions":digits}]))
-            with self.assertRaises(ValueError):
-                self.provider.recognize_multiple_formulas(png(), "calculator")
+        for reviewed, digits, expected in (
+            ({"f": alternate, "fractions": corrected}, corrected, alternate),
+            ({"f": alternate, "fractions": corrected}, unchanged, original),
+            ({"f": original, "fractions": unchanged}, unchanged, original),
+            ({"f": original, "fractions": unchanged}, corrected, None),
+            ({"f": original, "fractions": unchanged}, [], None),
+            ({"f": alternate, "fractions": unchanged}, corrected, None),
+            ({"f": alternate.replace("14", "15"), "fractions": corrected}, corrected, None),
+            ({"f": alternate, "fractions": corrected}, [["2", "7"], ["8", "9"]], None),
+        ):
+            with self.subTest(reviewed=reviewed, digits=digits):
+                barrier = threading.Barrier(2, timeout=2)
+                def reply(_png, prompt, _input, **_kwargs):
+                    if prompt == MULTIPLE_FORMULA_PROMPT:
+                        return json.dumps({"f": original})
+                    barrier.wait()
+                    if prompt == FLAT_FRACTION_REVIEW_PROMPT:
+                        return json.dumps(reviewed)
+                    self.assertEqual(prompt, FLAT_FRACTION_DIGITS_PROMPT)
+                    return json.dumps({"fractions": digits})
+                with patch.object(self.provider, "_formula_completion", side_effect=reply) as read:
+                    with patch("server.fraction_ink_ambiguous", return_value=False):
+                        if expected is None:
+                            with self.assertRaises(AmbiguousFractionSelection):
+                                self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", png(), "calculator")
+                        else:
+                            result = self.provider.recognize_multiple_formulas(png(), "calculator")
+                            self.assertEqual(result["sourceFormulas"], [expected])
+                            self.assertEqual(result["formulas"], [calculator_selection_notation(expected)])
+                    self.assertEqual(read.call_count, 3)
         for entries in ([r"\sqrt{\frac{2}{7}\times\frac{6}{9}}"], [r"\frac{2}{7}", r"\frac{6}{9}"]):
             self.upstream.replies = iter([json.dumps({"f": entries})])
             before = len(self.upstream.requests)
             self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], entries)
             self.assertEqual(len(self.upstream.requests), before + 1)
+
+    def test_fraction_ink_rejects_incomplete_crossed_shapes_without_guessing(self):
+        self.assertFalse(fraction_ink_ambiguous(fraction_ink_png(), 2))
+        for direction in ("left", "right", "detached-left", "detached-right"):
+            with self.subTest(direction=direction):
+                ink = fraction_ink_png(direction)
+                self.assertTrue(fraction_ink_ambiguous(ink, 2))
+                with patch.object(self.provider, "_formula_completion", return_value=json.dumps({
+                    "f": r"\frac{1}{7}+\frac{1}{7}"
+                })) as read:
+                    with self.assertRaises(AmbiguousFractionSelection):
+                        self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", ink, "calculator")
+                    self.assertEqual(read.call_count, 3)
 
     def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
         token = self.login()
