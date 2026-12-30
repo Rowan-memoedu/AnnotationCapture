@@ -802,6 +802,79 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             ...(options ? { options } : {}),
             ...(optionLabels ? { optionLabels } : {}),
         }));
+        function visibleStatementLayout() {
+            const roman = ["I", "II", "III", "IV", "V", "VI"];
+            const marker = /^(?:statement\s+)?(VI|IV|III|II|I|V|[1-6])\s*[.):]\s*/i;
+            const statementNode = node => node !== root && !choice.contains(node) && !node.contains(choice) && visible(node);
+            const groups = [];
+            for (const list of root.querySelectorAll("ol")) {
+                if (!statementNode(list) || list.reversed || list.start !== 1) continue;
+                const style = getComputedStyle(list).listStyleType;
+                const family = /^(upper|lower)-roman$/.test(style) ? "roman" : style === "decimal" ? "number" : null;
+                if (!family) continue;
+                const rows = [...list.children];
+                if (rows.length < 2 || rows.length > 6 || rows.some((row, index) =>
+                    !row.matches("li") || !statementNode(row) || row.querySelector("ol,ul") ||
+                    (row.hasAttribute("value") && row.value !== index + 1))) continue;
+                groups.push({ family, entries: rows.map((node, index) => ({ node, id: index + 1 })) });
+            }
+            const explicit = [...root.querySelectorAll("tr,li,p,div")].flatMap(node => {
+                if (!statementNode(node)) return [];
+                const text = node.innerText.trim();
+                const match = marker.exec(text);
+                if (!match || text.length <= match[0].length || text.split("\n").slice(1).some(line => marker.test(line.trim()))) return [];
+                const label = match[1].toUpperCase();
+                const family = /^\d$/.test(label) ? "number" : "roman";
+                return [{ node, family, id: family === "number" ? Number(label) : roman.indexOf(label) + 1 }];
+            });
+            const leafRows = explicit.filter(entry => !explicit.some(other => other !== entry && entry.node.contains(other.node)));
+            if (leafRows.length >= 2 && leafRows.length <= 6) {
+                const family = leafRows[0].family;
+                if (leafRows.every((entry, index) => entry.family === family && entry.id === index + 1)) {
+                    if (!groups.some(group => group.entries.every(entry => leafRows.some(row => entry.node.contains(row.node)))))
+                        groups.push({ family, entries: leafRows });
+                }
+            }
+            if (!groups.length) {
+                // Some lesson content uses line breaks instead of a list or table.
+                // Measure the actual rendered markers without modifying the page.
+                const entries = [];
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    if (!node.parentElement || choice.contains(node.parentElement) || !visible(node.parentElement)) continue;
+                    const text = node.textContent;
+                    const offset = text.search(/\S/);
+                    if (offset < 0) continue;
+                    const match = marker.exec(text.slice(offset));
+                    if (!match) continue;
+                    const range = document.createRange();
+                    range.setStart(node, offset);
+                    range.setEnd(node, offset + match[1].length);
+                    const box = range.getBoundingClientRect();
+                    const label = match[1].toUpperCase();
+                    const family = /^\d$/.test(label) ? "number" : "roman";
+                    if (box.width && box.height) entries.push({ family, id: family === "number" ? Number(label) : roman.indexOf(label) + 1, box });
+                }
+                if (entries.length >= 2 && entries.length <= 6 && entries.every((entry, index) =>
+                    entry.family === entries[0].family && entry.id === index + 1 &&
+                    Math.abs(entry.box.left - entries[0].box.left) < 24 &&
+                    (!index || entry.box.top > entries[index - 1].box.top + 6))) {
+                    const right = root.getBoundingClientRect().right;
+                    groups.push({family: entries[0].family, entries: entries.map(({id, box}) => ({id, box: {
+                        left: box.left, top: box.top, width: right - box.left, height: box.height,
+                    }}))});
+                }
+            }
+            if (groups.length !== 1) return null;
+            const { family, entries } = groups[0];
+            const rows = entries.map(({ node, box = node.getBoundingClientRect(), id }) => {
+                return { id, x: box.left, y: box.top, width: box.width, height: box.height };
+            });
+            if (rows.some((row, index) => row.width < 8 || row.height < 7 ||
+                    (index && rows[index - 1].y + rows[index - 1].height > row.y + 1))) return null;
+            const complete = rows.every(row => row.y >= 0 && row.y + row.height <= window.innerHeight);
+            return { family, rows, complete, viewport: { width: window.innerWidth, height: window.innerHeight, scrollX: window.scrollX, scrollY: window.scrollY } };
+        }
         if (
             !question ||
             question.length > 16000 ||
@@ -815,6 +888,10 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         if (!expected) {
             if (!options.partial && fields.every((f) => f.current))
                 throw Error("这道题的答题框已经填好");
+            if (options.partial && fields.length === 1 && fields[0].format === "choice" && !quiz && choice) {
+                const statementLayout = visibleStatementLayout();
+                if (statementLayout) return { snapshot, statementLayout };
+            }
             const empty = controls.filter(c => c.format !== "choice" && (options.partial || !c.read()));
             if (empty.length > 0) {
                 const boxes = empty.map(c => c.box.getBoundingClientRect());

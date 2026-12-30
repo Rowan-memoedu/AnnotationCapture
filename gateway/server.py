@@ -1540,6 +1540,7 @@ class Provider:
                 direct[key] = written
             elif calculation or not any(item["text"].casefold() in options for item in candidates):
                 result = calculate_numeric_choice(candidate, options, decimal_places) if candidate else {}
+                reviewed = None
                 if trace is not None and result:
                     trace["choiceCalculation"] = result
                 first_option = result.get("option")
@@ -1562,6 +1563,15 @@ class Provider:
                             result = checked
                     if check_required and checked.get("option") != first_option:
                         return CHOICE_CLARIFY
+                if not result.get("option") and choice_labels and candidate and reviewed:
+                    labels = choice_labels[1]
+                    def feature(item):
+                        if item.get("conditions") or sum(map(len, item["rows"])) > 1:
+                            return set()
+                        return unique_choice_feature(labels, item["text"])
+                    matches = feature(candidate)
+                    if len(matches) == 1 and feature(reviewed) == matches:
+                        result = {"option": next(iter(matches))}
                 if not result.get("option"):
                     display = result.get("display", "")
                     if 0 < len(display) <= 80:
@@ -2830,6 +2840,148 @@ def symbolic_choice_candidate(candidate):
         return False
 
 
+def function_choice_rhs(labels):
+    parsed = {key: re.fullmatch(r"([A-Za-z])\s*\(\s*([A-Za-z])\s*\)\s*=\s*(.+)",
+                                re.sub(r"\\(?:left|right)\b", "", dropdown_label(label)))
+              for key, label in labels.items()}
+    if not all(parsed.values()) or len({match.groups()[:2] for match in parsed.values()}) != 1:
+        return None
+    return {key: f"${match[3]}$" for key, match in parsed.items()}
+
+
+def plain_choice_tokens(value):
+    if value.strip().startswith("$") and not re.fullmatch(r"\\text\{[^{}]+\}", dropdown_label(value)):
+        return []
+    value = dropdown_label(value)
+    wrapped = re.fullmatch(r"\\(?:text|mathrm)\{([^{}]+)\}", value)
+    if wrapped:
+        value = wrapped[1]
+    if re.search(r"\d\s+[A-Za-z]$", value) or not re.fullmatch(r"[A-Za-z0-9]+(?:[ ,'-]+[A-Za-z0-9]+)*", value):
+        return []
+    return re.findall(r"[a-z0-9]+", value.casefold())
+
+
+def statement_choice_set(value, family):
+    text = dropdown_label(value).strip()
+    text = re.sub(r"^\\(?:text|mathrm)\{([^{}]*)\}$", r"\1", text).strip()
+    if re.fullmatch(r"(?:none|neither)(?: of (?:the above|these|the statements))?", text, re.I):
+        return frozenset()
+    if re.fullmatch(r"(?:all|all of (?:the above|these|the statements))", text, re.I):
+        return "all"
+    text = re.sub(r"^(?:statements?\s+|both\s+)|\s+only$", "", text, flags=re.I)
+    text = re.sub(r",\s+and\b", " and", text, flags=re.I)
+    tokens = [word.upper() for word in re.split(r"\s*(?:,|\band\b|&)\s*", text, flags=re.I)]
+    names = ("I", "II", "III", "IV", "V", "VI") if family == "roman" else tuple("123456")
+    if not tokens or any(token not in names for token in tokens) or len(set(tokens)) != len(tokens):
+        return None
+    return frozenset(tokens)
+
+
+def statement_shortcut(labels, entry):
+    if not any(re.search(r"\b(?:only|and|both|all|none|neither)\b|[,&]", label, re.I) for label in labels.values()):
+        return None
+    for family in ("roman", "number"):
+        sets = {key: statement_choice_set(label, family) for key, label in labels.items()}
+        if any(value is None for value in sets.values()):
+            continue
+        explicit = set().union(*(value for value in sets.values() if value != "all"))
+        if len(explicit) < 2:
+            continue
+        written = statement_choice_set(entry, family)
+        if written is None:
+            return set()
+        if written == "all":
+            return {key for key, value in sets.items() if value == "all"}
+        return {key for key, value in sets.items() if value == written}
+    return None
+
+
+def numeric_feature(value):
+    text = dropdown_label(value).strip().removeprefix("+")
+    number = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+    if re.fullmatch(number, text):
+        return Fraction(text)
+    fraction = re.fullmatch(rf"([+-]?)\\[dt]?frac\s*\{{({number})\}}\s*\{{({number})\}}|({number})\s*/\s*({number})", text)
+    if fraction:
+        sign, numerator, denominator, plain_num, plain_den = fraction.groups()
+    else:
+        canonical = re.fullmatch(rf"([+-]?)\(\(({number})\)/\(({number})\)\)", text)
+        if not canonical:
+            return None
+        sign, numerator, denominator = canonical.groups()
+        plain_num = plain_den = None
+    try:
+        return (-1 if sign == "-" else 1) * Fraction(numerator or plain_num) / Fraction(denominator or plain_den)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def additive_choice_terms(value):
+    try:
+        text = calculator_notation(dropdown_label(value))
+    except ValueError:
+        return None
+    if CALCULATOR_RELATION.search(text):
+        return None
+    depth, start, terms = 0, 0, []
+    for index, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and index and char in "+-" and text[index - 1] not in "+-*/^(":
+            terms.append(text[start:index])
+            start = index
+    terms.append(text[start:])
+    return terms if len(terms) > 1 else None
+
+
+def collection_choice_members(value):
+    text = re.sub(r"\\(?:left|right)\b", "", dropdown_label(value))
+    if text.startswith(r"\{") and text.endswith(r"\}"):
+        kind, text = "set", text[2:-2]
+    elif text.startswith("(") and text.endswith(")"):
+        kind, text = "tuple", text[1:-1]
+    elif text.startswith("[") and text.endswith("]"):
+        kind, text = "list", text[1:-1]
+    else:
+        return None
+    if any(char in text for char in "()[]"):
+        return None
+    members = [numeric_feature(item) for item in text.split(",")]
+    if len(members) < 2 or any(item is None for item in members):
+        return None
+    return kind, members
+
+
+def unique_choice_feature(labels, entry):
+    statements = statement_shortcut(labels, entry)
+    if statements is not None:
+        return statements
+    wanted = numeric_feature(entry)
+    if wanted is not None:
+        collections = {key: collection_choice_members(label) for key, label in labels.items()}
+        if all(collections.values()) and len({parsed[0] for parsed in collections.values()}) == 1:
+            return {key for key, (_, members) in collections.items() if wanted in members}
+        terms = {key: additive_choice_terms(label) for key, label in labels.items()}
+        if all(terms.values()) and len({len(parts) for parts in terms.values()}) == 1:
+            varying = [index for index, column in enumerate(zip(*terms.values())) if len(set(column)) > 1]
+            if len(varying) == 1:
+                values = {key: numeric_feature(parts[varying[0]]) for key, parts in terms.items()}
+                if all(value is not None for value in values.values()):
+                    return {key for key, value in values.items() if value == wanted}
+    words = plain_choice_tokens(entry)
+    options = {key: plain_choice_tokens(label) for key, label in labels.items()}
+    if not words or not all(options.values()) or len({tokens[0] for tokens in options.values()}) != 1 and len({tokens[-1] for tokens in options.values()}) != 1:
+        return set()
+    negation = {"not", "never", "no", "without", "except", "neither"}
+    matches = {key for key, tokens in options.items()
+               if any(tokens[index:index + len(words)] == words for index in range(len(tokens)))}
+    if any(negation.intersection(options[key]) - set(words) for key in matches):
+        return set()
+    return matches
+
+
 def match_choice_content(labels, candidates, guide=None, domain=()):
     entries = [item["text"] for item in candidates if not item.get("conditions") and sum(map(len, item["rows"])) <= 1]
     if guide and not entries:
@@ -2837,6 +2989,9 @@ def match_choice_content(labels, candidates, guide=None, domain=()):
     units = choice_unit_labels(labels)
     if units:
         return match_choice_units(labels, units, entries)
+    functions = function_choice_rhs(labels) if entries and not any(re.search(r"[=<>≤≥]", entry) for entry in entries) else None
+    if functions:
+        return match_choice_content(functions, candidates, guide, domain)
     normalized_entries = []
     for entry in entries:
         try:
@@ -2879,6 +3034,8 @@ def match_choice_content(labels, candidates, guide=None, domain=()):
                 checked = calculate_numeric_choice(candidate, numeric, None)
                 if checked.get("option"):
                     matches.add(checked["option"])
+    if not matches and len(entries) == 1 and len(candidates) <= 1:
+        matches.update(unique_choice_feature(labels, entries[0]))
     return matches
 
 

@@ -634,5 +634,6 @@ const path=require("node:path");
 })().then(()=>{
     // The product-release browser check includes native MA interaction and unadapted sites.
     require("node:child_process").execFileSync(process.execPath,[path.join(__dirname,"academy-page-interaction-acceptance.cjs")],{stdio:"inherit"});
+    require("node:child_process").execFileSync(process.execPath,[path.join(__dirname,"academy-statement-acceptance.cjs")],{stdio:"inherit"});
     require("node:child_process").execFileSync(process.execPath,[path.join(__dirname,"browser-generic-acceptance.cjs")],{stdio:"inherit"});
 }).catch(error=>{console.error(error);process.exitCode=1;});

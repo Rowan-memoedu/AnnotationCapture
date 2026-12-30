@@ -350,7 +350,9 @@ async function mount() {
         message("");
         returnToInk();
         try {
-            const snapshot=await board.call("snapshot",{transparent:true});
+            const statementContext=academy && mode==="page" && request.intent==="submit"
+                ?rpc("statement-layout",{page}).catch(()=>null):null;
+            const [snapshot,statementLayout]=await Promise.all([board.call("snapshot",{transparent:true}),statementContext]);
             // Only prepare local resources. No image or provider call until confirmation.
             void board.call("prepareTypeset").catch(()=>{});
             const format=request.format || preferences.outputFormat;
@@ -375,7 +377,8 @@ async function mount() {
                     const scale=image.screen?image.bitmapWidth/innerWidth:image.bitmapWidth/box.width;
                     const position=({x,y,width,height})=>({left:x+(image.screen?0:(frame.left+box.left)*scale),
                         top:y+(image.screen?0:(frame.top+box.top)*scale),width,height,scale});
-                    return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection)},
+                    return readInk({page,image:{...image,crop:position(image.rect),selection:position(image.selection),statementLayout,
+                        statementAttempt:academy&&mode==="page"&&request.intent==="submit"},
                         mode,target:target.value,preferences,signal:attempt.signal,valid});
                 },
                 fill:async card=>{

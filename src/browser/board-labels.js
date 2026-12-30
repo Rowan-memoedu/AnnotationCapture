@@ -43,6 +43,8 @@ export const labels=interfaceLabels({
     "填入": "Fill",
     "请填写题目中的单个有效选项": "Enter one valid option from the question",
     "两次笔迹识别不一致或缺少独立字形确认，请核对变量、根号和指数后重新圈选。": "The handwriting readings did not agree. Check the variables, radical signs and exponents, then select the ink again.",
+    "题面勾选位置或笔迹不明确，请只圈选当前题目对应的勾": "The check marks or their positions are unclear. Select only the marks for this question.",
+    "勾选的陈述无法唯一对应原题选项，请检查后重新圈选": "The marked statements do not identify a unique option. Check them and select the ink again.",
     "复制": "Copy",
     "已复制": "Copied",
     "贴在屏幕上": "Pin on screen",

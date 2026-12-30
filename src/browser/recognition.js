@@ -7,6 +7,7 @@ import {asPng,prepareCalculationInk} from "./area";
 import {matchPersonalChoice,choiceHasUnits} from "./choice-content";
 import {prepareChoiceInk,choiceNeedsComponentReview,prepareComponentReview} from "./choice-ink";
 import {prepareIsolatedInk,confirmIsolatedGlyph} from "./isolated-ink-review";
+import {readStatementMarks,statementOption} from "./statement-choice";
 const unreadable="无法辨认，请缩小选区或调整原稿";
 export async function calculate(expression,decimalPlaces,cas=true) {
     const result=await calculateWhiteboardResult(expression,cas,decimalPlaces,true);
@@ -30,6 +31,19 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
     };
     let choiceClarify;
     if(begin.choiceMapped) {
+        if(image.statementAttempt && (begin.statementLayout || image.statementLayout?.layout)) {
+            const layout=begin.statementLayout || image.statementLayout.layout;
+            const marks=await readStatementMarks(png,image.crop,layout);
+            if(marks) {
+                if(!image.statementLayout || image.statementLayout.identity!==begin.identity ||
+                   JSON.stringify(image.statementLayout.layout)!==JSON.stringify(begin.statementLayout) || layout.complete===false || marks.ambiguous)
+                    throw Error("题面勾选位置或笔迹不明确，请只圈选当前题目对应的勾");
+                const field=begin.context.fields[0];
+                const value=statementOption(field,layout,marks.selected);
+                if(!value) throw Error("勾选的陈述无法唯一对应原题选项，请检查后重新圈选");
+                return choiceCard(begin,field,{id:field.id,value});
+            }
+        }
         const choice=await readChoice(begin,png,format,decimalPlaces);
         if(choice.identity || choice.review) return choice;
         choiceClarify=choice.warning;
@@ -151,6 +165,9 @@ async function readChoice(begin,png,format,decimalPlaces) {
     if(data.status!=="ready" || data.answers?.length!==1) throw Error("识别结果与原题控件不一致");
     const answer=data.answers[0];
     if(answer.id!==field.id || !field.options.includes(answer.value)) throw Error("识别结果与原题控件不一致");
+    return choiceCard(begin,field,answer);
+}
+function choiceCard(begin,field,answer) {
     const label=field.optionLabels?.[field.options.indexOf(answer.value)] || answer.value;
     const formula=label.startsWith("$") && label.endsWith("$");
     const text=formula?label.slice(1,-1):label;

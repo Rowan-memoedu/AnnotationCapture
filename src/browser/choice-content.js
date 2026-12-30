@@ -1,3 +1,5 @@
+import {statementTextChoices} from "./statement-choice.js";
+
 // Personal OCR only transcribes ink. The existing calculator proves supported
 // equivalences locally, without sending a learner's answer to the managed API.
 const commands=new Set(["frac","dfrac","tfrac","sqrt","left","right","cdot","times","div","pi","sin","cos","tan","ln","log","pm","le","leq","ge","geq","neq","text","mathrm"]);
@@ -46,6 +48,87 @@ function choiceUnit(value,label=false) {
 }
 export function choiceHasUnits(labels=[]) {return labels.some(label=>!!choiceUnit(label,true));}
 
+function functionRhsLabels(labels) {
+    const parsed=labels.map(label=>/^([A-Za-z])\s*\(\s*([A-Za-z])\s*\)\s*=\s*(.+)$/.exec(normalize(label).replace(/\\(?:left|right)\b/g,"")));
+    if(parsed.some(match=>!match)||new Set(parsed.map(match=>match[1]+"("+match[2]+")")).size!==1) return;
+    return parsed.map(match=>`$${match[3]}$`);
+}
+
+const numericPattern="[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)";
+function decimalPair(text) {
+    const match=/^([+-]?)(\d*)(?:\.(\d*))?$/.exec(text);
+    if(!match || !match[2]&&!match[3] || (match[2]+(match[3]||"")).length>50) return;
+    const fraction=match[3]||"";
+    return [BigInt((match[1]==="-"?"-":"")+(match[2]||"0")+fraction),10n**BigInt(fraction.length)];
+}
+function numericKey(value) {
+    const text=normalize(value).replace(/^\+/,"").replace(/\\(?:dfrac|tfrac)(?![A-Za-z])/g,"\\frac");
+    const single=decimalPair(text);
+    if(single) return single;
+    const fraction=new RegExp(`^([+-]?)\\\\frac\\s*\\{(${numericPattern})\\}\\s*\\{(${numericPattern})\\}$`).exec(text);
+    const plain=new RegExp(`^(${numericPattern})\\s*/\\s*(${numericPattern})$`).exec(text);
+    if(!fraction&&!plain) return;
+    const numerator=decimalPair(fraction?fraction[2]:plain[1]),denominator=decimalPair(fraction?fraction[3]:plain[2]);
+    if(!numerator||!denominator||denominator[0]===0n) return;
+    return [(fraction?.[1]==="-"?-1n:1n)*numerator[0]*denominator[1],numerator[1]*denominator[0]];
+}
+const sameNumber=(left,right)=>left[0]*right[1]===right[0]*left[1];
+function additiveTerms(label) {
+    const math=mathSource(label);
+    if(!math||relationPattern.test(math.source)) return;
+    const text=math.source.replace(/\s/g,"");
+    let depth=0,start=0;const terms=[];
+    for(let i=0;i<text.length;i++) {
+        const char=text[i];
+        if(["(","[","{"].includes(char)) depth++;
+        else if(")]}".includes(char)) depth--;
+        else if(!depth&&i&&"+-".includes(char)&&!"+-*/^(".includes(text[i-1])) {terms.push(text.slice(start,i));start=i;}
+    }
+    terms.push(text.slice(start));
+    return terms.length>1?terms:undefined;
+}
+function collectionMembers(label) {
+    const text=normalize(label).replace(/\\(?:left|right)\b/g,"");
+    const bounds=text.startsWith("\\{")&&text.endsWith("\\}")?["set",2]:text.startsWith("(")&&text.endsWith(")")?["tuple",1]:text.startsWith("[")&&text.endsWith("]")?["list",1]:null;
+    if(!bounds) return;
+    const [kind,offset]=bounds,body=text.slice(offset,-offset);
+    if(/[()[\]]/.test(body)) return;
+    const members=body.split(",").map(numericKey);
+    if(members.length<2||members.some(value=>!value)) return;
+    return {kind,members};
+}
+
+function tokens(value) {
+    if(/^\s*\$/.test(value)&&!/^\\text\{[^{}]+\}$/.test(normalize(value))) return [];
+    const text=plainText(value);
+    if(/\d\s+[A-Za-z]$/.test(text)||!/^[A-Za-z0-9]+(?:[ ,'-]+[A-Za-z0-9]+)*$/.test(text)) return [];
+    return text.toLowerCase().match(/[a-z0-9]+/g);
+}
+function uniqueFeature(field,written) {
+    const labels=field.optionLabels;
+    const statements=statementTextChoices(field,written);
+    if(statements) return statements;
+    const wanted=numericKey(written);
+    if(wanted) {
+        const collections=labels.map(collectionMembers);
+        if(collections.every(Boolean)&&new Set(collections.map(value=>value.kind)).size===1)
+            return collections.flatMap((value,index)=>value.members.some(member=>sameNumber(wanted,member))?[field.options[index]]:[]);
+        const terms=labels.map(additiveTerms);
+        if(terms.every(Boolean)&&new Set(terms.map(value=>value.length)).size===1) {
+            const varying=terms[0].flatMap((_,index)=>new Set(terms.map(value=>value[index])).size>1?[index]:[]);
+            if(varying.length===1) {
+                const values=terms.map(value=>numericKey(value[varying[0]]));
+                if(values.every(Boolean)) return values.flatMap((value,index)=>sameNumber(wanted,value)?[field.options[index]]:[]);
+            }
+        }
+    }
+    const words=tokens(written),options=labels.map(tokens);
+    if(!words.length||options.some(value=>!value.length)||new Set(options.map(value=>value[0])).size!==1&&new Set(options.map(value=>value.at(-1))).size!==1) return [];
+    const negation=new Set(["not","never","no","without","except","neither"]);
+    const matches=options.flatMap((value,index)=>value.some((_,offset)=>words.every((word,i)=>word===value[offset+i]))?[index]:[]);
+    return matches.some(index=>options[index].some(word=>negation.has(word)&&!words.includes(word)))?[]:matches.map(index=>field.options[index]);
+}
+
 export async function matchPersonalChoice(field,transcription,calculate,explicitOption,decimalPlaces) {
     const {ink,marked,conditions=[]}=transcription;
     const entries=marked?[marked]:ink;
@@ -53,6 +136,8 @@ export async function matchPersonalChoice(field,transcription,calculate,explicit
     const written=entries[0], normalized=plainText(written);
     const labels=field.optionLabels;
     if(!Array.isArray(labels) || labels.length!==field.options.length) return explicitOption(field,written);
+    const functions=!conditions.length&&!relationPattern.test(normalized)?functionRhsLabels(labels):null;
+    if(functions) return matchPersonalChoice({...field,optionLabels:functions},transcription,calculate,explicitOption,decimalPlaces);
     const units=labels.map((label,index)=>({index,parsed:choiceUnit(label,true)})).filter(item=>item.parsed);
     if(units.length) {
         if(conditions.length) return;
@@ -120,6 +205,10 @@ export async function matchPersonalChoice(field,transcription,calculate,explicit
         }
     }
     if(matches.size===1) return [...matches][0];
+    if(!matches.size&&!conditions.length) {
+        const features=uniqueFeature(field,written);
+        if(features.length) return features.length===1?features[0]:undefined;
+    }
     if(matches.size===0 && !(/^[a-z]$/i.test(normalized) && labels.some(label=>/^[a-z]$/i.test(plainText(label)))))
         return explicitOption(field,written);
 }

@@ -3,6 +3,7 @@ import test from "node:test";
 import {personalRecognize} from "../src/browser/personal-recognition.js";
 import {validateEndpoint} from "../browser/board-provider-vault.mjs";
 import {matchPersonalChoice} from "../src/browser/choice-content.js";
+import {markedStatements,statementOption} from "../src/browser/statement-choice.js";
 import {normalizeChoiceInk,choiceNeedsComponentReview} from "../src/browser/choice-ink.js";
 import {singleInkBounds,confirmIsolatedGlyph} from "../src/browser/isolated-ink-review.js";
 import {calculateSelectedFormula} from "./build-inputs/calculator/calculator-engine.js";
@@ -140,6 +141,51 @@ test("symbolic roots and adjacent variable glyphs require component review",()=>
     assert.equal(choiceNeedsComponentReview(["$7\\big(\\sqrt{2}-3v\\big)$","$7v$"]),false);
     assert.equal(choiceNeedsComponentReview(["$3x+2y$","$2x+3y$"]),false);
     assert.equal(choiceNeedsComponentReview(["$2\\sqrt{3}$","$3$","Positive","Negative"]),false);
+});
+
+test("short choice content matches shared function RHS and unique representative features",async()=>{
+    const calculate=async (expression,decimalPlaces,cas)=>(await calculateSelectedFormula({expression,decimalPlaces,cas,exact:true})).text;
+    const check=(optionLabels,ink)=>matchPersonalChoice({options:["a","b","c"],optionLabels},{ink:[ink]},calculate,()=>undefined);
+    for(const [labels,ink,expected] of [
+        [["$h(t)=2t+6$","$h(t)=2t+8$","$h(t)=3t+6$"],"2(t+3)","a"],
+        [["$h(t)=2t+6$","$g(t)=2t+8$","$h(t)=3t+6$"],"2(t+3)",undefined],
+        [["$h(t)=2t+6$","$h(t)=2(t+3)$","$h(t)=3t+6$"],"2(t+3)",undefined],
+        [["$4x+6$","$4x+8$","$4x+10$"],"8","b"],
+        [["$4x+6$","$5x+8$","$4x+10$"],"8",undefined],
+        [["$(2,5)$","$(3,7)$","$(4,9)$"],"7","b"],
+        [["$(2,5)$","$(3,7)$","$(7,9)$"],"7",undefined],
+        [["positive correlation","negative correlation","zero correlation"],"negative","b"],
+        [["positive correlation","not positive correlation","zero correlation"],"correlation",undefined],
+        [["I and II only","II only","III only"],"III","c"],
+        [["I and II only","II only","III only"],"I",undefined],
+    ]) assert.equal(await check(labels,ink),expected,ink+" "+labels.join(" | "));
+});
+
+test("positional ticks require clear shapes and a unique statement set",()=>{
+    const width=240,height=180;
+    const layout={family:"roman",rows:[{id:1,x:35,y:25,width:135,height:22},{id:2,x:35,y:70,width:135,height:22},{id:3,x:35,y:115,width:135,height:22}]};
+    const crop={left:0,top:0,width,height,scale:1};
+    const canvas=()=>new Uint8ClampedArray(width*height*4).fill(255);
+    function line(pixels,x1,y1,x2,y2){
+        const steps=Math.max(Math.abs(x2-x1),Math.abs(y2-y1));
+        for(let step=0;step<=steps;step++)for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+            const x=Math.round(x1+(x2-x1)*step/steps)+dx,y=Math.round(y1+(y2-y1)*step/steps)+dy;
+            const at=(y*width+x)*4;pixels[at+1]=pixels[at+2]=0;
+        }
+    }
+    const tick=(pixels,x,y)=>{line(pixels,x,y+1,x+7,y+9);line(pixels,x+7,y+9,x+20,y-10);};
+    let pixels=canvas();tick(pixels,15,35);tick(pixels,154,126);
+    assert.deepEqual(markedStatements(pixels,width,height,crop,layout),{selected:[1,3]});
+    const field={options:["a","b","c"],optionLabels:["I and II only","I and III only","III only"]};
+    assert.equal(statementOption(field,layout,[1,3]),"b");
+    assert.equal(statementOption({...field,optionLabels:["I and III only","I and III only","III only"]},layout,[1,3]),undefined);
+    assert.equal(statementOption({...field,optionLabels:["I and II only","Unknown","III only"]},layout,[1,3]),undefined);
+    pixels=canvas();tick(pixels,15,35);tick(pixels,15,56);
+    assert.deepEqual(markedStatements(pixels,width,height,crop,layout),{ambiguous:true});
+    pixels=canvas();tick(pixels,15,35);line(pixels,120,75,140,90);
+    assert.deepEqual(markedStatements(pixels,width,height,crop,layout),{ambiguous:true});
+    pixels=canvas();line(pixels,20,30,40,50);line(pixels,20,50,40,30);
+    assert.deepEqual(markedStatements(pixels,width,height,crop,layout),{ambiguous:true});
 });
 
 test("choice ink review preserves isolated small marks without adding marks to continuous ink",()=>{

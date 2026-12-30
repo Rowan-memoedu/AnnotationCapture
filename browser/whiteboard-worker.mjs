@@ -271,6 +271,11 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
             await foreground(sender);
             return png;
         }
+        if(msg.action==="statement-layout") {
+            if(!site || (await context(sender)).page!==msg.page) return null;
+            const original=await question(sender).catch(()=>null);
+            return original?.statementLayout?{layout:original.statementLayout,identity:await fingerprint(original.snapshot)}:null;
+        }
         if(msg.action==="begin") {
             if((await context(sender)).page!==msg.page) throw Error("页面已变化，请重新识别");
             if(msg.previousTicket!==undefined && active.get(doc)?.ticket!==msg.previousTicket)
@@ -286,12 +291,12 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize) {
             if(site && msg.offerFill) {
                 const original=await question(sender).catch(()=>null);
                 if(original?.snapshot) {
-                    const {snapshot,fieldBoxes}=original;
+                    const {snapshot,fieldBoxes,statementLayout}=original;
                     const {context}=snapshot;
                     const choiceMapped=!!msg.mapChoice && context.fields.length===1 && context.fields[0].format==="choice";
                     const mapped=choiceMapped || !!msg.mapFields && (context.fields.length>1 || context.fields[0]?.format==="dropdown");
                     if(mapped) slot.snapshot=snapshot;
-                    return {ticket,context,fieldBoxes,mapped,choiceMapped,identity:await fingerprint(snapshot)};
+                    return {ticket,context,fieldBoxes,statementLayout,mapped,choiceMapped,identity:await fingerprint(snapshot)};
                 }
             }
             return {ticket};

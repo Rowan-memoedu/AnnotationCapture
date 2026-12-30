@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
+from server import match_choice_content
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
@@ -991,6 +992,35 @@ class GatewayTests(unittest.TestCase):
         self.upstream.content = json.dumps(handwritten(r"\frac{2(x-1)}{x-1}"))
         self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
                          [{"id": "s1", "value": "a"}])
+
+    def test_choice_shortcuts_require_a_shared_frame_and_unique_feature(self):
+        cases = [
+            (["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"], "2(t+3)", {"a"}),
+            (["$h(t)=2t+6$", "$g(t)=2t+8$", "$h(t)=3t+6$"], "2(t+3)", set()),
+            (["$h(t)=2t+6$", "$h(t)=2(t+3)$", "$h(t)=3t+6$"], "2(t+3)", {"a", "b"}),
+            (["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"], "g(t)=2t+6", set()),
+            (["$4x+6$", "$4x+8$", "$4x+10$"], "8", {"b"}),
+            (["$4x+6$", "$5x+8$", "$4x+10$"], "8", set()),
+            (["$(2,5)$", "$(3,7)$", "$(4,9)$"], "7", {"b"}),
+            (["$(2,5)$", "$(3,7)$", "$(7,9)$"], "7", {"b", "c"}),
+            (["positive correlation", "negative correlation", "zero correlation"], "negative", {"b"}),
+            (["positive correlation", "not positive correlation", "zero correlation"], "correlation", set()),
+            (["I and II only", "II only", "III only"], "III", {"c"}),
+            (["I and II only", "II only", "III only"], "I", set()),
+        ]
+        for labels, ink, expected in cases:
+            with self.subTest(labels=labels, ink=ink):
+                self.assertEqual(match_choice_content(dict(zip("abc", labels)), handwritten(ink)["candidates"]), expected)
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": ["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"]}
+        self.upstream.content = json.dumps(handwritten("2(t+3)"))
+        status, result = self.request("/answer-fields", {"context": {"question": "Choose [[s1]]", "fields": [field]}, "png": png()}, token)
+        self.assertEqual((status, result), (200, {"status":"ready", "answers":[{"id":"s1", "value":"a"}]}))
+        field["optionLabels"] = ["$(2,5)$", "$(3,7)$", "$(4,9)$"]
+        self.upstream.content = json.dumps(handwritten("7"))
+        status, result = self.request("/answer-fields", {"context": {"question": "Choose [[s1]]", "fields": [field]}, "png": png()}, token)
+        self.assertEqual((status, result), (200, {"status":"ready", "answers":[{"id":"s1", "value":"b"}]}))
 
     def test_mixed_choice_can_reassemble_independently_read_fraction_fragments(self):
         token = self.login()
