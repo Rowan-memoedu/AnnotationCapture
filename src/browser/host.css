@@ -42,6 +42,8 @@ label { display:inline-flex; align-items:center; gap:4px; }
 label input[type=checkbox] { padding:0; margin:0; min-height:0; accent-color:#0969ad; }
 main {position:relative;flex:1;min-height:0;}
 iframe {position:absolute;inset:0;width:100%;height:100%;border:none;display:block}
+.inkMirror {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
+.inkInput {position:absolute;inset:0;pointer-events:auto;touch-action:none;cursor:crosshair;}
 .pageMode section { width:100%; background:transparent; border:0;box-shadow:none;pointer-events:none; }
 .pageMode main {position:absolute;inset:0;z-index:0}
 output {font-size:12px;color:#435877;overflow-wrap:anywhere;max-width:100%;}

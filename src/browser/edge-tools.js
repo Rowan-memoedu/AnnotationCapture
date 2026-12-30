@@ -1,13 +1,19 @@
 // One controller for the extension, the site and the isolated editor.
 // Leave the entire drawing surface available. Only the small grab tab handles taps.
-export function edgeTray(tray, edge, label) {
+export function edgeTab(edge,label) {
     const tab = document.createElement("button");
     tab.type = "button";
     tab.className = "inkEdgeTab";
     tab.title = label;
     tab.setAttribute("aria-label", label);
+    tab.setAttribute("aria-expanded","false");
+    tab.dataset.edge=edge;
+    return tab;
+}
+export function edgeTray(tray, edge, label) {
+    const tab=edgeTab(edge,label);
     tray.classList.add("inkEdgeTray");
-    tab.dataset.edge = tray.dataset.edge = edge;
+    tray.dataset.edge = edge;
     tray.before(tab);
     // Match the capture toolbar's icon-only face. Keep the label outside the
     // strip, so it never changes the hit target or covers a secondary tool.
@@ -49,9 +55,11 @@ export function edgeTray(tray, edge, label) {
     tray.addEventListener("pointerout",e=>{if(!(e.relatedTarget instanceof Node) || !described?.contains(e.relatedTarget)) clearHint();});
     tray.addEventListener("focusout",clearHint);
     tray.addEventListener("pointerdown",clearHint);
-    let timer, keyboard = false;
+    let timer, canvasAway = false, keyboard = false;
     function set(open) {
         clearTimeout(timer);
+        timer=undefined;
+        canvasAway=false;
         if(!open) {
             clearHint();
             if(tray.hasAttribute("data-revealed")) tray.dispatchEvent(new Event("inktrayhide"));
@@ -60,21 +68,26 @@ export function edgeTray(tray, edge, label) {
         tab.setAttribute("aria-expanded", String(open));
     }
     function near(value, inCanvas = false) {
-        clearTimeout(timer);
         if (value) set(true);
-        else timer = setTimeout(() => {
-            const editing = tray.querySelector("textarea:focus, input:focus:not([type=color],[type=range]), select:focus");
-            // Chromium can keep :hover on a host shelf and omit pointerleave
-            // after the pointer has already moved inside a sandboxed frame.
-            const overTools = !inCanvas && (tab.matches(":hover") || tray.matches(":hover"));
-            if (!overTools && !editing && !(keyboard && tray.matches(":focus-within"))) set(false);
-        }, 180);
+        else {
+            canvasAway ||= inCanvas;
+            if(timer || !tray.hasAttribute("data-revealed")) return;
+            timer = setTimeout(() => {
+                timer=undefined;
+                const editing = tray.querySelector("textarea:focus, input:focus:not([type=color],[type=range]), select:focus");
+                // Chromium can keep :hover on a host shelf after the pointer
+                // has already moved inside a different browsing context.
+                const overTools = !canvasAway && (tab.matches(":hover") || tray.matches(":hover"));
+                if (!overTools && !editing && !(keyboard && !canvasAway && tray.matches(":focus-within"))) set(false);
+                canvasAway=false;
+            }, 180);
+        }
     }
     tab.addEventListener("pointerenter", e => { if (!e.buttons && e.pointerType !== "touch") near(true); });
     tab.addEventListener("pointerleave", () => near(false));
     tab.addEventListener("click", () => { set(true); tray.querySelector("button:enabled")?.focus({preventScroll:true}); });
     tray.addEventListener("pointerenter", () => near(true));
-    tray.addEventListener("pointermove", () => clearTimeout(timer));
+    tray.addEventListener("pointermove", () => {clearTimeout(timer);timer=undefined;canvasAway=false;});
     tray.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") near(false); });
     tray.addEventListener("pointerdown", () => { keyboard = false; });
     tray.addEventListener("keydown", () => { keyboard = true; });
@@ -88,24 +101,20 @@ export function edgeTray(tray, edge, label) {
 }
 
 export function watchInkEdges(bottom, top) {
-    let last;
     const move = e => {
         // A captured stroke can cross either edge without opening a panel under the pen.
         if (e.buttons || e.pointerType === "touch") return;
+        const edge=e.target.closest?.(".inkEdgeTray,.inkEdgeTab")?.dataset.edge;
         const y = e.clientY;
-        const next = y <= 32 ? "top" : y >= innerHeight - 32 ? "bottom" : "";
-        if (next === last) return;
-        last = next;
-        bottom.near(next === "bottom");
+        const next = edge || (y <= 32 ? "top" : y >= innerHeight - 32 ? "bottom" : "");
+        bottom.near(next === "bottom",true);
         top(next === "top", true);
     };
     const leave = () => {
-        last = undefined;
         bottom.near(false);
         top(false);
     };
     document.addEventListener("pointermove", move, true);
-    document.documentElement.addEventListener("pointerenter", () => { last = undefined; });
     document.documentElement.addEventListener("pointerleave", leave);
     window.addEventListener("blur", leave);
 }

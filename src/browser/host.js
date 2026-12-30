@@ -1,7 +1,7 @@
 import {validLanguage,chooseBoardLanguage} from "../../browser/board-language.mjs";
 import {labels} from "./board-labels";
 import edgeCss from "./edge-tools.css";
-import {edgeTray} from "./edge-tools";
+import {edgeTray,edgeTab} from "./edge-tools";
 import {toolStrip,boardCommands,resultEditor,toolIcon,submitTools,resultRack,recognitionFeedback} from "./tool-strip";
 import {recognizeCapture} from "./area";
 import {captureTab} from "./capture-page";
@@ -65,6 +65,8 @@ async function mount() {
         language=choice;
         root.lang=choice;
         labels.apply(root,english());
+        bottomTab.title=english()?"Drawing tools":"展开绘图工具";
+        bottomTab.setAttribute("aria-label",bottomTab.title);
         updateShortcutTitles();
         dockState(!!mode);
         pins.setEnglish(english());
@@ -90,7 +92,12 @@ async function mount() {
     let boundRoot,waitingForQuestion=false;
     const active=()=>boards.get(mode);
     function syncInteraction() {
-        interaction?.set(active()?.iframe,directClicks() && mode==="page" && !passing);
+        const board=active();
+        const direct=directClicks() && mode==="page" && !board?.mirrorFailed;
+        for(const item of boards.values()) item.mirror(item===board && direct);
+        bottomTab.hidden=!direct;
+        if(!direct) bottomTab.setAttribute("aria-expanded","false");
+        interaction?.set(board,direct,passing);
     }
     function rememberMode() {
         if(academy) void rpc("academy-board-mode",{mode:directClicks()?mode??null:null}).catch(()=>{});
@@ -170,6 +177,14 @@ async function mount() {
     const pins=resultRack(section);
     const commands=node("div",section);
     const tray=edgeTray(commands,"top","展开白板操作");
+    const bottomTab=edgeTab("bottom","展开绘图工具");
+    bottomTab.hidden=true;
+    section.append(bottomTab);
+    const revealBottom=()=>active()?.edgePointer(true);
+    bottomTab.addEventListener("pointerenter",event=>{if(!event.buttons && event.pointerType!=="touch") revealBottom();});
+    bottomTab.addEventListener("pointermove",event=>{if(!event.buttons && event.pointerType!=="touch") revealBottom();});
+    bottomTab.addEventListener("pointerleave",()=>active()?.edgePointer(false));
+    bottomTab.addEventListener("click",revealBottom);
     const strip=toolStrip(commands);
     const tools=node("header",commands);
     const tool=(text,icon,run,title=text)=>{
@@ -412,8 +427,14 @@ async function mount() {
             escape();
         }
     });
+    function edgeMove(y) {
+        if(mode!=="page") return;
+        tray.near(y<=32,true);
+        active()?.edgePointer(y>=innerHeight-32);
+    }
     window.addEventListener("pointermove",event=>{
-        if(mode==="page" && (passing || directClicks()) && !event.buttons) tray.near(event.clientY<=32);
+        if(event.buttons || event.pointerType==="touch" || event.composedPath().includes(host)) return;
+        edgeMove(event.clientY);
     },{signal,passive:true});
     function close(preserveMode=false) {
         recognition?.abort();
@@ -466,6 +487,12 @@ async function mount() {
         review.reset();
         if(!boards.has(next)) boards.set(next,createEditor(next,area,host,{
             message,pass,language:()=>language,close:escape,selection,topEdge:tray.near,recognize:()=>actions.start("recognize"),
+            toolBounds:(board,rects,revealed)=>{
+                interaction?.tools(board,rects);
+                if(board===active()) bottomTab.setAttribute("aria-expanded",String(revealed));
+            },
+            edgeMove,
+            mirrorFailed:()=>{syncInteraction();message(english()?"Page control interaction is temporarily unavailable. Ink is preserved; use Pointer to operate the page.":"网页控件直接点击暂不可用，批注已保留。可使用指针操作网页。",true);},
             shortcut:()=>getShortcutMode().then(next=>shortcut(next)).catch(error=>message(error.message)),
             preferences:patch=>setPreferences(patch).catch(error=>message(error.message)),
             missing:n=>{lost.hidden=!n;if(n) footer.hidden=false;lost.textContent=english()?`Recover ${n} objects`:"定位 "+n+" 个未匹配对象";},

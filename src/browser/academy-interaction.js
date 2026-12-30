@@ -25,10 +25,10 @@ function bounds(element,view) {
 
 // Decompose overlapping openings into disjoint rectangles. Even-odd clipping
 // must not accidentally restore the canvas where two controls overlap.
-export function interactionClip(width,height,openings,protectedFields) {
-    if(!openings.length) return "";
+export function interactionClip(width,height,openings,protectedFields,onlyOpenings=false) {
+    if(!openings.length) return onlyOpenings?'path(evenodd, "M0 0 Z")':"";
     const cuts=[...new Set([...openings,...protectedFields].flatMap(rect=>[rect.left,rect.right]))].sort((a,b)=>a-b);
-    let path=`M0 0 H${width} V${height} H0 Z`;
+    let path=onlyOpenings?"":`M0 0 H${width} V${height} H0 Z`;
     for(let i=1;i<cuts.length;i++) {
         const left=cuts[i-1],right=cuts[i];
         const allowed=openings.filter(rect=>rect.left<right && rect.right>left);
@@ -48,7 +48,7 @@ export function interactionClip(width,height,openings,protectedFields) {
         }
         if(start!==undefined) path+=` M${left} ${start} H${right} V${vertical.at(-1)} H${left} Z`;
     }
-    return `path(evenodd, "${path}")`;
+    return `path(evenodd, "${path||"M0 0 Z"}")`;
 }
 
 export function pageInteractionTargets(host, extra = []) {
@@ -78,11 +78,17 @@ export function pageInteractionClip(host, view, extra = [], direct = true, inter
 }
 
 export function academyInteraction(host,signal,onControl) {
-    let frame,active=false,raf=0,targets=new Set();
+    let board,frame,active=false,passing=false,raf=0,targets=new Set(),reserved=[],pen;
     const observed=new Set();
     const resize=new ResizeObserver(()=>schedule());
     function schedule() {
         if(active && !raf) raf=requestAnimationFrame(()=>{raf=0;refresh();});
+    }
+    function refreshTools(view=frame.getBoundingClientRect()) {
+        // Retain a small visible region under the host's edge tab while the
+        // tray is closed. Chromium otherwise throttles the editor's frame.
+        const tab={left:Math.max(0,view.width/2-34),right:Math.min(view.width,view.width/2+34),top:Math.max(0,view.height-18),bottom:view.height};
+        frame.style.clipPath=interactionClip(view.width,view.height,[tab,...reserved],[],true);
     }
     function refresh() {
         if(!active || !frame || !frame.isConnected) return;
@@ -94,32 +100,75 @@ export function academyInteraction(host,signal,onControl) {
         const next=new Set([...targets,...fields]);
         for(const element of observed) if(!next.has(element)) {resize.unobserve(element);observed.delete(element);}
         for(const element of next) if(!observed.has(element)) {resize.observe(element);observed.add(element);}
-        frame.style.clipPath=pageInteractionClip(host,view,[],true,interactive);
+        // The document-local surface captures gestures across native control
+        // openings. The iframe receives input only at its own toolbar.
+        board.surface.style.clipPath=interactionClip(view.width,view.height,
+            [...targets].flatMap(element=>bounds(element,view)),
+            fields.flatMap(element=>bounds(element,view)));
+        refreshTools(view);
     }
-    function set(next,enabled) {
-        if(frame && (!enabled || frame!==next)) frame.style.removeProperty("clip-path");
-        frame=next;active=enabled && !!next;
-        if(active) refresh();
+    function set(next,enabled,pass=false) {
+        if(frame && (!enabled || board!==next)) {
+            frame.style.removeProperty("clip-path");
+            if(board===next) frame.style.pointerEvents=pass?"none":"auto";
+            board.surface.hidden=true;
+            if(pen!==undefined) board.remotePointer({type:"pointercancel",pointerId:pen});
+            pen=undefined;
+        }
+        if(board!==next) reserved=next?.toolBounds||[];
+        board=next;frame=next?.iframe;active=enabled && !!frame;passing=pass;
+        if(active) {
+            if(passing && pen!==undefined) {
+                board.remotePointer({type:"pointercancel",pointerId:pen});
+                pen=undefined;
+            }
+            board.surface.hidden=passing;
+            frame.style.pointerEvents="auto";
+            refresh();
+        }
         else {
             cancelAnimationFrame(raf);raf=0;
             resize.disconnect();observed.clear();targets.clear();
         }
     }
+    function tools(next,rects) {
+        if(board!==next) return;
+        reserved=rects;
+        if(active) refreshTools();
+    }
+    function forward(event) {
+        board.forwardPointer(event);
+    }
     function guard(event) {
-        if(!active || !event.isTrusted || event.composedPath().includes(host)) return;
+        if(!active || passing || !event.isTrusted || event.composedPath().includes(host)) return;
         // The separately mounted MA XP/pen launcher remains interactive.
         if(event.composedPath().some(el=>el.id==="annotationcapture-daily-xp")) return;
         const target=event.target;
-        if(event.type==="selectstart" || target.closest?.(writing) ||
-            ![...targets].some(element=>element.contains(target))) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-        } else if(event.type==="pointerdown" || event.type==="click") onControl();
+        // Native mouse/touch clicks still reach the original controls. Pen
+        // gestures beginning in an opening belong to the drawing editor.
+        if(event.type==="pointerdown" && event.pointerType==="pen" && event.button===0) {
+            pen=event.pointerId;
+            target.setPointerCapture(pen);
+            forward(event);
+        } else if(event.pointerId===pen && ["pointermove","pointerup","pointercancel","lostpointercapture"].includes(event.type)) {
+            if(event.type==="lostpointercapture") board.remotePointer({type:"pointercancel",pointerId:pen});
+            else forward(event);
+            if(event.type!=="pointermove") pen=undefined;
+        } else if(event.type!=="click" || event.pointerType!=="pen") {
+            if(!["pointerdown","mousedown","click","selectstart"].includes(event.type)) return;
+            if(event.type!=="selectstart" && !target.closest?.(writing) &&
+                [...targets].some(element=>element.contains(target))) {
+                if(event.type==="pointerdown" || event.type==="click") onControl();
+                return;
+            }
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
     }
-    for(const type of ["pointerdown","mousedown","click","selectstart"])
+    for(const type of ["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture","mousedown","click","selectstart"])
         document.addEventListener(type,guard,{capture:true,signal});
     for(const type of ["scroll","resize","transitionend","animationend","pointerup"])
         window.addEventListener(type,schedule,{capture:true,passive:true,signal});
     signal.addEventListener("abort",()=>set(undefined,false),{once:true});
-    return {set,schedule};
+    return {set,schedule,tools};
 }

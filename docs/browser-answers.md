@@ -16,6 +16,8 @@ MA 右侧贴边的笔形按钮打开白板。悬停或用 Tab 展开，学习页
 
 在扩展设置「网站批注」中开启「全界面批注允许点击网页控件」，适配选择 Math Academy。当前只支持 MA，默认关闭，并在已打开的页面即时生效。单选、下拉、原站 Submit、Continue、帮助及导航等可直接使用浏览器自身的点击事件。文本输入框、MathQuill、代码输入区和普通题干保留画布命中，禁止在该模式下拖选网页文字。关闭开关即可恢复原交互方式。按住空格或切换指针仍可临时操作完整网页。
 
+全界面批注的笔迹显示与网页控件命中分离。鼠标单击原站控件、学习列表复习卡片时保持原生事件，数位笔在同一区域起笔或划过时仍由白板接收，笔迹完整覆盖控件及公式。上下边缘短条固定在视口内，滚动页面时位置不变，工具展开后显示在页面内容和笔迹上方，移开后自动收起。
+
 启用此适配后，同一标签页从 MA 页面导航到其他 MA 页面时恢复当前的白板模式，按原有页面、题目和账户身份加载各自的草稿。主动关闭白板即结束自动恢复。原站判题必须通过用户直接点击，手写提交仍按原题绑定及逐项回读。网页白板已经运行时，Alt+W 继续沿用默认模式设置，桌面转发优先收到已有白板的接管确认，再由网页完成必要的模式切换。
 
 更新扩展时，已打开的 MA 标签页会重新连接右侧按钮，页面不需要重新加载。分栏仅收起与任务并列的目录，保留当前任务和历史列表。白板从顶部导航的下沿开始，滚到页底仍可从固定页眉下方唤出工具栏。
@@ -48,7 +50,7 @@ MA 多空题可以在同一张贴片上任意顺序逐行填入，也可以先�
 
 本地回归先执行 `node scripts/stage-browser.cjs`，再执行 `node scripts/browser-board-acceptance.cjs`、`node scripts/browser-generic-acceptance.cjs` 和 `node scripts/browser-result-acceptance.cjs`。分别覆盖 MA 的入口、手写和恢复，未适配 HTTP/HTTPS 页面、固定布局、窄窗口和严格 CSP 下的双模式批注，以及独立打包的 MathJax、逐项复制、填写、部分计算和排版失败。需要 Playwright 和支持加载解压扩展的 Chromium，可通过 `ANNOTATION_TEST_BROWSER` 指定。可分别用桌面 Chrome、Edge 的 `ANNOTATION_BROWSER_EXE` 运行 `node scripts/academy-page-acceptance.cjs`。
 
-`node scripts/academy-page-interaction-acceptance.cjs` 在隔离 Chromium 中验证实际指针命中、MA 特化开关、选择题、原生与自定义下拉、填写后判题、动态结算页 Continue、导航恢复，以及活动画布的快捷键接管。仅使用合成页面和识别回执。
+`node scripts/academy-page-interaction-acceptance.cjs` 在隔离 Chromium 中验证实际指针命中、MA 特化开关、选择题、原生与自定义下拉、填写后判题、动态结算页 Continue、导航恢复，以及活动画布的快捷键接管。该验收同时读取实际页面像素，验证控件和复习卡片上的连续笔迹、数位笔起笔及原生卡片点击，并验证上下工具栏的固定定位和悬停展开、收起。仅使用合成页面和识别回执。
 
 Windows 隔离验收统一用 `scripts/acceptance-chromium.cjs` 启动浏览器，合并 Playwright、脚本和系统兼容性所需的禁用项。用 `node scripts/acceptance-chromium-check.cjs <浏览器可执行文件路径>` 核对临时上下文和持久上下文两种启动方式的实际参数。
 
