@@ -18,7 +18,7 @@ prepareProfile(profile, { archiveRoot: path.join(profile, 'archives'), exitAfter
 const requests = [];
 const fills = [];
 let guideBoxes = [];
-let partialTarget, returnReady = false;
+let partialTarget, returnReady = false, refusal;
 let app, peer;
 const server = http.createServer(async (req, res) => {
     let body = '';
@@ -30,6 +30,7 @@ const server = http.createServer(async (req, res) => {
         const input = JSON.parse(body);
         requests.push({ route: req.url, input });
         if (partialTarget) assert.deepEqual(input.context.targetIds, [partialTarget]);
+        if (refusal) return res.end(JSON.stringify(refusal));
         if (returnReady) return res.end(JSON.stringify({ status: 'ready', answers: expected }));
         return res.end(JSON.stringify({ status: 'clarify', message: 'fixture: contextual mapping rejected' }));
     }
@@ -248,6 +249,47 @@ async function main() {
         assert.equal(log.plainRecognition.latex, log.converted[0].value);
     }
     console.log('Verified all three answers and single first or second blank, direct and region submission, with and without overlapping guides, and exact archive readback');
+
+    // A choice submission that cannot be matched must show the independently
+    // transcribed ink, keep the existing answer, and offer copy but no fill.
+    partialTarget = undefined;
+    returnReady = false;
+    guideBoxes = [];
+    fields = [{ id: 's1', format: 'choice', current: 'b', options: ['a', 'b', 'c'],
+        optionLabels: ['$2$', '$3$', '$4$'] }];
+    refusal = { status: 'clarify', message: 'fixture: no unique option matched', readings: ['\\frac{2}{9}', 'q^2'] };
+    const beforeFills = fills.length;
+    const beforeRequests = requests.length;
+    const opened = app.waitForEvent('window');
+    await panel.evaluate(() => require('electron').ipcRenderer.invoke('annotation:capture', 'full'));
+    const canvas = await opened;
+    await canvas.waitForFunction(() => document.body.dataset.acReady === 'true');
+    await isolateWindow(app, canvas, true);
+    await canvas.waitForFunction(() => document.querySelector('#draw_free_pencil')?.classList.contains('select'));
+    const geometry = await canvas.locator('#main_photo').boundingBox();
+    await drag(canvas, [geometry.x + 260, geometry.y + 180], [geometry.x + 298, geometry.y + 204]);
+    await canvas.locator('#tool_web_answer_submit').click();
+    const rail = canvas.locator('#ac-capture-results');
+    await rail.getByText(refusal.message, {exact:true}).waitFor();
+    await canvas.locator('#ac-capture-status').filter({hasText:refusal.message}).waitFor();
+    for (const reading of refusal.readings) await rail.getByRole('img', {name:reading,exact:true}).waitFor();
+    assert.equal(await rail.locator('.ac-fill-result').count(), 0);
+    await rail.locator('.ac-capture-result').click();
+    await canvas.waitForFunction(() => document.querySelector('.ac-capture-result')?.dataset.copy === 'success');
+    // Use the main-process fixture clipboard installed above. The sandboxed
+    // renderer must not require native clipboard access or touch real data.
+    assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), refusal.readings.join('\n'));
+    assert.equal(fills.length, beforeFills);
+    assert.deepEqual(requests.slice(beforeRequests).map(call => call.route), ['/answer-fields']);
+    assert.equal(requests.at(-1).input.context.fields[0].current, 'b');
+    const failed = fs.readdirSync(path.join(profile,'archives'), {recursive:true})
+        .filter(file => path.basename(file) === 'submission.json')
+        .map(file => JSON.parse(fs.readFileSync(path.join(profile,'archives',file))))
+        .filter(log => log.stage === 'recognition-failed');
+    assert.equal(failed.length, 1);
+    assert.deepEqual(failed[0].gateway.response.readings, refusal.readings);
+    assert.equal(failed[0].receipt, undefined);
+    console.log('Verified refused choice preserves actual readings and existing answer, copy succeeds, no fill or grade');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
     peer?.destroy();
