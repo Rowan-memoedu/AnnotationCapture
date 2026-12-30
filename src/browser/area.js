@@ -138,7 +138,7 @@ async function crop(image,selection,screen,local,page) {
 }
 
 export async function captureRecognition({container,layer=container,frame,signal,snapshot,scope,format,intent,preferences,save,
-    target,english,screenCapture,canCalculate=true,canCas=canCalculate}) {
+    target,english,screenCapture,prepareFormat,canCalculate=true,canCas=canCalculate}) {
     const local=(zh,en)=>english?en:zh;
     const full=scope==="full";
     const title=full?local("全屏识别","Full-screen recognition"):local("区域识别","Region recognition");
@@ -164,7 +164,7 @@ export async function captureRecognition({container,layer=container,frame,signal
     places.type="number"; places.min="0"; places.max="14"; places.required=true;
     places.value=String(decimalPlaces(preferences));
     let digits=Number(places.value);
-    const update=()=>{precision.hidden=select.value!=="calculatorDecimal";};
+    const update=()=>{precision.hidden=select.value!=="calculatorDecimal";prepareFormat?.(select.value);};
     select.addEventListener("change",update);
     update();
     if(target?.length>2) top.append(target);

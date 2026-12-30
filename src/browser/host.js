@@ -355,12 +355,14 @@ async function mount() {
             const [snapshot,statementLayout]=await Promise.all([board.call("snapshot",{transparent:true}),statementContext]);
             // Only prepare local resources. No image or provider call until confirmation.
             void board.call("prepareTypeset").catch(()=>{});
+            const prepareFormat=format=>{
+                if(format?.startsWith("calculator")) void warmWhiteboardCalculator().catch(()=>{});
+            };
             const format=request.format || preferences.outputFormat;
-            if(format?.startsWith("calculator"))
-                void warmWhiteboardCalculator().catch(()=>{});
+            prepareFormat(format);
             const valid=async()=>now===operation && board===active() && snapshot.revision===await board.call("revision") && now===operation;
             await recognizeCapture({...request,container:root,snapshot,preferences,save:setPreferences,
-                english:english(),target,signal:attempt.signal,valid,pin,close,report:text=>message(text,true),
+                english:english(),target,signal:attempt.signal,valid,pin,close,prepareFormat,report:text=>message(text,true),
                 frame:board.iframe,layer:section,
                 screenCapture:async (signal,local)=>{
                     try { return await rpc("capture"); }

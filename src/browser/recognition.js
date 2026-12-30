@@ -15,11 +15,6 @@ export async function calculate(expression,decimalPlaces,cas=true) {
 }
 export async function readInk({page,image,mode,target,preferences,signal,valid}) {
     const {format,decimalPlaces}=image;
-    // The format selected in the capture dialog may differ from the saved
-    // default. Both exact and decimal whiteboard calculation use the symbolic
-    // engine; warm it alongside the handwriting request, never before a user
-    // has selected a calculation format.
-    if(format?.startsWith("calculator")) void warmWhiteboardCalculator().catch(()=>{});
     // Bind the current multi-blank or dropdown controls once for either button.
     const mapFields=["latex","calculatorCas","calculatorDecimal"].includes(format);
     const [begin,png]=await Promise.all([rpc("begin",{page,offerFill:true,mapFields,mapChoice:!image.screen}),asPng(image.png)]);
@@ -65,7 +60,11 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
             signal?.throwIfAborted();
             if(valid && !await valid()) throw Error("笔迹或页面已变化，请重新识别");
             signal?.throwIfAborted();
-            value=await rpc("read",{ticket,png:calculationPng,options});
+            const reading=rpc("read",{ticket,png:calculationPng,options});
+            // A cold symbolic module can take time to parse on the page's
+            // main thread. Dispatch the vision request before starting it.
+            if(format?.startsWith("calculator")) void warmWhiteboardCalculator().catch(()=>{});
+            value=await reading;
         }
         catch(error) {
             if(choiceClarify || image.screen || !options.multipleFormulas || error.message!==unreadable)
@@ -120,7 +119,9 @@ export async function readInk({page,image,mode,target,preferences,signal,valid})
     const options={targetIds:selection.context.targetIds,fieldBoxes:selection.guides,includeCalculation,
         layout:selection.context.question.slice(context.question.length)};
     if(format==="calculatorDecimal") options.decimalPlaces=decimalPlaces;
-    const data=await rpc("read",{ticket,png,options});
+    const reading=rpc("read",{ticket,png,options});
+    if(includeCalculation) void warmWhiteboardCalculator().catch(()=>{});
+    const data=await reading;
     if(data.status!=="ready" || !data.answers?.length) throw Error(data.message || "请选中独立答案或指定答题框");
     const fields=new Map(context.fields.map(field=>[field.id,field]));
     for(const {id,value} of data.answers) {
