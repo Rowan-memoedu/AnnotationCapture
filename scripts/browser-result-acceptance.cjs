@@ -30,6 +30,24 @@ async function check(browser) {
             keepsPage:await prepareCalculationInk(png,'calculatorDecimal',true)===png};
     });
     assert.deepEqual(normalization,{size:[180,90],red:[76,76,76,255],blue:[29,29,29,255],keepsColor:true,keepsPage:true});
+    const layouts=await page.evaluate(async()=>{
+        const {prepareCalculationInk}=await import('/runtime.js');
+        const canvas=document.createElement('canvas');canvas.width=500;canvas.height=220;
+        const ctx=canvas.getContext('2d');
+        const check=async rectangles=>{
+            ctx.fillStyle='white';ctx.fillRect(0,0,500,220);ctx.fillStyle='black';
+            for(const rect of rectangles) ctx.fillRect(...rect);
+            const png=await new Promise(resolve=>canvas.toBlob(resolve));
+            const prepared=await prepareCalculationInk(png,'calculatorDecimal');
+            const bitmap=await createImageBitmap(prepared);
+            const size=[bitmap.width,bitmap.height];bitmap.close();
+            return {unchanged:prepared===png,size};
+        };
+        return [await check([[30,40,12,140],[140,50,65,120],[260,95,100,12],[400,40,30,140]]),
+            await check([[30,20,20,65],[20,105,150,10],[70,135,27,65],[250,20,15,60],[230,105,150,10],[290,140,30,60]]),
+            await check([[30,90,50,115],[100,10,20,30],[200,90,80,115]])];
+    });
+    assert.deepEqual(layouts,[{unchanged:true,size:[500,220]},{unchanged:false,size:[818,360]},{unchanged:false,size:[818,360]}]);
     const inputs=["\\frac{1}{2}","\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}","\\sqrt{3}+x^2"];
     page.on("pageerror",err=>console.error(err.message.slice(0,180)));
     const violations=[];
