@@ -12,7 +12,7 @@ async function build() {
     const {outputFiles,metafile} = await esbuild.build({
         absWorkingDir:root, metafile:true,
         stdin: {
-            contents: ["anchors","journal","edge-tools","area","tool-strip"].map(
+            contents: ["anchors","journal","edge-tools","area","tool-strip","academy-interaction"].map(
                 name=>'export * from "./src/browser/'+name+'.js";'
             ).join("\n")+'\nexport {mathAcademyRecognitionParts} from "./src/main/mathAcademy.ts";'+
               '\nexport * from "./browser/board-language.mjs";',
