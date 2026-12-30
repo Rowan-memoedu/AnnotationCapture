@@ -18,10 +18,13 @@ function setQuestion(id,kind='table',duplicate=false,append=false) {
     const area=document.getElementById('questions');
     const words=['A hexagon has six sides.','A square has three sides.','A triangle has three sides.'];
     let rows;
-    if(kind==='table') rows='<table>'+words.map((word,index)=>'<tr class="statement"><td>'+['I.','II.','III.'][index]+'</td><td>'+word+'</td></tr>').join('')+'</table>';
+    if(['table','bare','parenthesized'].includes(kind)) {
+        const markers=kind==='bare'?['I','II','III']:kind==='parenthesized'?['(1)','(2)','(3)']:['I.','II.','III.'];
+        rows='<table>'+words.map((word,index)=>'<tr class="statement"><td>'+markers[index]+'</td><td>'+word+'</td></tr>').join('')+'</table>';
+    }
     else if(kind==='list') rows='<ol>'+words.map(word=>'<li class="statement">'+word+'</li>').join('')+'</ol>';
-    else rows='<div>'+words.map((word,index)=>'<span class="statement" style="display:inline-block">'+['I.','II.','III.'][index]+' '+word+'</span>').join('<br>')+'</div>';
-    const labels=kind==='list'?['1 only','2 only','1 and 3 only','All']:['I only','II only','I and III only','All'];
+    else rows='<div>'+words.map((word,index)=>'<span class="statement" style="display:inline-block">'+(kind==='named'?['Statement I','Statement II','Statement III'][index]:['I.','II.','III.'][index])+' '+word+'</span>').join('<br>')+'</div>';
+    const labels=['list','parenthesized'].includes(kind)?['1 only','2 only','1 and 3 only','All']:['I only','II only','I and III only','All'];
     if(duplicate) labels[3]=labels[2];
     const html='<section id="step-q'+id+'"><div class="questionWidget"><p>Which statements hold?</p>'+rows+
         '<table class="questionWidget-choicesTable">'+labels.map((label,index)=>'<tr><td><div class="questionWidget-choiceLetterCircle" id="questionWidget-choiceLetterCircle-'+id+'-'+String.fromCharCode(97+index)+'">'+String.fromCharCode(65+index)+'</div></td><td>'+label+'</td></tr>').join('')+'</table>'+
@@ -198,7 +201,7 @@ setQuestion(93);
             for(let i=0;i<30;i++) {if(await ink()===0) break;await page.waitForTimeout(100);}
             assert.equal(await ink(),0,"a new question has no old ink");
         }
-        for(const kind of ["table","list","lines"]) {
+        for(const kind of ["table","list","lines","bare","parenthesized","named"]) {
             if(kind!=="table") await next(kind);
             const native=await settings.evaluate(async url=>{
                 const {academyQuestion}=await import("./math-academy/question.mjs");
@@ -238,6 +241,6 @@ setQuestion(93);
         assert.equal(await page.evaluate(()=>selected),"");
         assert.equal(await page.evaluate(()=>grades),0);
         assert.equal(await worker.evaluate(()=>self.requests),0);
-        console.log("Statement checks passed: real pointer input, table/list/lines, slight offsets, ambiguous options and marks, no OCR or grading");
+        console.log("Statement checks passed: real pointer input, numbered tables, lists and lines, slight offsets, ambiguous options and marks, no OCR or grading");
     } finally {await dispose();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

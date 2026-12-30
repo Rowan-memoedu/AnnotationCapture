@@ -804,7 +804,12 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
         }));
         function visibleStatementLayout() {
             const roman = ["I", "II", "III", "IV", "V", "VI"];
-            const marker = /^(?:statement\s+)?(VI|IV|III|II|I|V|[1-6])\s*[.):]\s*/i;
+            const marker = /^(?:statement\s+)?(?:\((VI|IV|III|II|I|V|[1-6])\)|(VI|IV|III|II|I|V|[1-6])\s*[.):])\s*/i;
+            const namedMarker = /^statement\s+(VI|IV|III|II|I|V|[1-6])(?=\s|$)\s*/i;
+            function prefix(text) {
+                const match = marker.exec(text) || namedMarker.exec(text);
+                return match && {label: match[1] || match[2], length: match[0].length};
+            }
             const statementNode = node => node !== root && !choice.contains(node) && !node.contains(choice) && visible(node);
             const groups = [];
             for (const list of root.querySelectorAll("ol")) {
@@ -821,9 +826,11 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             const explicit = [...root.querySelectorAll("tr,li,p,div")].flatMap(node => {
                 if (!statementNode(node)) return [];
                 const text = node.innerText.trim();
-                const match = marker.exec(text);
-                if (!match || text.length <= match[0].length || text.split("\n").slice(1).some(line => marker.test(line.trim()))) return [];
-                const label = match[1].toUpperCase();
+                const match = prefix(text);
+                const cell = node.matches("tr") && node.cells.length > 1 && [...node.cells].slice(1).some(part => part.innerText.trim())
+                    ? /^(?:statement\s+)?(VI|IV|III|II|I|V|[1-6])$/i.exec(node.cells[0].innerText.trim()) : null;
+                if (!cell && (!match || text.length <= match.length || text.split("\n").slice(1).some(line => prefix(line.trim())))) return [];
+                const label = (cell?.[1] || match.label).toUpperCase();
                 const family = /^\d$/.test(label) ? "number" : "roman";
                 return [{ node, family, id: family === "number" ? Number(label) : roman.indexOf(label) + 1 }];
             });
@@ -845,13 +852,13 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
                     const text = node.textContent;
                     const offset = text.search(/\S/);
                     if (offset < 0) continue;
-                    const match = marker.exec(text.slice(offset));
+                    const match = prefix(text.slice(offset));
                     if (!match) continue;
                     const range = document.createRange();
                     range.setStart(node, offset);
-                    range.setEnd(node, offset + match[1].length);
+                    range.setEnd(node, offset + match.label.length);
                     const box = range.getBoundingClientRect();
-                    const label = match[1].toUpperCase();
+                    const label = match.label.toUpperCase();
                     const family = /^\d$/.test(label) ? "number" : "roman";
                     if (box.width && box.height) entries.push({ family, id: family === "number" ? Number(label) : roman.indexOf(label) + 1, box });
                 }
