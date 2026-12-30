@@ -14,11 +14,12 @@ const common=`<!doctype html><style>
     .selectListOptions[hidden]{display:none}
     .selectListOptions div{cursor:pointer;padding:12px 30px}
     #statement{width:400px}#blank{width:160px;height:70px}
+    #reviewCard{position:absolute;top:640px;left:120px;width:860px;height:120px;background:#e4e9ef;cursor:pointer}
 </style><header><div id="progressBarNextButton" class="control">Next</div>
 <a id="navigate" href="${review}">Review Topic</a></header>`;
 const choicePage=common+`<main id="step-choice">
     <p id="statement">Ordinary selectable question text.</p>
-    <div class="questionWidget-choiceLetterCircle control" id="a">A</div>
+    <div class="questionWidget-choiceLetterCircle control" id="a">A <span>x²</span></div>
     <div class="questionWidget-choiceLetterCircle control" id="b">B</div>
     <div class="c758 control" id="help">?</div><br>
     <div class="selectList"><div class="selectListFrame control" id="dropdown">Choose</div>
@@ -26,11 +27,11 @@ const choicePage=common+`<main id="step-choice">
     <select id="native"><option>One</option><option>Two</option></select>
     <select id="nativeList" size="2"><option>One</option><option id="nativeTwo">Two</option></select>
     <div class="questionWidget-submitButton control" id="submit">Submit</div>
-    <input id="blank"><div style="height:760px"></div><button id="below">Below</button>
+    <input id="blank"><div id="reviewCard"><span>Review card and formula content</span></div><div style="height:760px"></div><button id="below">Below</button>
 </main><script>
     window.events=[];
     const record=(id,event)=>events.push([id,event.isTrusted]);
-    for(const id of ["a","b","help","progressBarNextButton","below"])
+    for(const id of ["a","b","help","progressBarNextButton","below","reviewCard"])
         document.getElementById(id).onclick=event=>record(id,event);
     const dropdown=document.getElementById("dropdown");
     const menu=document.querySelector(".selectListOptions");
@@ -104,6 +105,7 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
                     const item=root?.querySelector(selector),box=item?.getBoundingClientRect();
                     if(!box?.width || !box.height || item.hidden) return null;
                     return {x:box.x+box.width/2,y:box.y+box.height/2,clip:item.style.clipPath,text:item.textContent,
+                        revealed:item.hasAttribute("data-revealed"),
                         inert:root.querySelector("section").inert};
                 },args:[selector]});
                 return result;
@@ -170,13 +172,83 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
             const box=await el.boundingBox();
             return [box.x+box.width/2,box.y+box.height/2];
         }
+        async function visibleRed(x,y) {
+            // Check actual composited pixels, not the unclipped editor bitmap.
+            for(let i=0;i<20;i++) {
+                const png=await page.screenshot({clip:{x:x-4,y:y-4,width:9,height:9}});
+                const red=await page.evaluate(async bytes=>{
+                    const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:"image/png"}));
+                    const raster=document.createElement("canvas");
+                    raster.width=bitmap.width;raster.height=bitmap.height;
+                    const ctx=raster.getContext("2d");ctx.drawImage(bitmap,0,0);bitmap.close();
+                    const pixels=ctx.getImageData(0,0,raster.width,raster.height).data;
+                    return pixels.some((value,index)=>index%4===0 && value>pixels[index+1]+65 && value>pixels[index+2]+65);
+                },[...png]);
+                if(red) return true;
+                await page.waitForTimeout(100);
+            }
+            return false;
+        }
         await open("page");
         assert.match((await visible("iframe.page")).clip,/^path\(/);
         await draw(700,180);
         assert.ok(await ink()>10);
         const choice=await hit("#a",true);
-        await draw(90,choice[1],choice[0]-70,0);
+        await draw(90,choice[1],choice[0]-55,0);
         assert.deepEqual(await page.evaluate(()=>events),[],"a stroke crossing a control does not activate it");
+        assert.ok(await visibleRed(...choice),"ink remains visible over the choice and formula");
+        const submitPoint=await hit("#submit",true);
+        await draw(400,submitPoint[1],110,0);
+        assert.ok(await visibleRed(...submitPoint),"ink remains visible over Submit");
+        assert.deepEqual(await page.evaluate(()=>events),[],"writing across Submit does not activate it");
+        const card=await hit("#reviewCard",true);
+        const beforeCard=await ink();
+        await draw(30,card[1],card[0]+10,0);
+        if(!await visibleRed(...card)) {
+            if(process.env.ANNOTATION_EVIDENCE) await page.screenshot({path:process.env.ANNOTATION_EVIDENCE+"/ink-card.png"});
+            throw Error("Ink is not visible over the review card "+JSON.stringify({card,beforeCard,ink:await ink()}));
+        }
+        await page.mouse.click(...card);
+        assert.deepEqual(await page.evaluate(()=>events),[["reviewCard",true]],"the card still receives a native click");
+        await page.evaluate(()=>events.length=0);
+        const cdp=await page.context().newCDPSession(page);
+        const penY=card[1]+10;
+        await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:card[0]-100,y:penY,pointerType:"pen"});
+        await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:card[0]-100,y:penY,button:"left",buttons:1,clickCount:1,pointerType:"pen",force:.7});
+        for(let i=1;i<=8;i++) await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:card[0]-100+i*20,y:penY,button:"left",buttons:1,pointerType:"pen",force:.7});
+        await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:card[0]+60,y:penY,button:"left",buttons:0,clickCount:1,pointerType:"pen"});
+        await cdp.detach();
+        assert.ok(await visibleRed(card[0],penY),"a pen stroke can start inside the native card");
+        assert.deepEqual(await page.evaluate(()=>events),[],"pen ink does not activate the card");
+        const frame=await (await (await canvas()).elementHandle()).ownerFrame();
+        const bottomTray=frame.locator('#tools');
+        const tabBox=await visible('.inkEdgeTab[data-edge="bottom"]');
+        assert.equal(tabBox.y,751,"bottom tab is fixed to the viewport edge");
+        await page.mouse.move(550,755);
+        await bottomTray.evaluate(node=>new Promise((resolve,reject)=>{
+            const timeout=setTimeout(()=>{observer.disconnect();reject(Error("Bottom tray did not reveal"));},3000);
+            const check=()=>{if(node.hasAttribute("data-revealed")){clearTimeout(timeout);observer.disconnect();resolve();}};
+            const observer=new MutationObserver(check);observer.observe(node,{attributes:true});check();
+        })).catch(async error=>{
+            const hit=await page.evaluate(()=>document.elementFromPoint(550,755)?.outerHTML.slice(0,200));
+            const childHit=await frame.evaluate(()=>document.elementFromPoint(550,755)?.outerHTML.slice(0,200));
+            if(process.env.ANNOTATION_EVIDENCE) await page.screenshot({path:process.env.ANNOTATION_EVIDENCE+"/ink-bottom.png"});
+            throw Error("Bottom tray did not reveal "+JSON.stringify({hit,childHit,tabBox,frame:await inspect("iframe.page")}),{cause:error});
+        });
+        const penButton=await frame.getByRole("button",{name:"Pen",exact:true}).boundingBox();
+        await page.mouse.click(penButton.x+penButton.width/2,penButton.y+penButton.height/2);
+        assert.deepEqual(await page.evaluate(()=>events),[],"bottom tools remain clickable over the card");
+        await page.mouse.move(700,180);
+        await frame.waitForFunction(()=>!document.getElementById("tools").hasAttribute("data-revealed"),null,{timeout:5000}).catch(async error=>{
+            const state=await frame.evaluate(()=>({active:document.activeElement?.outerHTML.slice(0,200),hover:document.getElementById("tools").matches(":hover"),focus:document.getElementById("tools").matches(":focus-within")}));
+            throw Error("Bottom tray did not hide "+JSON.stringify(state),{cause:error});
+        });
+        await page.mouse.move(550,2);
+        await page.waitForTimeout(250);
+        assert.equal((await inspect('.inkEdgeTray[data-edge="top"]')).revealed,true);
+        await page.mouse.move(700,180);
+        await page.waitForTimeout(300);
+        assert.equal((await inspect('.inkEdgeTray[data-edge="top"]')).revealed,false);
         for(const id of ["a","b","help","progressBarNextButton","dropdown","two","submit"]) {
             await page.mouse.click(...await hit("#"+id,true));
         }
@@ -203,6 +275,8 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         assert.equal(await page.evaluate(()=>getSelection().toString()),"");
         await page.mouse.click(...await hit("#below",true));
         assert.deepEqual(await page.evaluate(()=>events.at(-1)),["below",true]);
+        assert.equal((await visible('.inkEdgeTab[data-edge="bottom"]')).y,tabBox.y,"bottom tab stays fixed after scrolling");
+        assert.equal((await visible('.inkEdgeTab[data-edge="top"]')).y,9,"top tab stays fixed after scrolling");
         await page.evaluate(()=>scrollTo(0,0));
         await page.mouse.click(...await hit("#navigate",true));
         await page.waitForURL(review);

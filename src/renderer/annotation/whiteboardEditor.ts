@@ -170,6 +170,39 @@ let start: Position | undefined;
 let movement: Position | undefined;
 let resizing: Resize | undefined;
 let frame = 0;
+let mirrorInk = false;
+let bitmapPending = false;
+let bitmapDirty = false;
+let bottomEdge: ReturnType<typeof edgeTray> | undefined;
+
+function publishInk() {
+    if (!mirrorInk || !selectionPort) return;
+    if (bitmapPending) {
+        bitmapDirty = true;
+        return;
+    }
+    bitmapPending = true;
+    bitmapDirty = false;
+    void createImageBitmap(board)
+        .then((bitmap) => {
+            if (mirrorInk && selectionPort) {
+                try {
+                    selectionPort.postMessage({ inkBitmap: bitmap }, [bitmap]);
+                } catch (error) {
+                    bitmap.close();
+                    throw error;
+                }
+            } else {
+                bitmap.close();
+                bitmapPending = false;
+            }
+        })
+        .catch(() => {
+            bitmapPending = false;
+            board.style.opacity = "";
+            selectionPort?.postMessage({ mirrorError: true });
+        });
+}
 const shapeHold = holdToShape(() => {
     if (!holdShapeEnabled || stroke?.kind !== "pen") return;
     const fitted = recognizeHeldShape(
@@ -641,12 +674,17 @@ function render() {
     redoButton.disabled = locked || !redo.length;
     deleteButton.disabled = locked || !selected.size;
     refreshSelectionActions();
-    if (!frame)
-        frame = requestAnimationFrame(() => {
+    if (!frame) {
+        const drawFrame = () => {
             frame = 0;
             sizePaper();
             paint();
-        });
+            publishInk();
+        };
+        frame = mirrorInk
+            ? window.setTimeout(drawFrame, 16)
+            : requestAnimationFrame(drawFrame);
+    }
 }
 
 function sizePaper() {
@@ -937,7 +975,7 @@ board.addEventListener("pointerdown", (event) => {
     }
     pointer = event.pointerId;
     strokeStartedAt = event.timeStamp;
-    board.setPointerCapture(pointer);
+    if (event.isTrusted) board.setPointerCapture(pointer);
     const p = point(event);
     start = { x: p[0], y: p[1] };
     if (tool === "lasso" && selected.size) {
@@ -1793,6 +1831,49 @@ function installEdges(port: MessagePort, self: boolean) {
         "bottom",
         english ? "Drawing tools" : "展开绘图工具",
     );
+    bottomEdge = bottom;
+    if (!self && location.protocol === "chrome-extension:") {
+        // Reserve the collapsed tab and all visible tool surfaces inside the
+        // iframe so native page controls cannot cut through the toolbar.
+        let previousBounds = "";
+        const reportTools = () => {
+            const rects = [
+                ...document.querySelectorAll(
+                    "#tools[data-revealed], #tools[data-revealed] .inkShelf:not([hidden]), #tools[data-revealed] .inkFlyout:not([hidden]), #tools[data-revealed] .whiteboardShapeOptions:not([hidden]), .whiteboardSelectionActions:not([hidden]), .inkHoverLabel:not([hidden])",
+                ),
+            ]
+                .flatMap((element) =>
+                    [...element.getClientRects()].map((rect) => ({
+                        left: Math.max(0, rect.left - 12),
+                        top: Math.max(0, rect.top - 22),
+                        right: Math.min(innerWidth, rect.right + 12),
+                        bottom: Math.min(innerHeight, rect.bottom + 12),
+                    })),
+                )
+                .filter(
+                    (rect) => rect.right > rect.left && rect.bottom > rect.top,
+                );
+            const data = {
+                toolBounds: rects,
+                bottomRevealed: tools.hasAttribute("data-revealed"),
+            };
+            const identity = JSON.stringify(data);
+            if (identity !== previousBounds) {
+                previousBounds = identity;
+                port.postMessage(data);
+            }
+        };
+        new ResizeObserver(reportTools).observe(tools);
+        new MutationObserver(reportTools).observe(document.body, {
+            subtree: true,
+            attributes: true,
+            childList: true,
+            attributeFilter: ["hidden", "data-revealed", "class", "style"],
+        });
+        tools.addEventListener("transitionend", reportTools);
+        window.addEventListener("resize", reportTools);
+        reportTools();
+    }
     let top = (near: boolean, inCanvas?: boolean) =>
         port.postMessage({ topEdge: near, inCanvas });
     if (self) {
@@ -2006,6 +2087,51 @@ function connect(event: MessageEvent) {
     window.addEventListener("resize", geometry);
     window.addEventListener("scroll", geometry, true);
     port.onmessage = async ({ data }) => {
+        if (
+            typeof data.mirrorInk === "boolean" &&
+            overlay &&
+            location.protocol === "chrome-extension:"
+        ) {
+            mirrorInk = data.mirrorInk;
+            board.style.opacity = mirrorInk ? "0" : "";
+            document.documentElement.toggleAttribute(
+                "data-mirrored-ink",
+                mirrorInk,
+            );
+            if (mirrorInk) {
+                paint();
+                publishInk();
+            }
+            return;
+        }
+        if (data.inkBitmapReceived === true) {
+            bitmapPending = false;
+            if (bitmapDirty) publishInk();
+            return;
+        }
+        if (typeof data.edgePointer === "boolean") {
+            bottomEdge?.near(data.edgePointer, true);
+            return;
+        }
+        if (
+            data.remotePointer &&
+            mirrorInk &&
+            location.protocol === "chrome-extension:"
+        ) {
+            const event = data.remotePointer;
+            if (
+                [
+                    "pointerdown",
+                    "pointermove",
+                    "pointerup",
+                    "pointercancel",
+                ].includes(event.type)
+            ) {
+                board.dispatchEvent(new PointerEvent(event.type, event));
+            } else if (event.type === "dblclick")
+                board.dispatchEvent(new MouseEvent("dblclick", event));
+            return;
+        }
         const { id, command, value } = data;
         try {
             let result: unknown;
@@ -2023,6 +2149,7 @@ function connect(event: MessageEvent) {
                 // the next display frame to the normal renderer.
                 sizePaper();
                 paint();
+                publishInk();
             } else if (command === "place") await restore(value, true);
             else if (command === "cancelPlace") result = cancelPreview();
             else if (command === "viewport" && overlay && watch) {
