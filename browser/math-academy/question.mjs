@@ -340,6 +340,23 @@ export async function academyQuestion(expected = null, answers = [], detailed = 
             event.preventDefault();
             event.stopImmediatePropagation();
         };
+        // MA's ordinary choice widget listens at window for the letters A–E,
+        // including browser shortcuts such as Ctrl/Cmd+C. Keep the event at
+        // document after the target has handled it, preserving the browser's
+        // default action and the site's unmodified choice shortcuts.
+        document.addEventListener("keydown", event => {
+            if (!event.isTrusted || !(event.ctrlKey || event.metaKey || event.altKey) ||
+                !/^[a-e]$/i.test(event.key) ||
+                !/^\/tasks\/\d+\/topics\/\d+\/(?:lesson|review)\/?$/.test(location.pathname)) return;
+            const choices = [...document.querySelectorAll(".questionWidget-choicesTable")];
+            if (choices.some(table => {
+                const root = table.closest(".questionWidget");
+                return visible(table) && !table.closest("[inert]") &&
+                    visible(root?.querySelector(".questionWidget-submitButton")) &&
+                    [...table.querySelectorAll(".questionWidget-choiceLetterCircle")]
+                        .some(choice => visible(choice) && typeof choice.onclick === "function");
+            })) event.stopPropagation();
+        });
         const mathField = (el) => window.MathQuill?.getInterface?.(2)?.(el);
         const enabled = button => button instanceof HTMLElement && visible(button) &&
             !button.closest("[inert]") && !button.matches(":disabled,[disabled],[aria-disabled=true],.disabledButton") &&
