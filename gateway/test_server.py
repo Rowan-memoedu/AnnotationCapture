@@ -12,14 +12,65 @@ import unittest
 from unittest.mock import call, patch
 import urllib.error
 import urllib.request
+import zlib
 
 from server import AccessStore, Gateway, Handler, OpenAICreditsExhausted, Provider, PROMPTS, FIELD_LAYOUT_PREFIX, FIELD_LAYOUT_SUFFIX, fill_result, match_written_coefficients, normalize_latex, normalize_output, blank_rectangles, calculator_notation, calculator_selection_notation
+from server import match_choice_content
+from server import AmbiguousFractionSelection, MULTIPLE_FORMULA_PROMPT, FLAT_FRACTION_REVIEW_PROMPT, FLAT_FRACTION_DIGITS_PROMPT, FractionInkLayout, fraction_ink_ambiguous, fraction_ink_components, fraction_ink_layout, fraction_rgba, fraction_png_url, compact_fraction_digit_view
 from diagnostic_upload import GitHubDiagnostics, read_envelope
 from windows_update import CHANNEL, CHANNEL_API, CHANNEL_API_MEDIA_TYPE, REPO, REPO_API
 
 
 def png():
     return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 8, 8) + bytes(20)).decode()
+
+
+def fraction_ink_png(crossed=None, *, connector=True, radical=False, wide=False, stray=False):
+    width, height = (270 if wide else 220), 130
+    pixels = bytearray(b"\xff\xff\xff\xff" * width * height)
+
+    def line(x0, y0, x1, y1):
+        steps = max(abs(x1-x0), abs(y1-y0), 1)
+        for i in range(steps+1):
+            x = round(x0 + (x1-x0)*i/steps)
+            y = round(y0 + (y1-y0)*i/steps)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    at = ((y+dy)*width+x+dx)*4
+                    pixels[at:at+4] = b"\0\0\0\xff"
+
+    for x in (20, 180 if wide else 132):
+        line(x, 65, x+65, 65)
+        line(x+11, 79, x+45, 79)
+        line(x+45, 79, x+24, 119)
+        line(x+27, 98, x+46, 98)
+        line(x+28, 12, x+32, 53)
+    if connector:
+        x = 132 if wide else 100
+        line(x, 42, x, 86)
+        line(x-9, 64, x+10, 64)
+    if radical:
+        line(4, 70, 10, 122)
+        line(10, 122, 15, 5)
+        line(15, 5, 210, 5)
+    if stray:
+        line(132, 12, 132, 27)
+    if crossed == "left":
+        line(49, 32, 25, 32)
+    elif crossed == "right":
+        line(49, 32, 73, 32)
+    elif crossed == "detached-left":
+        line(44, 32, 25, 32)
+    elif crossed == "detached-right":
+        line(56, 32, 73, 32)
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data))
+
+    raw = b"".join(b"\0"+pixels[y*width*4:(y+1)*width*4] for y in range(height))
+    image = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(image).decode()
 
 
 class DiagnosticUploadTests(unittest.TestCase):
@@ -992,6 +1043,43 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/answer-fields", {"context": context, "png": png()}, token)[1]["answers"],
                          [{"id": "s1", "value": "a"}])
 
+    def test_choice_shortcuts_require_a_shared_frame_and_unique_feature(self):
+        cases = [
+            (["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"], "2(t+3)", {"a"}),
+            (["$h(t)=2t+6$", "$g(t)=2t+8$", "$h(t)=3t+6$"], "2(t+3)", set()),
+            (["$h(t)=2t+6$", "$h(t)=2(t+3)$", "$h(t)=3t+6$"], "2(t+3)", {"a", "b"}),
+            (["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"], "g(t)=2t+6", set()),
+            (["$4x+6$", "$4x+8$", "$4x+10$"], "8", {"b"}),
+            (["$4x+6$", "$5x+8$", "$4x+10$"], "8", set()),
+            (["$4x+6$", "$4x+4$", "$4x+10$"], "4", set()),
+            (["$3x+2$", "$5x+2$", "$8x+2$"], "5", {"b"}),
+            (["$x^2+1$", "$x^3+1$", "$x^4+1$"], "3", {"b"}),
+            (["$45 m$", "$30 m$", "$50 m$"], "45", set()),
+            (["$(2,5)$", "$(3,7)$", "$(4,9)$"], "7", {"b"}),
+            (["$(2,5)$", "$(3,7)$", "$(7,9)$"], "7", {"b", "c"}),
+            (["positive correlation", "negative correlation", "zero correlation"], "negative", {"b"}),
+            (["positive correlation", "not positive correlation", "zero correlation"], "correlation", set()),
+            (["I and II only", "II only", "III only"], "III", {"c"}),
+            (["I and II only", "II only", "III only"], "I I I", {"c"}),
+            (["I and II only", "II only", "III only"], "I", set()),
+        ]
+        for labels, ink, expected in cases:
+            with self.subTest(labels=labels, ink=ink):
+                self.assertEqual(match_choice_content(dict(zip("abc", labels)), handwritten(ink)["candidates"]), expected)
+        with patch("server.run_calculator_worker", side_effect=ValueError("Solver unavailable")):
+            labels = {"a": "$h(t)=2t+6$", "b": "$h(t)=2(t+3)$", "c": "$h(t)=3t+6$"}
+            self.assertEqual(match_choice_content(labels, handwritten("2(t+3)")["candidates"]), set())
+        token = self.login()
+        field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
+                 "optionLabels": ["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"]}
+        self.upstream.content = json.dumps(handwritten("2(t+3)"))
+        status, result = self.request("/answer-fields", {"context": {"question": "Choose [[s1]]", "fields": [field]}, "png": png()}, token)
+        self.assertEqual((status, result), (200, {"status":"ready", "answers":[{"id":"s1", "value":"a"}]}))
+        field["optionLabels"] = ["$(2,5)$", "$(3,7)$", "$(4,9)$"]
+        self.upstream.content = json.dumps(handwritten("7"))
+        status, result = self.request("/answer-fields", {"context": {"question": "Choose [[s1]]", "fields": [field]}, "png": png()}, token)
+        self.assertEqual((status, result), (200, {"status":"ready", "answers":[{"id":"s1", "value":"b"}]}))
+
     def test_mixed_choice_can_reassemble_independently_read_fraction_fragments(self):
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c", "d"],
@@ -1869,6 +1957,167 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["formulas"], ["((9)/(10))*15+((1)/(10))*7",
                                               "15*((9)/(10))+((7)/(10))",
                                               "15*((9)/(10))-((7)/(10))"])
+
+    def test_flat_fraction_calculation_requires_independent_reading_on_one_expression(self):
+        original = r"\frac{2}{7}\times14+\frac{6}{9}\times3"
+        alternate = r"\frac{2}{7}\times14+\frac{1}{9}\times3"
+        unchanged = [["2", "7"], ["6", "9"]]
+        corrected = [["2", "7"], ["1", "9"]]
+        for reviewed, digits, expected in (
+            ({"f": alternate, "fractions": corrected}, corrected, alternate),
+            ({"f": alternate, "fractions": corrected}, unchanged, original),
+            ({"f": original, "fractions": unchanged}, unchanged, original),
+            ({"f": original, "fractions": unchanged}, corrected, None),
+            ({"f": original, "fractions": unchanged}, [], None),
+            ({"f": alternate, "fractions": unchanged}, corrected, None),
+            ({"f": alternate.replace("14", "15"), "fractions": corrected}, corrected, None),
+            ({"f": alternate, "fractions": corrected}, [["2", "7"], ["8", "9"]], None),
+        ):
+            with self.subTest(reviewed=reviewed, digits=digits):
+                barrier = threading.Barrier(2, timeout=2)
+                def reply(_png, prompt, _input, **_kwargs):
+                    if prompt == MULTIPLE_FORMULA_PROMPT:
+                        return json.dumps({"f": original})
+                    barrier.wait()
+                    if prompt == FLAT_FRACTION_REVIEW_PROMPT:
+                        return json.dumps(reviewed)
+                    self.assertEqual(prompt, FLAT_FRACTION_DIGITS_PROMPT)
+                    return json.dumps({"fractions": digits})
+                with patch.object(self.provider, "_formula_completion", side_effect=reply) as read:
+                    with patch("server.fraction_ink_layout", return_value=FractionInkLayout(2, False, False)):
+                        if expected is None:
+                            with self.assertRaises(AmbiguousFractionSelection):
+                                self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", png(), "calculator")
+                        else:
+                            result = self.provider.recognize_multiple_formulas(png(), "calculator")
+                            self.assertEqual(result["sourceFormulas"], [expected])
+                            self.assertEqual(result["formulas"], [calculator_selection_notation(expected)])
+                    self.assertEqual(read.call_count, 3)
+        for entries in ([r"\sqrt{\frac{2}{7}\times\frac{6}{9}}"], [r"\frac{2}{7}", r"\frac{6}{9}"]):
+            self.upstream.replies = iter([json.dumps({"f": entries})])
+            before = len(self.upstream.requests)
+            self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], entries)
+            self.assertEqual(len(self.upstream.requests), before + 1)
+
+    def test_fraction_ink_rejects_incomplete_crossed_shapes_without_guessing(self):
+        self.assertFalse(fraction_ink_ambiguous(fraction_ink_png(), 2))
+        for direction in ("left", "right", "detached-left", "detached-right"):
+            with self.subTest(direction=direction):
+                ink = fraction_ink_png(direction)
+                self.assertTrue(fraction_ink_ambiguous(ink, 2))
+                with patch.object(self.provider, "_formula_completion", return_value=json.dumps({
+                    "f": r"\frac{1}{7}+\frac{1}{7}"
+                })) as read:
+                    with self.assertRaises(AmbiguousFractionSelection):
+                        self.gateway.recognize_selection(self.provider, "recognize_multiple_formulas", ink, "calculator")
+                    read.assert_called_once()
+
+    def test_fraction_preflight_overlaps_primary_without_waiting_for_ordinary_ink(self):
+        formula = r"\frac{2}{7}+\frac{1}{3}"
+        digits = [["2", "7"], ["1", "3"]]
+        ready = threading.Event()
+        readers = threading.Barrier(2, timeout=2)
+        def reply(_png, prompt, _input, **_kwargs):
+            if prompt == MULTIPLE_FORMULA_PROMPT:
+                self.assertTrue(ready.wait(2), "independent reads must start before the primary returns")
+                return json.dumps({"f": formula})
+            readers.wait()
+            ready.set()
+            return json.dumps({"f":formula,"fractions":digits} if prompt==FLAT_FRACTION_REVIEW_PROMPT else {"fractions":digits})
+        with patch("server.fraction_ink_layout", return_value=FractionInkLayout(2, False, True)), patch.object(self.provider, "_formula_completion", side_effect=reply) as read:
+            self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["sourceFormulas"], [formula])
+            self.assertEqual(read.call_count, 3)
+
+        hold, finished = threading.Event(), threading.Event()
+        def later(*_args, **_kwargs):
+            try:
+                self.assertTrue(hold.wait(2))
+                return FractionInkLayout(0, False, False)
+            finally:
+                finished.set()
+        with patch("server.fraction_ink_layout", side_effect=later), patch.object(self.provider, "_formula_completion", return_value='{"f":"3+5"}') as read:
+            try:
+                self.assertEqual(self.provider.recognize_multiple_formulas(png(), "calculator")["formulas"], ["3+5"])
+                self.assertFalse(finished.is_set())
+            finally:
+                hold.set()
+                self.assertTrue(finished.wait(2))
+            read.assert_called_once()
+
+    def test_fraction_preflight_geometry_identifies_connected_stacks(self):
+        self.assertEqual(fraction_ink_layout(fraction_ink_png())[:3], (2, False, True))
+        self.assertEqual(fraction_ink_layout(fraction_ink_png(connector=False)), FractionInkLayout(2, False, False))
+        self.assertEqual(fraction_ink_layout(fraction_ink_png(radical=True)), FractionInkLayout(2, False, False))
+
+    def test_fraction_digit_view_preserves_native_pixels_in_order(self):
+        original = fraction_ink_png(wide=True)
+        layout = fraction_ink_layout(original)
+        self.assertIsNotNone(layout.digit_strips)
+        image_data = base64.b64decode(original[22:])
+        width, height = struct.unpack(">II", image_data[16:24])
+        original_pixels = fraction_rgba(image_data, width, height)
+        digit_data = base64.b64decode(compact_fraction_digit_view(original, layout.digit_strips)[22:])
+        view_width, view_height = struct.unpack(">II", digit_data[16:24])
+        self.assertLess(view_width, width)
+        self.assertEqual(view_height, height)
+        view_pixels = fraction_rgba(digit_data, view_width, view_height)
+        gap = max(12, round(height*0.08))
+        expected = b"".join((b"\xff"*(4*gap)).join(original_pixels[(y*width+a)*4:(y*width+b)*4]
+                                                         for a, b in layout.digit_strips) for y in range(height))
+        self.assertEqual(view_pixels, expected)
+        stray = fraction_ink_layout(fraction_ink_png(wide=True, stray=True))
+        self.assertTrue(stray.likely_flat)
+        self.assertIsNone(stray.digit_strips)
+
+    def test_fraction_review_keeps_whole_image_proportions(self):
+        raw = base64.b64decode(fraction_ink_png(wide=True)[22:])
+        width, height = struct.unpack(">II", raw[16:24])
+        pixels = fraction_rgba(raw, width*4, height*4)
+        layout = fraction_ink_layout(fraction_png_url(pixels, width*4, height*4))
+        self.assertTrue(layout.likely_flat)
+        reduced = base64.b64decode(layout.review_png[22:])
+        self.assertEqual(struct.unpack(">II", reduced[16:24]), (768, round(768*height/width)))
+
+    def test_fraction_review_reverts_to_original_when_stack_count_differs(self):
+        original = png()
+        formula = r"\frac{2}{7}+\frac{1}{3}"
+        digits = [["2", "7"], ["1", "3"]]
+        ready = threading.Event()
+        reviewed_images = []
+
+        def reply(image, prompt, _input, **_kwargs):
+            if prompt == MULTIPLE_FORMULA_PROMPT:
+                self.assertTrue(ready.wait(2))
+                return json.dumps({"f": formula})
+            if prompt == FLAT_FRACTION_REVIEW_PROMPT:
+                reviewed_images.append(image)
+                ready.set()
+                return json.dumps({"f": formula, "fractions": digits})
+            return json.dumps({"fractions": digits})
+
+        layout = FractionInkLayout(3, False, True, "reduced view")
+        with patch("server.fraction_ink_layout", return_value=layout), patch.object(self.provider, "_formula_completion", side_effect=reply) as read:
+            self.assertEqual(self.provider.recognize_multiple_formulas(original, "calculator")["sourceFormulas"], [formula])
+            self.assertEqual(reviewed_images, ["reduced view", original])
+            self.assertEqual(read.call_count, 5)
+
+    def test_fraction_component_mask_preserves_color_and_alpha_threshold(self):
+        width, height = 8, 8
+        gray = bytearray(b"\xff\xff\xff\xff"*width*height)
+        color = bytearray(gray)
+        for y in (1, 2):
+            for x in (1, 2):
+                start = (y*width+x)*4
+                gray[start:start+4] = b"\xcc\xcc\xcc\xff"
+                color[start:start+4] = b"\x00\xff\xff\x80"
+        for y in (5, 6):
+            for x in (5, 6):
+                start = (y*width+x)*4
+                gray[start:start+4] = b"\xcd\xcd\xcd\xff"
+                color[start:start+4] = b"\x00\x00\x00\x20"
+        parts = fraction_ink_components(width, height, gray)
+        self.assertEqual(parts, fraction_ink_components(width, height, color))
+        self.assertEqual([part[:4] for part in parts], [(1, 1, 2, 2)])
 
     def test_mixed_selection_retains_the_calculation_for_each_supported_formula(self):
         token = self.login()

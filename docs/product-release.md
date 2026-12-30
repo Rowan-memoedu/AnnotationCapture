@@ -23,7 +23,9 @@
 
 构建扩展后用 `node scripts/whiteboard-live-latency.cjs --personal <samples.json>` 或 `--managed` 自愿运行付费识别。个人模式读取 `DEEPSEEK_API_KEY`，统一模式读取 `ANNOTATION_INVITE_FILE` 指向的私有邀请码文件。只使用合成笔迹和隔离账号，样本、凭据及日志保存在仓库外。测试在独立浏览器中加载打包扩展，拦截课程页面并确认未触发判题。统一模式按服务限额在试次之间留出间隔。
 
-输入为 JSON 数组，每项包含 `ink`（每笔由一串 `[x,y]` 坐标构成）、`expected`（期望公式，多条以换行分隔）、`mode`（page 或 paper）、`scope`（region 或 full）、`intent`（Recognize 或 Submit）。两条服务路径分别统计。从框选松手或全屏确认，到公式排版后下一帧，提交还须通过控件回读。每组要求全部正确且 P95 小于 1000 毫秒，保留首轮、慢请求及超时。另查网关测试中的条件、多空顺序、拒识和旧协议兼容。
+统一模式可设置 `ANNOTATION_TEST_GATEWAY=http://127.0.0.1:<候选端口>/`，仅在隔离浏览器的临时扩展副本中使用本机候选网关。真实上游识别、网关、扩展和公式呈现仍按正常流程运行，避免提前部署候选。正式发布后另行复验实际网关。
+
+输入为 JSON 数组，每项包含 `ink`（每笔由一串 `[x,y]` 坐标构成）、`expected`（期望公式，多条以换行分隔；确有无法辨认的笔迹时使用 `null`）、`mode`（page 或 paper）、`scope`（region 或 full）、`intent`（Recognize 或 Submit）。可设置 `format`（默认 latex）及 `performanceGroup`（默认 ordinary；含至少两个平面整数分式的高风险单个数值算式使用 `highRiskFraction`，并选择计算器格式）。两条服务路径按组分别统计。从框选松手或全屏确认，到公式排版或明确拒识后下一帧，提交还须通过控件回读。每组要求准确率及安全拒识全部符合预期，普通算式端到端 P95 小于 1000 毫秒，高风险多分式端到端 P95 小于 3000 毫秒。保留首轮、慢请求及超时；上游 API 响应时间不能代替端到端验收。另查网关测试中的条件、多空顺序、拒识和旧协议兼容。
 
 选择题视觉回归可使用合成笔迹 PNG 及其独立选项清单。运行 `node scripts/academy-choice-prepare-corpus.cjs <cases.json> <独立输出目录>` 按扩展实际逻辑生成适用的小笔画复核图；`cases.json` 每项指定 `file`、`options`、`labels` 与 `expected`，歧义项的 `expected` 为 `null`。在已配置授权视觉 API 的隔离环境中运行 `python scripts/academy-choice-live.py <独立输出目录>/cases.json`。此入口使用候选网关代码，对实际图像转写及本地内容等价匹配分别回读。预期值只用于结果检查，原始图像和清单均无需提交到 Git。
 

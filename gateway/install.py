@@ -54,6 +54,8 @@ def main():
     for name, expected in manifest.items():
         if hashlib.sha256((stage / name).read_bytes()).hexdigest() != expected:
             raise ValueError("Deployment file hash mismatch")
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("FFmpeg is required for isolated fraction ink verification")
     if shutil.disk_usage("/").free < 1024 ** 3:
         raise RuntimeError("At least 1 GiB server free space is required")
     app = Path("/opt/annotationcapture/app")
