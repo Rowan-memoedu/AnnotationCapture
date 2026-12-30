@@ -5,7 +5,8 @@ function statementSet(value, family, count) {
     const text=value.trim().replace(/^\$+|\$+$/g,"").replace(/^\\(?:text|mathrm)\{([^{}]*)\}$/,"$1").trim();
     if(/^(?:none|neither)(?: of (?:the above|these|the statements))?$/i.test(text)) return [];
     if(/^(?:all|all of (?:the above|these|the statements))$/i.test(text)) return Array.from({length:count},(_,i)=>i+1);
-    const list=text.replace(/^(?:statements?\s+|both\s+)/i,"").replace(/\s+only$/i,"").trim();
+    let list=text.replace(/^(?:statements?\s+|both\s+)/i,"").replace(/\s+only$/i,"").trim();
+    if(family==="roman"&&/^I(?:\s+I){1,2}$/i.test(list)) list=list.replace(/\s+/g,"");
     const tokens=list.replace(/,\s+and\b/gi," and").split(/\s*(?:,|\band\b|&)\s*/i);
     if(!tokens.length) return;
     const ids=tokens.map(token=>family==="roman"?roman.indexOf(token.toUpperCase())+1:/^[1-6]$/.test(token)?Number(token):0);
@@ -45,17 +46,21 @@ function components(pixels,width,height) {
     for(let i=0;i<size;i++) {
         if(!mask[i]) continue;
         let head=0,tail=1,x0=width,y0=height,x1=0,y1=0;
-        const points=[];
+        const columns=new Map();
         queue[0]=i;mask[i]=0;
         while(head<tail) {
-            const at=queue[head++],x=at%width,y=Math.floor(at/width);points.push([x,y]);
+            const at=queue[head++],x=at%width,y=Math.floor(at/width);
+            const column=columns.get(x);
+            if(column) {
+                column.count++;column.total+=y;column.min=Math.min(column.min,y);column.max=Math.max(column.max,y);
+            } else columns.set(x,{count:1,total:y,min:y,max:y});
             x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
             for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
                 const nx=x+dx,ny=y+dy;if(nx<0||nx>=width||ny<0||ny>=height) continue;
                 const next=ny*width+nx;if(mask[next]) {mask[next]=0;queue[tail++]=next;}
             }
         }
-        if(points.length>=4) result.push({x0,x1,y0,y1,points});
+        if(tail>=4) result.push({x0,x1,y0,y1,columns});
     }
     return result;
 }
@@ -63,9 +68,8 @@ function components(pixels,width,height) {
 function checkShape(part) {
     const w=part.x1-part.x0+1,h=part.y1-part.y0+1;
     if(w<5||h<4||w/h<.45||w/h>3.5) return false;
-    const columns=Array.from({length:w},()=>[]);
-    for(const [x,y] of part.points) columns[x-part.x0].push(y);
-    const occupied=columns.flatMap((ys,x)=>ys.length?[{x,y:ys.reduce((a,b)=>a+b,0)/ys.length,span:Math.max(...ys)-Math.min(...ys)}]:[]);
+    const occupied=[...part.columns].sort(([a],[b])=>a-b).map(([x,column])=>({x:x-part.x0,
+        y:column.total/column.count,span:column.max-column.min}));
     if(occupied.length<w*.85||occupied.filter(c=>c.span>Math.max(4,h*.38)).length>occupied.length*.3) return false;
     const edge=Math.max(1,Math.round(w*.12));
     const left=occupied.slice(0,edge).reduce((sum,c)=>sum+c.y,0)/edge;

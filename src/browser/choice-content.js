@@ -87,6 +87,15 @@ function additiveTerms(label) {
     terms.push(text.slice(start));
     return terms.length>1?terms:undefined;
 }
+function numericFrame(label) {
+    if(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+[A-Za-z]$/.test(normalize(label))) return;
+    const math=mathSource(label);
+    if(!math||relationPattern.test(math.source)) return;
+    const source=math.source.replace(/\s/g,"");
+    const literal=/(?<![\d.])[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])/g;
+    const values=[...source.matchAll(literal)].map(match=>numericKey(match[0]));
+    if(values.every(Boolean)) return {structure:source.replace(literal,"#"),values};
+}
 function collectionMembers(label) {
     const text=normalize(label).replace(/\\(?:left|right)\b/g,"");
     const bounds=text.startsWith("\\{")&&text.endsWith("\\}")?["set",2]:text.startsWith("(")&&text.endsWith(")")?["tuple",1]:text.startsWith("[")&&text.endsWith("]")?["list",1]:null;
@@ -118,8 +127,17 @@ function uniqueFeature(field,written) {
             const varying=terms[0].flatMap((_,index)=>new Set(terms.map(value=>value[index])).size>1?[index]:[]);
             if(varying.length===1) {
                 const values=terms.map(value=>numericKey(value[varying[0]]));
-                if(values.every(Boolean)) return values.flatMap((value,index)=>sameNumber(wanted,value)?[field.options[index]]:[]);
+                const common=terms[0].flatMap((term,index)=>index===varying[0]?[]:[numericFrame(term)]);
+                if(values.every(Boolean)&&common.every(frame=>frame&&!frame.values.some(value=>sameNumber(wanted,value))))
+                    return values.flatMap((value,index)=>sameNumber(wanted,value)?[field.options[index]]:[]);
             }
+        }
+        const frames=labels.map(numericFrame);
+        if(frames.every(Boolean)&&new Set(frames.map(frame=>frame.structure)).size===1) {
+            const columns=frames[0].values.map((_,index)=>frames.map(frame=>frame.values[index]));
+            const varying=columns.flatMap((column,index)=>column.some(value=>!sameNumber(value,column[0]))?[index]:[]);
+            if(varying.length===1&&columns.every((column,index)=>index===varying[0]||!column.some(value=>sameNumber(wanted,value))))
+                return frames.flatMap((frame,index)=>sameNumber(wanted,frame.values[varying[0]])?[field.options[index]]:[]);
         }
     }
     const words=tokens(written),options=labels.map(tokens);

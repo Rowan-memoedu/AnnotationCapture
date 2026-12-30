@@ -1001,16 +1001,24 @@ class GatewayTests(unittest.TestCase):
             (["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"], "g(t)=2t+6", set()),
             (["$4x+6$", "$4x+8$", "$4x+10$"], "8", {"b"}),
             (["$4x+6$", "$5x+8$", "$4x+10$"], "8", set()),
+            (["$4x+6$", "$4x+4$", "$4x+10$"], "4", set()),
+            (["$3x+2$", "$5x+2$", "$8x+2$"], "5", {"b"}),
+            (["$x^2+1$", "$x^3+1$", "$x^4+1$"], "3", {"b"}),
+            (["$45 m$", "$30 m$", "$50 m$"], "45", set()),
             (["$(2,5)$", "$(3,7)$", "$(4,9)$"], "7", {"b"}),
             (["$(2,5)$", "$(3,7)$", "$(7,9)$"], "7", {"b", "c"}),
             (["positive correlation", "negative correlation", "zero correlation"], "negative", {"b"}),
             (["positive correlation", "not positive correlation", "zero correlation"], "correlation", set()),
             (["I and II only", "II only", "III only"], "III", {"c"}),
+            (["I and II only", "II only", "III only"], "I I I", {"c"}),
             (["I and II only", "II only", "III only"], "I", set()),
         ]
         for labels, ink, expected in cases:
             with self.subTest(labels=labels, ink=ink):
                 self.assertEqual(match_choice_content(dict(zip("abc", labels)), handwritten(ink)["candidates"]), expected)
+        with patch("server.run_calculator_worker", side_effect=ValueError("Solver unavailable")):
+            labels = {"a": "$h(t)=2t+6$", "b": "$h(t)=2(t+3)$", "c": "$h(t)=3t+6$"}
+            self.assertEqual(match_choice_content(labels, handwritten("2(t+3)")["candidates"]), set())
         token = self.login()
         field = {"id": "s1", "format": "choice", "current": "", "options": ["a", "b", "c"],
                  "optionLabels": ["$h(t)=2t+6$", "$h(t)=2t+8$", "$h(t)=3t+6$"]}

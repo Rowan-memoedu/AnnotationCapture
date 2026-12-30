@@ -2869,6 +2869,8 @@ def statement_choice_set(value, family):
     if re.fullmatch(r"(?:all|all of (?:the above|these|the statements))", text, re.I):
         return "all"
     text = re.sub(r"^(?:statements?\s+|both\s+)|\s+only$", "", text, flags=re.I)
+    if family == "roman" and re.fullmatch(r"I(?:\s+I){1,2}", text, re.I):
+        text = re.sub(r"\s+", "", text)
     text = re.sub(r",\s+and\b", " and", text, flags=re.I)
     tokens = [word.upper() for word in re.split(r"\s*(?:,|\band\b|&)\s*", text, flags=re.I)]
     names = ("I", "II", "III", "IV", "V", "VI") if family == "roman" else tuple("123456")
@@ -2936,6 +2938,21 @@ def additive_choice_terms(value):
     return terms if len(terms) > 1 else None
 
 
+def numeric_choice_frame(value):
+    label = dropdown_label(value)
+    if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+[A-Za-z]", label):
+        return None
+    try:
+        source = calculator_notation(label)
+    except ValueError:
+        return None
+    if CALCULATOR_RELATION.search(source):
+        return None
+    literal = re.compile(r"(?<![\d.])[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])")
+    values = [numeric_feature(match.group()) for match in literal.finditer(source)]
+    return literal.sub("#", source), values
+
+
 def collection_choice_members(value):
     text = re.sub(r"\\(?:left|right)\b", "", dropdown_label(value))
     if text.startswith(r"\{") and text.endswith(r"\}"):
@@ -2968,8 +2985,15 @@ def unique_choice_feature(labels, entry):
             varying = [index for index, column in enumerate(zip(*terms.values())) if len(set(column)) > 1]
             if len(varying) == 1:
                 values = {key: numeric_feature(parts[varying[0]]) for key, parts in terms.items()}
-                if all(value is not None for value in values.values()):
+                common = [numeric_choice_frame(part) for index, part in enumerate(next(iter(terms.values()))) if index != varying[0]]
+                if all(value is not None for value in values.values()) and all(frame and wanted not in frame[1] for frame in common):
                     return {key for key, value in values.items() if value == wanted}
+        frames = {key: numeric_choice_frame(label) for key, label in labels.items()}
+        if all(frames.values()) and len({frame[0] for frame in frames.values()}) == 1:
+            columns = list(zip(*(frame[1] for frame in frames.values())))
+            varying = [index for index, column in enumerate(columns) if len(set(column)) > 1]
+            if len(varying) == 1 and all(wanted not in column for index, column in enumerate(columns) if index != varying[0]):
+                return {key for key, frame in frames.items() if frame[1][varying[0]] == wanted}
     words = plain_choice_tokens(entry)
     options = {key: plain_choice_tokens(label) for key, label in labels.items()}
     if not words or not all(options.values()) or len({tokens[0] for tokens in options.values()}) != 1 and len({tokens[-1] for tokens in options.values()}) != 1:
@@ -3023,7 +3047,9 @@ def match_choice_content(labels, candidates, guide=None, domain=()):
             checked = run_calculator_worker({"operation": "choice-content", "entries": written,
                                              "options": math_options, "domain": list(domain)})
         except ValueError:
-            return matches
+            # A textual equality alone cannot rule out another mathematically
+            # equivalent option when the exact algebra check did not run.
+            return set()
         if checked is not None:
             matches.update(checked)
     if math_options:

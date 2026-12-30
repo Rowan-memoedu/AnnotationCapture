@@ -152,11 +152,15 @@ test("short choice content matches shared function RHS and unique representative
         [["$h(t)=2t+6$","$h(t)=2(t+3)$","$h(t)=3t+6$"],"2(t+3)",undefined],
         [["$4x+6$","$4x+8$","$4x+10$"],"8","b"],
         [["$4x+6$","$5x+8$","$4x+10$"],"8",undefined],
+        [["$4x+6$","$4x+4$","$4x+10$"],"4",undefined],
+        [["$3x+2$","$5x+2$","$8x+2$"],"5","b"],
+        [["$x^2+1$","$x^3+1$","$x^4+1$"],"3","b"],
         [["$(2,5)$","$(3,7)$","$(4,9)$"],"7","b"],
         [["$(2,5)$","$(3,7)$","$(7,9)$"],"7",undefined],
         [["positive correlation","negative correlation","zero correlation"],"negative","b"],
         [["positive correlation","not positive correlation","zero correlation"],"correlation",undefined],
         [["I and II only","II only","III only"],"III","c"],
+        [["I and II only","II only","III only"],"I I I","c"],
         [["I and II only","II only","III only"],"I",undefined],
     ]) assert.equal(await check(labels,ink),expected,ink+" "+labels.join(" | "));
 });

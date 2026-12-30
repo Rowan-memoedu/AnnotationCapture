@@ -136,7 +136,15 @@ setQuestion(93);
                 if(state?.text?.includes(expected)) return;
                 await page.waitForTimeout(100);
             }
-            throw Error("Unexpected terminal: "+JSON.stringify({status:await inspect("section>output"),requests:await worker.evaluate(()=>self.requests),selected:await page.evaluate(()=>selected)}));
+            if(process.env.ANNOTATION_EVIDENCE) {
+                const fs=require("node:fs"),path=require("node:path");
+                const directory=process.env.ANNOTATION_EVIDENCE;
+                fs.mkdirSync(directory,{recursive:true});
+                const png=await (await canvas()).evaluate(node=>node.toDataURL());
+                fs.writeFileSync(path.join(directory,`statement-failure-${id}.png`),Buffer.from(png.split(",")[1],"base64"));
+            }
+            const rows=await page.locator(".statement").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
+            throw Error("Unexpected terminal: "+JSON.stringify({id,rows,status:await inspect("section>output"),requests:await worker.evaluate(()=>self.requests),selected:await page.evaluate(()=>selected)}));
         }
         let id=93;
         async function next(kind,duplicate=false) {
