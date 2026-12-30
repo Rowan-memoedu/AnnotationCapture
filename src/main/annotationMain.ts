@@ -1521,8 +1521,7 @@ handle("webAnswerFill", async (id) => {
 });
 handle("copyWebAnswerReading", async (archiveId, index) => {
     const readings = captureReviewReadings.get(archiveId);
-    if (!activeCapture || !readings)
-        throw Error("批注已切换，请重新识别");
+    if (!activeCapture || !readings) throw Error("批注已切换，请重新识别");
     if (
         index !== undefined &&
         (!Number.isInteger(index) || index < 0 || index >= readings.length)
