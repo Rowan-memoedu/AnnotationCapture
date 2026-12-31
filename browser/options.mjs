@@ -47,8 +47,8 @@ const labels=interfaceLabels({
     "请重新加载扩展以启用快捷键": "Reload the extension to enable keyboard shortcuts",
     "Alt+W 默认打开": "Alt+W opens by default",
     "全界面批注允许点击网页控件": "Allow page controls during full-page annotation",
-    "可操作选项、下拉框、按钮和导航。填空区域仍用于手写。": "Use answer choices, dropdowns, buttons and navigation. Answer blanks remain available for handwriting.",
-    "网页点击特化适配": "Page control adapter",
+    "开启后可点击选项、下拉框、按钮、导航和复习卡片。关闭后可用鼠标在这些位置书写。": "Click choices, dropdowns, buttons, navigation and review cards. Turn off to draw over them with the mouse.",
+    "适用网站": "Website",
     "全界面批注": "Full-page annotation",
     "侧边白板": "Side whiteboard",
     "批注快捷键 · ": "Annotation shortcut · ",
@@ -261,7 +261,7 @@ const pageClicks=elem("page-clicks");
 const pageClickSite=elem("page-click-site");
 async function refreshPageClicks() {
     const {whiteboardPageClicks,whiteboardPageClickSite}=await chrome.storage.local.get({
-        whiteboardPageClicks:false,whiteboardPageClickSite:"math-academy"
+        whiteboardPageClicks:true,whiteboardPageClickSite:"math-academy"
     });
     pageClicks.checked=whiteboardPageClicks===true;
     pageClickSite.value=whiteboardPageClickSite==="math-academy"?"math-academy":"";
@@ -269,6 +269,7 @@ async function refreshPageClicks() {
     pageClickSite.disabled=!pageClicks.checked;
 }
 pageClicks.onchange=async()=>{
+    pageClicks.disabled=pageClickSite.disabled=true;
     try {
         await chrome.storage.local.set({whiteboardPageClicks:pageClicks.checked,
             whiteboardPageClickSite:pageClickSite.value||"math-academy"});

@@ -115,6 +115,15 @@ setQuestion(93);
             const [x,y]=points[0];
             await page.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.hasAttribute("data-annotation-board"),[x,y]);
             await frame.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.id==="board",[x,y]);
+            // With MA controls enabled by default the trusted event lands on
+            // the document input surface, then crosses the editor's port.
+            await page.evaluate(()=>{
+                window.fixtureInput=null;
+                window.addEventListener("pointermove",event=>{
+                    if(event.isTrusted && event.target.hasAttribute("data-annotation-board"))
+                        window.fixtureInput=[event.clientX,event.clientY];
+                },{capture:true,once:true});
+            });
             await frame.evaluate(()=>{
                 window.fixtureAbort?.abort();
                 window.fixtureAbort=new AbortController();
@@ -125,11 +134,14 @@ setQuestion(93);
                     window.fixtureEvents.push({type:event.type,trusted:event.isTrusted,buttons:event.buttons});
                 },{once:true,signal:window.fixtureAbort.signal});
                 board.addEventListener("pointermove",event=>{
-                    if(event.isTrusted) window.fixturePointer=[event.clientX,event.clientY];
+                    window.fixturePointer=[event.clientX,event.clientY];
                 },{once:true,signal:window.fixtureAbort.signal});
             });
             await page.mouse.move(x,y);
-            await frame.waitForFunction(()=>window.fixturePointer!==null);
+            await frame.waitForFunction(([x,y])=>window.fixturePointer &&
+                Math.abs(window.fixturePointer[0]-x)<1 && Math.abs(window.fixturePointer[1]-y)<1,[x,y]);
+            assert.deepEqual(await frame.evaluate(()=>window.fixturePointer),await page.evaluate(()=>window.fixtureInput),
+                "editor coordinates must match the trusted page input");
             await page.mouse.down();
             for(const [x,y] of points.slice(1)) await page.mouse.move(x,y,{steps:6});
             await page.mouse.up();

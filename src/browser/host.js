@@ -44,7 +44,7 @@ async function mount() {
         ["whiteboardLanguage","whiteboardShortcutMode","whiteboardPageClicks","whiteboardPageClickSite"]);
     let shortcutMode=normalizeShortcutMode(whiteboardShortcutMode);
     const interaction=academy?academyInteraction(host,signal,scheduleCheck):undefined;
-    const directClicks=()=>academy && whiteboardPageClicks===true &&
+    const directClicks=()=>academy && whiteboardPageClicks!==false &&
         (whiteboardPageClickSite??"math-academy")==="math-academy";
     const english=()=>language==="en";
     const tr=value=>labels.text(value,english());
@@ -93,11 +93,11 @@ async function mount() {
     const active=()=>boards.get(mode);
     function syncInteraction() {
         const board=active();
-        const direct=directClicks() && mode==="page" && !board?.mirrorFailed;
-        for(const item of boards.values()) item.mirror(item===board && direct);
-        bottomTab.hidden=!direct;
-        if(!direct) bottomTab.setAttribute("aria-expanded","false");
-        interaction?.set(board,direct,passing);
+        const layered=academy && mode==="page" && !board?.mirrorFailed;
+        for(const item of boards.values()) item.mirror(item===board && layered);
+        bottomTab.hidden=!layered;
+        if(!layered) bottomTab.setAttribute("aria-expanded","false");
+        interaction?.set(board,layered,passing,directClicks());
     }
     function rememberMode() {
         if(academy) void rpc("academy-board-mode",{mode:directClicks()?mode??null:null}).catch(()=>{});
@@ -575,8 +575,8 @@ async function mount() {
         finally {checking=false;}
     }
     function position() {
-        interaction?.schedule();
         if(!raf && mode==="page") raf=requestAnimationFrame(()=>{raf=0;active()?.reposition();});
+        interaction?.schedule();
     }
     const handle=node("div",section);
     handle.className="handle";handle.role="separator";handle.tabIndex=0;handle.title="拖动调整白板宽度";
@@ -609,8 +609,8 @@ async function mount() {
             scheduleCheck();
         }
         views.refresh(records);
-        if(contentChanged) position();
-        else interaction?.schedule();
+        interaction?.invalidate();
+        position();
         if(contentChanged) scheduleCheck();
     });
     observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,
@@ -618,7 +618,7 @@ async function mount() {
     const resize=new ResizeObserver(position);
     resize.observe(document.body);
     window.addEventListener("scroll",position,{capture:true,passive:true,signal});
-    window.addEventListener("resize",()=>{views.show(mode);position();},{signal});
+    window.addEventListener("resize",()=>{views.show(mode);interaction?.invalidate();position();},{signal});
     document.addEventListener("fullscreenchange",()=>views.show(mode),{signal});
     document.addEventListener("visibilitychange",check,{signal});
     window.addEventListener("blur",()=>{if(passing && !permanent) pass(false,false);},{signal});

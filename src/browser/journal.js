@@ -6,11 +6,11 @@ export function inkJournal({layer, host, persist, message, missing, transform}) 
     let records=[], revision=0, scale=2, history=new Map(), last="", error;
     const nodes=new Map();
     let queue=Promise.resolve();
-    function view() {
+    function view(force=false) {
         if(!layer || !records.length) return;
         const positions=project(records,scale,nodes);
         const key=JSON.stringify(positions);
-        if(key===last) return;
+        if(!force && key===last) return;
         last=key;
         missing(positions.filter(([,pos])=>pos.hidden).length);
         transform(positions);

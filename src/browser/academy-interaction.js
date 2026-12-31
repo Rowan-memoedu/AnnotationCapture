@@ -1,5 +1,5 @@
 // The page runs its own click, mousedown and select handlers. Cut native
-// hit-test openings in the drawing iframe instead of synthesizing site events.
+// hit-test openings in the input surface instead of synthesizing site events.
 const controls=[
     "button","a[href]","select","summary","input:is([type=button],[type=submit],[type=reset],[type=radio],[type=checkbox],[type=range])",
     "label:has(input:is([type=radio],[type=checkbox]))",
@@ -13,11 +13,14 @@ const controls=[
 const writing='input:not([type=button],[type=submit],[type=reset],[type=radio],[type=checkbox],[type=range],[type=hidden]),textarea,[contenteditable]:not([contenteditable=false]),[role=textbox],.mq-editable-field,.questionWidget-codeEditor';
 
 function bounds(element,view) {
+    const rects=[...element.getClientRects()].filter(rect=>rect.bottom>view.top && rect.top<view.top+view.height &&
+        rect.right>view.left && rect.left<view.left+view.width);
+    if(!rects.length) return [];
     if(element.closest("[hidden],[inert]")) return [];
     const style=getComputedStyle(element);
     if(style.visibility!=="visible" || style.pointerEvents==="none" || Number(style.opacity)===0 ||
         element.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false) return [];
-    return [...element.getClientRects()].map(rect=>({
+    return rects.map(rect=>({
         left:Math.max(0,rect.left-view.left),top:Math.max(0,rect.top-view.top),
         right:Math.min(view.width,rect.right-view.left),bottom:Math.min(view.height,rect.bottom-view.top),
     })).filter(rect=>rect.right>rect.left && rect.bottom>rect.top);
@@ -79,10 +82,15 @@ export function pageInteractionClip(host, view, extra = [], direct = true, inter
 
 export function academyInteraction(host,signal,onControl) {
     let board,frame,active=false,passing=false,raf=0,targets=new Set(),reserved=[],pen;
+    let direct=false,dirty=true,fields=[],banners=[];
     const observed=new Set();
     const resize=new ResizeObserver(()=>schedule());
     function schedule() {
         if(active && !raf) raf=requestAnimationFrame(()=>{raf=0;refresh();});
+    }
+    function invalidate() {
+        dirty=true;
+        schedule();
     }
     function refreshTools(view=frame.getBoundingClientRect()) {
         // Retain a small visible region under the host's edge tab while the
@@ -90,33 +98,59 @@ export function academyInteraction(host,signal,onControl) {
         const tab={left:Math.max(0,view.width/2-34),right:Math.min(view.width,view.width/2+34),top:Math.max(0,view.height-18),bottom:view.height};
         frame.style.clipPath=interactionClip(view.width,view.height,[tab,...reserved],[],true);
     }
+    function discover(view) {
+        dirty=false;
+        ({targets,fields}=direct?pageInteractionTargets(host):{targets:new Set(),fields:[]});
+        // MA lessons use #header. The dashboard can have overlapping fixed
+        // bars with generated IDs, and some layouts use sticky navigation.
+        const candidates=new Set(document.querySelectorAll("#header,header,nav,[role=banner],[role=navigation]"));
+        for(const x of [.25,.5,.9]) for(const y of [1,16,48])
+            for(const node of document.elementsFromPoint(view.width*x,y)) candidates.add(node);
+        banners=[...candidates].filter(node=>node!==host && !host.contains(node) &&
+            ["fixed","sticky"].includes(getComputedStyle(node).position));
+        const next=new Set([...targets,...fields,...banners]);
+        for(const element of observed) if(!next.has(element)) {resize.unobserve(element);observed.delete(element);}
+        for(const element of next) if(!observed.has(element)) {resize.observe(element);observed.add(element);}
+    }
     function refresh() {
         if(!active || !frame || !frame.isConnected) return;
         const view=frame.getBoundingClientRect();
         if(!view.width || !view.height) return;
-        const interactive=pageInteractionTargets(host);
-        const {fields}=interactive;
-        targets=interactive.targets;
-        const next=new Set([...targets,...fields]);
-        for(const element of observed) if(!next.has(element)) {resize.unobserve(element);observed.delete(element);}
-        for(const element of next) if(!observed.has(element)) {resize.observe(element);observed.add(element);}
+        if(dirty) discover(view);
+        const covers=[];
+        for(const banner of banners) {
+            const box=banner.getBoundingClientRect();
+            if(box.bottom<=view.top || box.width<view.width/2 || box.height>view.height/3 ||
+                box.top>view.top+view.height/4) continue;
+            const style=getComputedStyle(banner);
+            if(style.visibility!=="visible" || Number(style.opacity)===0 ||
+                (style.position==="sticky" && box.top>view.top+(parseFloat(style.top)||0)+1)) continue;
+            covers.push({left:Math.max(0,box.left-view.left),top:Math.max(0,box.top-view.top),
+                right:Math.min(view.width,box.right-view.left),bottom:Math.min(view.height,box.bottom-view.top)});
+        }
+        // Only the ink goes behind navigation. The edge tabs and trays stay
+        // fixed and clickable; controls in the scrolling content never mask ink.
         // The document-local surface captures gestures across native control
         // openings. The iframe receives input only at its own toolbar.
-        board.surface.style.clipPath=interactionClip(view.width,view.height,
+        const hit=interactionClip(view.width,view.height,
             [...targets].flatMap(element=>bounds(element,view)),
             fields.flatMap(element=>bounds(element,view)));
+        board.layer.style.clipPath=interactionClip(view.width,view.height,covers,[]);
+        board.surface.style.clipPath=hit;
         refreshTools(view);
     }
-    function set(next,enabled,pass=false) {
+    function set(next,enabled,pass=false,clicks=true) {
         if(frame && (!enabled || board!==next)) {
             frame.style.removeProperty("clip-path");
             if(board===next) frame.style.pointerEvents=pass?"none":"auto";
             board.surface.hidden=true;
+            board.layer.style.removeProperty("clip-path");
             if(pen!==undefined) board.remotePointer({type:"pointercancel",pointerId:pen});
             pen=undefined;
         }
         if(board!==next) reserved=next?.toolBounds||[];
         board=next;frame=next?.iframe;active=enabled && !!frame;passing=pass;
+        direct=clicks;dirty=true;
         if(active) {
             if(passing && pen!==undefined) {
                 board.remotePointer({type:"pointercancel",pointerId:pen});
@@ -128,7 +162,7 @@ export function academyInteraction(host,signal,onControl) {
         }
         else {
             cancelAnimationFrame(raf);raf=0;
-            resize.disconnect();observed.clear();targets.clear();
+            resize.disconnect();observed.clear();targets.clear();fields=[];banners=[];
         }
     }
     function tools(next,rects) {
@@ -167,8 +201,8 @@ export function academyInteraction(host,signal,onControl) {
     }
     for(const type of ["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture","mousedown","click","selectstart"])
         document.addEventListener(type,guard,{capture:true,signal});
-    for(const type of ["scroll","resize","transitionend","animationend","pointerup"])
-        window.addEventListener(type,schedule,{capture:true,passive:true,signal});
+    for(const type of ["transitionend","animationend","pointerup"])
+        window.addEventListener(type,invalidate,{capture:true,passive:true,signal});
     signal.addEventListener("abort",()=>set(undefined,false),{once:true});
-    return {set,schedule,tools};
+    return {set,schedule,tools,invalidate};
 }
