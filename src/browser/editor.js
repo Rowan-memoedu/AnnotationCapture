@@ -1,5 +1,6 @@
 import {wheel} from "./anchors";
 import {inkJournal} from "./journal";
+import {inkMotion} from "./ink-motion";
 export const rpc=async (action,message={})=>{
     const reply=await chrome.runtime.sendMessage({scope:"whiteboard",action,...message});
     if(!reply || reply.error) throw Error(reply?.error || "白板连接中断，请先导出原稿再刷新");
@@ -7,6 +8,9 @@ export const rpc=async (action,message={})=>{
 };
 export function createEditor(mode,container,host,events) {
     const iframe = document.createElement("iframe");
+    const layer=document.createElement("div");
+    layer.className="inkLayer";
+    layer.setAttribute("aria-hidden","true");
     const mirror = document.createElement("canvas");
     mirror.className="inkMirror";
     mirror.hidden=true;
@@ -20,8 +24,32 @@ export function createEditor(mode,container,host,events) {
     const ticket=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
     const channel=new MessageChannel();
     const port=channel.port1;
-    let captured;
+    const motion=inkMotion(port,mirror);
+    layer.append(mirror,motion.canvas);
+    let inkScale=2,inkView=0,deferredView,settle,viewWidth,viewHeight;
+    function flushView() {
+        if(!deferredView) return;
+        clearTimeout(settle);
+        const value=deferredView;
+        deferredView=undefined;
+        call("viewport",value).catch(error=>events.message(error.message));
+    }
+    function transform(view) {
+        inkView++;
+        deferredView=view;
+        if(mirroring && captured===undefined && !forwarding && !selected &&
+            motion.paint(journal.objects(),view,inkScale,layer.clientWidth,layer.clientHeight)) {
+            // Coalesce expensive editor reprojections. Flush synchronously
+            // before any input or snapshot, in order on the same port.
+            clearTimeout(settle);
+            settle=setTimeout(flushView,64);
+        } else flushView();
+    }
+    let captured,forwarding=false;
     function sendPointer(event) {
+        if(event.type==="pointerdown") forwarding=true;
+        if(event.type==="pointerup" || event.type==="pointercancel") forwarding=false;
+        if(event.type==="pointerdown" || event.buttons) flushView();
         const view=iframe.getBoundingClientRect();
         const pack=sample=>({type:event.type,pointerId:event.pointerId,pointerType:event.pointerType,
             clientX:sample.clientX-view.left,clientY:sample.clientY-view.top,button:event.button,
@@ -44,7 +72,7 @@ export function createEditor(mode,container,host,events) {
     for(const type of ["pointerup","pointercancel","lostpointercapture"]) surface.addEventListener(type,event=>{
         if(event.pointerId!==captured) return;
         captured=undefined;
-        if(type==="lostpointercapture") port.postMessage({remotePointer:{type:"pointercancel",pointerId:event.pointerId}});
+        if(type==="lostpointercapture") editor.remotePointer({type:"pointercancel",pointerId:event.pointerId});
         else sendPointer(event);
     });
     surface.addEventListener("dblclick",sendPointer);
@@ -67,6 +95,7 @@ export function createEditor(mode,container,host,events) {
     };
     let timeout=setTimeout(expired,60000);
     const call=(command,value)=>new Promise((resolve,reject)=>{
+        if(command!=="viewport") flushView();
         const op=++id;
         const timer=setTimeout(()=>{pending.delete(op);reject(Error("编辑器超时，请先保留当前页面"));},10000);
         pending.set(op,data=>{
@@ -74,27 +103,38 @@ export function createEditor(mode,container,host,events) {
             if(data.failed) reject(Error("未能读取白板或原稿版本不受支持"));
             else resolve(data.result);
         });
-        port.postMessage({id:op,command,value});
+        port.postMessage({id:op,command,value,inkView});
     });
     const journal=inkJournal({layer:mode==="page",host,message:events.message,missing:events.missing,
         persist:patch=>rpc("save",{page,mode,patch}),
-        transform:view=>call("viewport",view).catch(error=>events.message(error.message))});
-    function reposition() { if(active && !iframe.hidden) journal.view(); }
+        transform});
+    function reposition() {
+        if(!active || iframe.hidden || mode!=="page") return;
+        const width=layer.clientWidth,height=layer.clientHeight;
+        const resized=width!==viewWidth || height!==viewHeight;
+        viewWidth=width;viewHeight=height;
+        journal.view(mirroring && resized);
+    }
     port.onmessage=({data})=>{
         if(data.ready) {clearTimeout(timeout);ready();}
         if(data.id && pending.has(data.id)) {
             pending.get(data.id)(data);
             pending.delete(data.id);
         }
-        if(data.change && page) journal.change(data.change);
-        if(data.inkScale) journal.scale(data.inkScale);
+        if(data.change && page) {
+            journal.change(data.change);
+            if(mirroring) motion.prepare(journal.objects());
+        }
+        if(data.inkScale) {inkScale=data.inkScale;journal.scale(inkScale);}
+        if(data.asset) motion.receive(data.inkAsset,data.asset);
         if(data.preferences) events.preferences(data.preferences);
         if(typeof data.topEdge==="boolean" && !iframe.hidden) events.topEdge(data.topEdge,data.inCanvas===true);
         if(data.inkBitmap) {
-            if(mirroring && !iframe.hidden) {
+            if(mirroring && !iframe.hidden && (motion.canvas.hidden || data.inkView===inkView)) {
                 if(mirror.width!==data.inkBitmap.width) mirror.width=data.inkBitmap.width;
                 if(mirror.height!==data.inkBitmap.height) mirror.height=data.inkBitmap.height;
                 display.transferFromImageBitmap(data.inkBitmap);
+                motion.canvas.hidden=true;
                 mirror.hidden=false;
             } else data.inkBitmap.close();
             port.postMessage({inkBitmapReceived:true});
@@ -135,23 +175,31 @@ export function createEditor(mode,container,host,events) {
     // A network load event alone cannot establish that the editor is ready.
     window.addEventListener("message",offer);
     iframe.src=chrome.runtime.getURL("whiteboard.html")+"?lang="+events.language()+"#"+ticket;
-    container.append(mirror,surface,iframe);
+    container.append(layer,surface,iframe);
     const editor={
-        iframe,surface,call,mode,reposition,
+        iframe,surface,layer,call,mode,reposition,
         get toolBounds(){return toolBounds;},
         get mirrorFailed(){return mirrorFailed;},
         mirror(value) {
             if(mirroring===value) return;
             if(!value && captured!==undefined) {
-                port.postMessage({remotePointer:{type:"pointercancel",pointerId:captured}});
+                editor.remotePointer({type:"pointercancel",pointerId:captured});
                 if(surface.hasPointerCapture(captured)) surface.releasePointerCapture(captured);
                 captured=undefined;
             }
             mirroring=value;
-            if(!value) mirror.hidden=true;
+            if(!value) {
+                flushView();
+                motion.canvas.hidden=mirror.hidden=true;
+                motion.canvas.width=motion.canvas.height=1;
+            }
             port.postMessage({mirrorInk:value});
+            motion.prepare(value?journal.objects():[]);
         },
-        remotePointer(event){port.postMessage({remotePointer:event});},
+        remotePointer(event){
+            if(event.type==="pointercancel") forwarding=false;
+            port.postMessage({remotePointer:event});
+        },
         forwardPointer:sendPointer,
         edgePointer(value){port.postMessage({edgePointer:value});},
         get page(){return page;},
@@ -162,7 +210,9 @@ export function createEditor(mode,container,host,events) {
             await call("lock",true);
             await journal.flush();
             const draft=await rpc("load",{page:key,mode});
+            motion.prepare([]);
             await call("restore",journal.scene(draft));
+            if(mirroring) motion.prepare(journal.objects());
             page=key;
             await call("preferences",prefs||{});
             await call("lock",false);
@@ -175,14 +225,14 @@ export function createEditor(mode,container,host,events) {
         },
         show(visible,pass,focus=true) {
             iframe.hidden=!visible;
-            if(!visible) {mirror.hidden=true;surface.hidden=true;}
+            if(!visible) {motion.canvas.hidden=mirror.hidden=true;surface.hidden=true;}
             iframe.style.visibility=visible?"visible":"hidden";
             iframe.style.pointerEvents=pass?"none":"auto";
             if(visible) {reposition();if(!pass && focus) iframe.focus({preventScroll:true});}
         },
         export(){return {version:1,mode,objects:journal.objects()};},
         relocate:journal.relocate,
-        dispose(){clearTimeout(timeout);window.removeEventListener("message",offer);port.close();iframe.remove();mirror.remove();surface.remove();},
+        dispose(){clearTimeout(timeout);clearTimeout(settle);motion.prepare([]);window.removeEventListener("message",offer);port.close();iframe.remove();layer.remove();surface.remove();},
     };
     return editor;
 }

@@ -9,7 +9,7 @@ import {
     type Position,
     polylineMatchesLasso,
 } from "./lassoGeometry";
-import { type PressurePoint, pressurePreviewPath } from "./pressureGeometry";
+import type { PressurePoint } from "./pressureGeometry";
 import { readScribble, scribbleTargets } from "./scribbleErase";
 import {
     bindCanvasClipboard,
@@ -18,47 +18,25 @@ import {
     screenshot,
     trackPastePointer,
 } from "./selectionShortcut";
-import {
-    arrowPoints,
-    bindToolHover,
-    diamondPoints,
-    shapeTitles,
-} from "./shapeTools";
+import { bindToolHover, shapeTitles } from "./shapeTools";
 import { toolIcon } from "./toolIcons";
 import { toolStrip } from "./toolStrip";
 import "./whiteboardEditor.css";
 
-type Stroke = {
-    kind: "pen" | keyof typeof shapeTitles;
-    color: string;
-    width: number;
-    points: PressurePoint[];
-    pressure?: true;
-    sensitivity?: number;
-    fill?: string;
-    shadow?: number;
-};
-type Label = {
-    kind: "text";
-    color: string;
-    x: number;
-    y: number;
-    text: string;
-    fontSize?: number;
-    formula?: Formula;
-};
-type Formula = { svg: string; width: number; height: number };
+import {
+    type Formula,
+    formulaImages,
+    formulaScale,
+    type Item,
+    images,
+    type Label,
+    paintItem,
+    type Raster,
+    type Stroke,
+    strokeSamples,
+} from "./whiteboardPaint";
+
 type Resize = { anchor: Position; handle: Position; factor: number };
-type Raster = { data: string };
-type Picture = Position & {
-    kind: "image";
-    color: string;
-    width: number;
-    height: number;
-    raster: Raster;
-};
-const images = new WeakMap<Raster, HTMLImageElement | HTMLCanvasElement>();
-type Item = Stroke | Label | Picture;
 type Tool = Stroke["kind"] | "lasso" | "erase";
 
 const board = document.querySelector<HTMLCanvasElement>("#board")!;
@@ -89,7 +67,11 @@ let lassoRule: "intersect" | "contain" = "intersect";
 let preview: { content: Item[]; bounds: Bounds; at: Position } | undefined;
 // Keep original points immutable while the host scrolls or reflows. Undo entries
 // share the same original objects and are projected onto the current viewport.
-type Offset = Position & { scale: number; hidden?: boolean };
+type Offset = Position & {
+    scale: number;
+    hidden?: boolean;
+    clip?: Position & { width: number; height: number };
+};
 const originals = new WeakMap<Item, { key: string; source: Item }>();
 let offsets = new Map<string, Offset>();
 let pendingViewport: Map<string, Offset> | undefined;
@@ -171,6 +153,9 @@ let movement: Position | undefined;
 let resizing: Resize | undefined;
 let frame = 0;
 let mirrorInk = false;
+let inkView = 0;
+let paintedView = 0;
+let pendingView = 0;
 let bitmapPending = false;
 let bitmapDirty = false;
 let bottomEdge: ReturnType<typeof edgeTray> | undefined;
@@ -183,11 +168,15 @@ function publishInk() {
     }
     bitmapPending = true;
     bitmapDirty = false;
+    const view = paintedView;
     void createImageBitmap(board)
         .then((bitmap) => {
             if (mirrorInk && selectionPort) {
                 try {
-                    selectionPort.postMessage({ inkBitmap: bitmap }, [bitmap]);
+                    selectionPort.postMessage(
+                        { inkBitmap: bitmap, inkView: view },
+                        [bitmap],
+                    );
                 } catch (error) {
                     bitmap.close();
                     throw error;
@@ -472,23 +461,6 @@ function remove(indices: Set<number>) {
     if (indices.size) update(items.filter((_, index) => !indices.has(index)));
 }
 
-function itemPath(item: Stroke) {
-    if (item.pressure)
-        return pressurePreviewPath({
-            version: 1,
-            points: item.points,
-            width: item.width,
-            sensitivity: item.sensitivity ?? 50,
-        });
-    const path = new Path2D();
-    const [first] = item.points;
-    const points = samples(item);
-    path.moveTo(points[0].x, points[0].y);
-    if (points.length === 1) path.lineTo(first[0] + 0.01, first[1]);
-    for (const point of points.slice(1)) path.lineTo(point.x, point.y);
-    return path;
-}
-
 function hitInk(item: Stroke) {
     let left = Infinity;
     let top = Infinity;
@@ -511,9 +483,6 @@ function hitInk(item: Stroke) {
         draw: (surface: CanvasRenderingContext2D) => draw(item, false, surface),
     };
 }
-
-const formulaImages = new WeakMap<Formula, HTMLImageElement>();
-const formulaScale = (item: Label) => (item.fontSize ?? 25) / 25;
 
 async function loadFormula(formula: Formula, color: string) {
     if (formulaImages.has(formula)) return;
@@ -542,66 +511,12 @@ async function loadFormula(formula: Formula, color: string) {
     }
 }
 
-const committedPaths = new WeakMap<Stroke, Path2D>();
 function draw(item: Item, highlighted = false, surface = context) {
-    surface.fillStyle = surface.strokeStyle = highlighted
-        ? "#2e67cf"
-        : item.color;
-    if (item.kind === "image") {
-        surface.drawImage(
-            images.get(item.raster)!,
-            item.x,
-            item.y,
-            item.width,
-            item.height,
-        );
-    } else if (item.kind === "text") {
-        if (item.formula) {
-            const image = formulaImages.get(item.formula);
-            if (image) {
-                const scale = formulaScale(item);
-                const height = item.formula.height * scale;
-                surface.drawImage(
-                    image,
-                    item.x,
-                    item.y - height,
-                    item.formula.width * scale,
-                    height,
-                );
-                return;
-            }
-        }
-        surface.font = `${item.fontSize ?? 25}px Cambria Math, serif`;
-        surface.fillText(
-            item.text,
-            item.x,
-            item.y,
-            sceneSize.width - Math.max(item.x, 20),
-        );
-    } else {
-        surface.lineWidth = item.width;
-        surface.lineCap = surface.lineJoin = "round";
-        let path = committedPaths.get(item);
-        if (!path) {
-            path = itemPath(item);
-            if (item !== stroke) committedPaths.set(item, path);
-        }
-        surface.save();
-        if (item.shadow) {
-            surface.shadowColor = item.color;
-            surface.shadowBlur = item.shadow;
-        }
-        if (item.fill && !item.pressure) {
-            surface.fillStyle = item.fill;
-            surface.fill(path);
-        }
-        if (item.pressure) surface.fill(path);
-        else surface.stroke(path);
-        surface.restore();
-    }
+    paintItem(surface, item, sceneSize.width, highlighted, stroke);
 }
 
 function paint(guides = true, transparent = false) {
+    paintedView = inkView;
     if (overlay)
         context.setTransform(
             board.width / sceneSize.width,
@@ -631,6 +546,12 @@ function paint(guides = true, transparent = false) {
         }
         const active = guides && selected.has(index);
         context.save();
+        const clip = overlay && watch && offsets.get(original(item).key)?.clip;
+        if (clip) {
+            context.beginPath();
+            context.rect(clip.x, clip.y, clip.width, clip.height);
+            context.clip();
+        }
         if (active && movement) context.translate(movement.x, movement.y);
         draw(active && resizing ? scaled(item, resizing) : item, active);
         context.restore();
@@ -766,53 +687,7 @@ function samples(item: Item): Position[] {
                 y: item.y + (item.fontSize ?? 25) / 5,
             },
         ];
-    const [x, y] = item.points[0];
-    const [right, bottom] = item.points.at(-1) ?? item.points[0];
-    if (item.kind === "rect") {
-        return [
-            { x, y },
-            { x: right, y },
-            { x: right, y: bottom },
-            { x, y: bottom },
-            { x, y },
-        ];
-    }
-    if (item.kind === "ellipse" || item.kind === "circle") {
-        const size = Math.max(Math.abs(right - x), Math.abs(bottom - y));
-        const rx = (item.kind === "circle" ? size : Math.abs(right - x)) / 2;
-        const ry = (item.kind === "circle" ? size : Math.abs(bottom - y)) / 2;
-        const cx = Math.min(x, right) + rx,
-            cy = Math.min(y, bottom) + ry;
-        return Array.from({ length: 65 }, (_, index) => {
-            const angle = (index * Math.PI) / 32;
-            return {
-                x: cx + rx * Math.cos(angle),
-                y: cy + ry * Math.sin(angle),
-            };
-        });
-    }
-    if (item.kind === "diamond") {
-        const points = diamondPoints(
-            Math.min(x, right),
-            Math.min(y, bottom),
-            Math.abs(x - right),
-            Math.abs(y - bottom),
-        );
-        return [...points, points[0]];
-    }
-    if (item.kind === "arrow") {
-        const start = { x, y },
-            end = { x: right, y: bottom };
-        return [
-            start,
-            end,
-            ...arrowPoints(start, end, item.width * 6, item.width * 5),
-        ];
-    }
-    const points = item.points.map(([px, py]) => ({ x: px, y: py }));
-    return item.kind === "polygon" && points.length > 2
-        ? [...points, points[0]]
-        : points;
+    return strokeSamples(item);
 }
 
 const selectionGeometry = new WeakMap<
@@ -1144,6 +1019,7 @@ function end(commit: boolean, duration?: number) {
     resizing = undefined;
     polygon = [];
     if (pendingViewport) {
+        inkView = pendingView;
         applyViewport(pendingViewport);
         pendingViewport = undefined;
     }
@@ -2109,6 +1985,33 @@ function connect(event: MessageEvent) {
             if (bitmapDirty) publishInk();
             return;
         }
+        if (
+            data.inkAsset &&
+            mirrorInk &&
+            location.protocol === "chrome-extension:"
+        ) {
+            // Only transfer decoded pixels. The host should never have to
+            // load a learner's pasted image or formula SVG in the page.
+            const item = items.find(
+                (item) => original(item).key === data.inkAsset,
+            );
+            const image =
+                item?.kind === "image"
+                    ? images.get(item.raster)
+                    : item?.kind === "text" && item.formula
+                      ? formulaImages.get(item.formula)
+                      : undefined;
+            if (image) {
+                const asset = await createImageBitmap(image).catch(
+                    () => undefined,
+                );
+                if (asset)
+                    port.postMessage({ inkAsset: data.inkAsset, asset }, [
+                        asset,
+                    ]);
+            }
+            return;
+        }
         if (typeof data.edgePointer === "boolean") {
             bottomEdge?.near(data.edgePointer, true);
             return;
@@ -2156,8 +2059,11 @@ function connect(event: MessageEvent) {
                 // A scroll or the previous stroke's anchor can arrive while
                 // drawing. Reproject once after the gesture, never end it here.
                 const next = new Map<string, Offset>(value);
-                if (pointer !== undefined) pendingViewport = next;
-                else {
+                if (pointer !== undefined) {
+                    pendingViewport = next;
+                    pendingView = data.inkView;
+                } else {
+                    inkView = data.inkView;
                     applyViewport(next);
                     render();
                 }

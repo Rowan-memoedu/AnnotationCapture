@@ -6,7 +6,7 @@ const lesson=origin+"/tasks/1/topics/2/lesson";
 const review=origin+"/tasks/1/topics/2/review";
 const common=`<!doctype html><style>
     body{margin:0;font:18px sans-serif}main{margin:100px 120px;min-height:1300px}
-    header{position:fixed;top:0;width:100%;height:42px;background:white}
+    header{position:fixed;top:0;width:100%;height:42px;background:white;z-index:10}
     .control,button,select,input{display:inline-block;min-width:72px;min-height:38px;margin:8px}
     .control{cursor:pointer;border:1px solid #888;text-align:center}
     .selectList{display:inline-block;position:relative}
@@ -15,6 +15,8 @@ const common=`<!doctype html><style>
     .selectListOptions div{cursor:pointer;padding:12px 30px}
     #statement{width:400px}#blank{width:160px;height:70px}
     #reviewCard{position:absolute;top:640px;left:120px;width:860px;height:120px;background:#e4e9ef;cursor:pointer}
+    #lessonPane{position:absolute;top:300px;left:720px;width:300px;height:140px;overflow:auto}
+    #lessonPane p{height:480px;margin:0}
 </style><header><div id="progressBarNextButton" class="control">Next</div>
 <a id="navigate" href="${review}">Review Topic</a></header>`;
 const choicePage=common+`<main id="step-choice">
@@ -27,7 +29,8 @@ const choicePage=common+`<main id="step-choice">
     <select id="native"><option>One</option><option>Two</option></select>
     <select id="nativeList" size="2"><option>One</option><option id="nativeTwo">Two</option></select>
     <div class="questionWidget-submitButton control" id="submit">Submit</div>
-    <input id="blank"><div id="reviewCard"><span>Review card and formula content</span></div><div style="height:760px"></div><button id="below">Below</button>
+    <input id="blank"><div id="reviewCard"><span>Review card and formula content</span></div>
+    <div id="lessonPane"><p>Scrollable lesson content.</p></div><div style="height:760px"></div><button id="below">Below</button>
 </main><script>
     window.events=[];
     const record=(id,event)=>events.push([id,event.isTrusted]);
@@ -86,10 +89,8 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
             };
         });
         const setting=options.locator("#page-clicks"),adapter=options.locator("#page-click-site");
-        assert.equal(await setting.isChecked(),false);
-        assert.equal(await adapter.isDisabled(),true);
-        await setting.check();
         await options.waitForFunction(()=>!document.getElementById("page-click-site").disabled);
+        assert.equal(await setting.isChecked(),true);
         assert.equal(await adapter.inputValue(),"math-academy");
         assert.equal(await adapter.isDisabled(),false);
         const page=browser.pages()[0];
@@ -220,6 +221,68 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         await cdp.detach();
         assert.ok(await visibleRed(card[0],penY),"a pen stroke can start inside the native card");
         assert.deepEqual(await page.evaluate(()=>events),[],"pen ink does not activate the card");
+        // Sample at the first paint opportunity of each scroll event, without
+        // waiting for the editor or a screenshot round trip. Use a vertical
+        // strip through the card stroke, away from the pen stroke below it.
+        async function followCard() {
+            return worker.evaluate(async({url,x,y})=>{
+                const [tab]=await chrome.tabs.query({url});
+                const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},args:[x,y],func:async(x,y)=>{
+                    const root=chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-annotation-board]"));
+                    const strip=document.createElement("canvas");
+                    strip.width=1;strip.height=innerHeight;
+                    const ctx=strip.getContext("2d",{willReadFrequently:true});
+                    const misses=[],errors=[],intervals=[];
+                    let last;
+                    for(let n=1;n<=40;n++) {
+                        const next=new Promise(resolve=>window.addEventListener("scroll",()=>requestAnimationFrame(resolve),{once:true}));
+                        scrollTo(0,(n<=20?n:40-n)*14);
+                        const now=await next;
+                        if(last) intervals.push(now-last);
+                        last=now;
+                        const canvas=[...root.querySelectorAll("canvas")].find(node=>node.getClientRects().length);
+                        if(!canvas) {misses.push(n);continue;}
+                        const box=canvas.getBoundingClientRect();
+                        ctx.clearRect(0,0,1,strip.height);
+                        ctx.drawImage(canvas,box.x-x,box.y,box.width,box.height);
+                        const bytes=ctx.getImageData(0,0,1,strip.height).data;
+                        const rows=[];
+                        for(let i=0;i<bytes.length;i+=4)
+                            if(bytes[i]>bytes[i+1]+50 && bytes[i+3]>55) rows.push(i/4+.5);
+                        if(!rows.length) {misses.push(n);continue;}
+                        const expected=y-scrollY;
+                        errors.push(Math.min(...rows.map(row=>Math.abs(row-expected))));
+                    }
+                    const p95=values=>values.sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
+                    return {frames:errors.length,missing:misses.length,aligned:errors.filter(n=>n<=2).length,
+                        p95ErrorPx:p95(errors),maxErrorPx:Math.max(...errors),p95IntervalMs:p95(intervals)};
+                }});
+                return result;
+            },{url:page.url(),x:card[0]-140,y:card[1]});
+        }
+        const motion=await followCard();
+        console.log("MA card scroll",JSON.stringify(motion));
+        assert.equal(motion.aligned,40,"ink follows both directions within two CSS pixels on the first frame");
+        await page.evaluate(y=>scrollTo(0,y-56),card[1]);
+        assert.ok(await visibleRed(card[0]-140,56),"ink is visible below the navigation");
+        await page.evaluate(()=>document.querySelector("header").style.height="76px");
+        await page.waitForTimeout(180);
+        assert.equal(await visibleRed(card[0]-140,56),false,"body ink passes behind the resized fixed navigation");
+        await page.evaluate(()=>{document.querySelector("header").style.height="";scrollTo(0,0);});
+        assert.ok(await visibleRed(...card),"scrolling back restores the complete stroke");
+        await draw(760,400,90,0);
+        await page.evaluate(()=>document.querySelector("#lessonPane").scrollTop=60);
+        assert.ok(await visibleRed(800,340),"ink follows a nested scrollport");
+        assert.ok(await visibleRed(...card),"outer ink stays put when only the lesson pane moves");
+        await page.evaluate(()=>document.querySelector("#lessonPane").scrollTop=125);
+        await page.waitForTimeout(180);
+        assert.equal(await visibleRed(800,275),false,"ink cannot escape the lesson pane");
+        await page.evaluate(()=>document.querySelector("#lessonPane").style.top="340px");
+        await page.evaluate(()=>document.querySelector("#lessonPane").scrollTop=0);
+        assert.ok(await visibleRed(800,440),"ink follows its pane after layout changes");
+        await page.setViewportSize({width:1040,height:740});
+        assert.ok(await visibleRed(800,440),"resizing the window preserves the anchor");
+        await page.setViewportSize({width:1100,height:760});
         const frame=await (await (await canvas()).elementHandle()).ownerFrame();
         const bottomTray=frame.locator('#tools');
         const tabBox=await visible('.inkEdgeTab[data-edge="bottom"]');
@@ -358,8 +421,18 @@ const fillPage=common+`<main><div id="step-current"><div id="question">Write the
         await open("page");
         await setting.uncheck();
         await page.bringToFront();
-        await hit("#a",false);
-        assert.equal((await visible("iframe.page")).clip,"");
+        const blocked=await hit("#a",false);
+        const disabledEvents=await page.evaluate(()=>events.length);
+        await draw(blocked[0]-18,blocked[1]+8,36,0);
+        assert.ok(await visibleRed(blocked[0],blocked[1]+8),"mouse can write on choices when clicks are off");
+        assert.equal(await page.evaluate(()=>events.length),disabledEvents);
+        const withoutClicks=await followCard();
+        console.log("MA card scroll with clicks off",JSON.stringify(withoutClicks));
+        assert.equal(withoutClicks.aligned,40,"the same scroll path works with clicks disabled");
+        await options.reload();
+        await options.waitForFunction(()=>!document.getElementById("page-clicks").disabled);
+        assert.equal(await setting.isChecked(),false,"explicit opt-out survives reopening settings");
+        assert.equal(await adapter.isDisabled(),true);
         await setting.check();
         await page.bringToFront();
         await hit("#a",true);
