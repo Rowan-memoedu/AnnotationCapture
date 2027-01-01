@@ -1,8 +1,12 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+
 // PageInk's text-anchor approach with a strict uniqueness check. Never assume
 // that a perfect text score identifies a single occurrence (e.g. answer rows).
 const candidates="p,li,h1,h2,h3,h4,h5,h6,pre,td,blockquote,figure,img,[data-question-id],[id^='step-'],[id^='question-'],.questionWidget";
 const normalized=node=>(node.tagName==="IMG"?node.currentSrc:node.textContent||"").replace(/\s+/gu," ").trim().slice(0,500);
 const academy=()=>/^(?:www\.)?mathacademy\.com$/.test(location.hostname);
+const digest=value=>bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(value))));
 // A saved dropdown answer can differ on return. Keep the surrounding
 // question text as a second, strict check for the same unique MA element.
 function staticQuote(node) {
@@ -36,7 +40,10 @@ function geometry(node) {
     return {x:rect.x,y:rect.y,zoom:zoom || 1};
 }
 function anchorOf(node) {
-    return {tag:node.tagName,id:node.id,quote:normalized(node),staticQuote:staticQuote(node),...geometry(node)};
+    const quote=normalized(node), fixed=staticQuote(node);
+    if(academy()) return {tag:node.tagName,idHash:node.id?digest(node.id):undefined,
+        quoteHash:digest(quote),staticQuoteHash:fixed?digest(fixed):undefined,...geometry(node)};
+    return {tag:node.tagName,id:node.id,quote,staticQuote:fixed,...geometry(node)};
 }
 export function locate(bounds,scale,host) {
     const hit=under((bounds.left+bounds.right)/(2*scale),(bounds.top+bounds.bottom)/(2*scale),host);
@@ -53,12 +60,27 @@ export function locate(bounds,scale,host) {
 // unique question element remains valid even for older, pre-fill quotes.
 function sameBlock(node,anchor,quote=normalized(node)) {
     if(node.tagName!==anchor.tag) return false;
+    if(anchor.quoteHash) {
+        if(digest(quote)===anchor.quoteHash) return true;
+        if(!anchor.idHash || !node.id || digest(node.id)!==anchor.idHash || !academy()) return false;
+        const fixed=staticQuote(node);
+        return (/^step-q\d+$/.test(node.id) || (anchor.staticQuoteHash && fixed && digest(fixed)===anchor.staticQuoteHash)) &&
+            document.querySelectorAll("#"+CSS.escape(node.id)).length===1;
+    }
     if(quote===anchor.quote) return true;
     return node.id===anchor.id && academy() &&
         (/^step-q\d+$/.test(node.id) || (anchor.staticQuote && staticQuote(node)===anchor.staticQuote)) &&
         document.querySelectorAll("#"+CSS.escape(node.id)).length===1;
 }
 function resolve(anchor) {
+    if(anchor.quoteHash) {
+        if(!/^[A-Z][A-Z0-9-]*$/.test(anchor.tag)) return;
+        const elements=Array.from(document.getElementsByTagName(anchor.tag));
+        const direct=anchor.idHash && elements.find(node=>node.id && digest(node.id)===anchor.idHash);
+        if(direct && sameBlock(direct,anchor)) return direct;
+        const matches=elements.filter(node=>node.getClientRects().length && digest(normalized(node))===anchor.quoteHash);
+        return matches.length===1?matches[0]:undefined;
+    }
     const direct=anchor.id && document.getElementById(anchor.id);
     if(direct && sameBlock(direct,anchor)) return direct;
     if (!anchor.quote || !/^[A-Z][A-Z0-9-]*$/.test(anchor.tag)) return;
@@ -87,7 +109,7 @@ export function project(objects,scale,cache) {
     function matches(node,wanted) {
         const {quote,checks}=measure(node);
         if(node.tagName===wanted.tag && quote===wanted.quote) return true;
-        const key=JSON.stringify([wanted.id,wanted.tag,wanted.staticQuote]);
+        const key=JSON.stringify([wanted.id,wanted.tag,wanted.staticQuote,wanted.idHash,wanted.quoteHash,wanted.staticQuoteHash]);
         if(!checks.has(key)) checks.set(key,sameBlock(node,wanted,quote));
         return checks.get(key);
     }
@@ -98,7 +120,7 @@ export function project(objects,scale,cache) {
         if(wanted) {
             let node=cache.get(key);
             if(!node?.isConnected || !matches(node,wanted)) {
-                const name=JSON.stringify([wanted.tag,wanted.id,wanted.quote,wanted.staticQuote]);
+                const name=JSON.stringify([wanted.tag,wanted.id,wanted.quote,wanted.staticQuote,wanted.idHash,wanted.quoteHash,wanted.staticQuoteHash]);
                 if(!duplicate.has(name)) duplicate.set(name,resolve(wanted));
                 node=duplicate.get(name);
             }

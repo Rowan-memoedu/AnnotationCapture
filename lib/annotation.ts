@@ -290,6 +290,14 @@ export type DiagnosticStatus = {
     state: "idle" | "uploading" | "paused" | "error";
     lastUploaded?: string;
 };
+export type ManualDiagnosticPreview = {
+    id: string;
+    operation: string;
+    png?: string;
+    status: number;
+    outcome: "ready" | "error";
+    elapsedMs: number;
+};
 export type PublicConfig = {
     whiteboard: WhiteboardSettings;
     archiveRoot: string;
@@ -553,6 +561,8 @@ export type AnnotationMessages = {
     setDiagnosticCategories: (
         categories: DiagnosticCategory[],
     ) => DiagnosticCategory[];
+    manualFeedbackPreview: () => ManualDiagnosticPreview | null;
+    sendManualFeedback: (id: string, image: boolean) => string;
     configureTools: (config: ToolConfigInput) => PublicConfig;
     copy: (id: string, text: string | string[]) => FormulaResult;
     retry: (id: string) => FormulaResult;

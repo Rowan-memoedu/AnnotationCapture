@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
     existsSync,
     mkdirSync,
@@ -146,15 +145,8 @@ export class AnnotationConfig {
         }
     }
     diagnostics(): DiagnosticConsent {
-        return Object.fromEntries(
-            diagnosticCategories.flatMap((category) => {
-                const epoch = this.config.diagnosticConsent?.[category];
-                return typeof epoch === "string" &&
-                    /^[0-9a-f-]{36}$/.test(epoch)
-                    ? [[category, epoch]]
-                    : [];
-            }),
-        );
+        // Historical consent is inert and retained for the separate inventory.
+        return {};
     }
     setDiagnostics(categories: DiagnosticCategory[]) {
         if (
@@ -165,19 +157,8 @@ export class AnnotationConfig {
             )
         )
             throw new Error("诊断上传选项无效");
-        const consent = this.diagnostics();
-        this.persist({
-            ...this.config,
-            diagnosticConsent: Object.fromEntries(
-                diagnosticCategories
-                    .filter((category) => categories.includes(category))
-                    .map((category) => [
-                        category,
-                        consent[category] ?? randomUUID(),
-                    ]),
-            ),
-        });
-        return this.public().diagnosticCategories;
+        if (categories.length) throw Error("识别日志仅支持手动反馈");
+        return [];
     }
     public(): PublicConfig {
         const consent = this.diagnostics();

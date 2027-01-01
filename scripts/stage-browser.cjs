@@ -43,7 +43,7 @@ const html = read("src/renderer/whiteboard.html")
     .replace("</head>", '<link rel="stylesheet" href="editor.css">\n</head>')
     .replace('./annotation/whiteboardEditor.ts','./editor.js');
 fs.writeFileSync(path.join(out, "whiteboard.html"), html);
-const notice = ["@webext-core/isolated-element", "perfect-freehand", "ai", "@ai-sdk/openai",
+const notice = ["@webext-core/isolated-element", "perfect-freehand", "@noble/hashes", "ai", "@ai-sdk/openai",
     "@ai-sdk/google", "@ai-sdk/anthropic", "@ai-sdk/openai-compatible", "tom-select"].map(name =>
     name + "\n" + read("node_modules/" + name + "/LICENSE"));
 notice.push(read("scripts/build-inputs/calculator/vendor/calculator/LICENSES.txt"));

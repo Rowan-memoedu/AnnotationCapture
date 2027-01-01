@@ -209,6 +209,14 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return value["token"]
 
+    def test_legacy_diagnostics_cannot_upload(self):
+        record_id = "a7ca3920-fee0-4322-9f0e-2a4db8af8b33"
+        token = self.login()
+        self.assertEqual(self.request("/diagnostics/" + record_id, {}, token),
+                         (410, {"error": "manual_feedback_required"}))
+        self.assertEqual(self.request("/diagnostics/feedback/" + record_id, {})[0], 401)
+        self.assertEqual(self.request("/diagnostics/feedback/" + record_id, {}, token)[0], 503)
+
     def test_windows_update_mirror_serves_only_verified_release_bytes(self):
         package = b"test package bytes"
         digest = hashlib.sha256(package).hexdigest()

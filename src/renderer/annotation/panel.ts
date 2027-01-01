@@ -7,7 +7,6 @@ import type {
     ToolConfigInput,
 } from "../../../lib/annotation";
 import {
-    diagnosticCategories,
     formulaTextParts,
     type OutputFormat,
     outputFormatLabels,
@@ -139,21 +138,64 @@ const automaticUpdates = input("checkbox").attr({
 const overwriteWebAnswers = input("checkbox").attr({
     id: "ac-overwrite-web-answers",
 });
-const diagnosticsLabels = {
-    annotations: "批注笔迹",
-    screenshots: "带批注的归档截图",
-    recognition: "识别原图、输入和结果",
-    logs: "应用日志",
-} as const;
-const diagnosticsOptions = diagnosticCategories.map((category) => ({
-    category,
-    control: input("checkbox").attr({ id: `ac-diagnostics-${category}` }),
-}));
 const diagnosticsStatus = p().class("ac-status").attr({
     id: "ac-diagnostics-status",
     role: "status",
     ariaLive: "polite",
 });
+async function openRecognitionFeedback() {
+    const preview = await invoke("manualFeedbackPreview");
+    if (!preview) throw Error(t("暂无可反馈的识别记录，请先进行一次识别。"));
+    const dialog = document.createElement("dialog");
+    dialog.style.maxWidth = "min(90vw, 600px)";
+    const title = document.createElement("h2");
+    title.textContent = t("反馈最近一次识别");
+    const details = document.createElement("p");
+    details.textContent = `${preview.operation} · HTTP ${preview.status} · ${preview.elapsedMs} ms`;
+    dialog.append(title, details);
+    const image = document.createElement("input");
+    image.type = "checkbox";
+    if (preview.png) {
+        const picture = document.createElement("img");
+        picture.src = preview.png;
+        picture.style.maxWidth = "100%";
+        picture.style.maxHeight = "30vh";
+        picture.alt = t("当次识别图片");
+        const label = document.createElement("label");
+        label.append(image, ` ${t("同时发送上方显示的当次识别图片")}`);
+        dialog.append(picture, label);
+    } else image.disabled = true;
+    const statement = document.createElement("p");
+    statement.textContent = t(
+        "仅在确认后加密发送所选内容，用于优化识别。题目上下文、模型响应原文与归档截图不会随报告发送。",
+    );
+    const cancel = document.createElement("button");
+    cancel.textContent = t("取消");
+    const send = document.createElement("button");
+    send.textContent = t("确认发送");
+    dialog.append(statement, cancel, send);
+    cancel.onclick = () => dialog.close();
+    send.onclick = async (event) => {
+        if (!event.isTrusted || send.disabled) return;
+        send.disabled = cancel.disabled = image.disabled = true;
+        try {
+            const receipt = await invoke(
+                "sendManualFeedback",
+                preview.id,
+                image.checked,
+            );
+            diagnosticsStatus.el.textContent = `${t("反馈已提交")} · ${receipt}`;
+            dialog.close();
+        } catch (error) {
+            statement.textContent = String(error);
+            send.disabled = cancel.disabled = false;
+            image.disabled = !preview.png;
+        }
+    };
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+}
 automaticUpdates.on("change", async () => {
     try {
         await invoke("setAutoUpdate", automaticUpdates.el.checked);
@@ -374,32 +416,12 @@ root.add([
         .class("ac-card")
         .add([
             ele("h2").add(t("诊断上传")),
-            p(
-                t(
-                    "保存后，所选类别的新记录会加密上传到公开 GitHub 仓库，附件保留 30 天。只有持有维护密钥的人可读取原件。退出登录会暂停上传。",
-                ),
+            p(t("识别日志仅在主动确认反馈后加密发送，附件保留 30 天。")),
+            action(
+                "反馈最近一次识别",
+                "ac-manual-feedback",
+                openRecognitionFeedback,
             ),
-            ele("fieldset").add([
-                ele("legend").add(t("上传内容")),
-                ...diagnosticsOptions.map(({ category, control }) =>
-                    ele("label")
-                        .class("ac-pressure-toggle")
-                        .add([control, t(diagnosticsLabels[category])]),
-                ),
-            ]),
-            p(
-                t(
-                    "识别原图可能包含题面或桌面选区。取消勾选并保存可停止对应类别的上传。",
-                ),
-            ),
-            action("保存上传设置", "ac-save-diagnostics", async () => {
-                const selected = diagnosticsOptions
-                    .filter(({ control }) => control.el.checked)
-                    .map(({ category }) => category);
-                await invoke("setDiagnosticCategories", selected);
-                await refresh(true);
-                notice.el.textContent = t("设置已保存");
-            }),
             diagnosticsStatus,
         ]),
     view()
@@ -609,28 +631,18 @@ async function refresh(settings = false) {
         fullShortcut.el.value = state.config.fullShortcut;
         ocrShortcut.el.value = state.config.ocrShortcut;
         overwriteWebAnswers.el.checked = state.config.overwriteWebAnswers;
-        for (const { category, control } of diagnosticsOptions)
-            control.el.checked =
-                state.config.diagnosticCategories.includes(category);
         summary.el.textContent = `${state.config.fullShortcut || t("点击按钮开始")} ${t("全屏批注")} · ${state.config.shortcut || t("点击按钮开始")} ${t("区域截图")} · ${t("Esc / Ctrl+Enter 归档退出；Ctrl+Shift+Enter 选择公式")}`;
         if (state.shortcutError) notice.el.textContent = state.shortcutError;
     }
     const { pending, lastUploaded, state: diagnosticState } = state.diagnostics;
-    const diagnosticMessage = !state.config.diagnosticCategories.length
-        ? t("诊断上传已关闭")
-        : diagnosticState === "error"
-          ? t("有诊断记录未能加入上传队列")
-          : diagnosticState === "uploading"
-            ? t("正在上传诊断记录…")
-            : !state.login.loggedIn
-              ? t("登录后继续上传")
-              : diagnosticState === "paused"
-                ? t("上传暂未完成，稍后自动重试")
-                : pending
-                  ? t("诊断记录等待上传")
-                  : lastUploaded
-                    ? t("最近上传成功")
-                    : t("已开启，等待新记录");
+    const diagnosticMessage =
+        diagnosticState === "error"
+            ? t("反馈上传未完成，可手动重新提交。")
+            : diagnosticState === "uploading"
+              ? t("正在上传诊断记录…")
+              : lastUploaded
+                ? t("最近上传成功")
+                : t("仅手动反馈");
     diagnosticsStatus.el.textContent = [
         diagnosticMessage,
         pending || "",

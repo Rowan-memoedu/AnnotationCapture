@@ -1,17 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { compactDecrypt, exportSPKI, generateKeyPair } from "jose";
-import { afterEach, expect, test, vi } from "vitest";
-import type { DiagnosticConsent } from "../../lib/annotation";
+import { expect, test, vi } from "vitest";
 import { encryptRecognitionDiagnostic } from "../../src/browser/diagnostic-encryption.js";
 import {
     recognitionDiagnostic,
     recognitionLog,
 } from "../../src/browser/recognition-feedback.js";
-import { DiagnosticOutbox } from "../../src/main/annotationDiagnostics";
+import { ManualRecognitionFeedback } from "../../src/main/manualRecognitionFeedback";
 
 const { publicKey, privateKey } = await generateKeyPair("RSA-OAEP-256", {
     modulusLength: 3072,
@@ -71,102 +67,62 @@ test("browser recognition logs only contain the actual selection and authorized 
     expect(omitted.payload.backgroundIncluded).toBe(true);
     expect(omitted.payload.input).toBeUndefined();
     expect(omitted.payload.output).toBeUndefined();
-});
-const created: Array<{ directory: string; outbox: DiagnosticOutbox }> = [];
-
-async function setup(
-    consent: DiagnosticConsent,
-    upload: ConstructorParameters<typeof DiagnosticOutbox>[0]["upload"],
-) {
-    const directory = await mkdtemp(
-        join(tmpdir(), "annotation-diagnostic-test-"),
+    const echo = await recognitionDiagnostic(
+        {
+            ...record,
+            protectedContent: true,
+            output: { text: "synthetic question echo" },
+        },
+        id,
+        "feedback",
+        { image: true, result: true },
     );
-    const outbox = new DiagnosticOutbox({
-        directory,
-        consent: () => consent,
-        publicKey: recipient,
-        upload,
-        changed: () => {},
-        version: "fixture",
-    });
-    created.push({ directory, outbox });
-    return { directory, outbox };
-}
-
-afterEach(async () => {
-    for (const { directory, outbox } of created.splice(0)) {
-        await outbox.stop();
-        await rm(directory, { recursive: true, force: true });
-    }
+    expect(echo.payload.output).toBeUndefined();
+    expect(JSON.stringify(echo)).not.toContain("synthetic question echo");
 });
-
-test("takes only enabled diagnostic categories and sends authenticated ciphertext", async () => {
+test("desktop feedback only sends a confirmed recognition and omits question context and response text", async () => {
+    const received = vi.fn();
+    let owner = "fixture";
     const upload = vi.fn(async (id: string, body: Uint8Array<ArrayBuffer>) => {
-        expect(Buffer.from(body).toString()).not.toContain("synthetic formula");
         const { plaintext } = await compactDecrypt(body, privateKey);
-        expect(JSON.parse(gunzipSync(plaintext).toString())).toMatchObject({
-            id,
-            version: "fixture",
-            category: "recognition",
-            event: "recognize",
-            payload: { latex: "synthetic formula" },
-        });
+        received(JSON.parse(gunzipSync(plaintext).toString()));
         return id;
     });
-    const { outbox } = await setup({ recognition: randomUUID() }, upload);
-    expect(outbox.event("screenshots")).toBeUndefined();
-    outbox.event("recognition")?.("recognize", { latex: "synthetic formula" });
-    await vi.waitFor(() => expect(outbox.public().lastUploaded).toBeTruthy());
-    expect(upload).toHaveBeenCalledTimes(1);
-    expect(outbox.public().pending).toBe(0);
-});
-
-test("revocation invalidates in-flight collection and discards encrypted queued records", async () => {
-    const consent = { logs: randomUUID() } as DiagnosticConsent;
-    const upload = vi.fn(async () => {
-        throw new Error("fixture offline");
+    const feedback = new ManualRecognitionFeedback({
+        publicKey: recipient,
+        version: "fixture",
+        owner: () => owner,
+        upload,
+        changed: () => {},
     });
-    const { directory, outbox } = await setup(consent, upload);
-    outbox.event("logs")?.("fixture", {});
-    const previouslyConsented = outbox.event("logs");
-    await vi.waitFor(() => expect(outbox.public().state).toBe("paused"));
-    expect(await readdir(directory)).toHaveLength(1);
-    consent.logs = randomUUID();
-    outbox.preferencesChanged();
-    previouslyConsented?.("out-of-scope", {});
-    await vi.waitFor(async () => expect(await readdir(directory)).toEqual([]));
-    expect(upload).toHaveBeenCalledTimes(1);
-});
-
-test("records recognition HTTP failures without serializing authorization headers", async () => {
-    const received = vi.fn();
-    const { outbox } = await setup(
-        { recognition: randomUUID() },
-        async (id, body) => {
-            const { plaintext } = await compactDecrypt(body, privateKey);
-            received(JSON.parse(gunzipSync(plaintext).toString()));
-            return id;
-        },
-    );
     const gateway = vi.fn(
         async () => new Response('{"error":"unreadable"}', { status: 422 }),
     );
-    const response = await outbox.recognition(
+    const response = await feedback.recognition(
         gateway,
-        "https://fixture.invalid/recognize",
+        "https://fixture.invalid/answer-fields",
         {
-            body: '{"png":"synthetic-input"}',
+            body: '{"png":"data:image/png;base64,synthetic-input","context":{"question":"synthetic question"}}',
             headers: { Authorization: "Bearer fixture-session" },
         },
     );
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: "unreadable" });
-    await vi.waitFor(() => expect(received).toHaveBeenCalled());
+    expect(upload).not.toHaveBeenCalled();
+    const preview = feedback.preview()!;
+    owner = "different";
+    await expect(feedback.send(preview.id, true)).rejects.toThrow();
+    owner = "fixture";
+    await feedback.send(preview.id, true);
     const report = received.mock.calls[0][0];
     expect(report.payload).toMatchObject({
-        input: '{"png":"synthetic-input"}',
-        output: '{"error":"unreadable"}',
+        input: '{"png":"data:image/png;base64,synthetic-input"}',
         status: 422,
+        mode: "feedback",
     });
     expect(JSON.stringify(report)).not.toContain("fixture-session");
+    expect(JSON.stringify(report)).not.toContain("synthetic question");
+    expect(report.payload.output).toBeUndefined();
+    expect(feedback.preview()).toBeNull();
+    expect(upload).toHaveBeenCalledTimes(1);
 });

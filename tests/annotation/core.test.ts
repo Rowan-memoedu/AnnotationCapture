@@ -267,6 +267,25 @@ describe("archive correctness", () => {
         expect(JSON.parse(await readFile(tracePath, "utf8")).error).toBe(
             "字段已变化",
         );
+        await archive.saveWebAnswer({
+            ...completed,
+            siteId: "math-academy",
+            context: { question: "synthetic question", fields: [] },
+        });
+        const privateTrace = JSON.parse(await readFile(tracePath, "utf8"));
+        expect(privateTrace.stage).toBe("filled");
+        expect(privateTrace.siteId).toBe("math-academy");
+        for (const key of [
+            "context",
+            "gateway",
+            "converted",
+            "recognized",
+            "receipt",
+        ])
+            expect(privateTrace[key]).toBeUndefined();
+        expect((await readFile(record.path)).toString("base64")).toBe(
+            input.png.slice(22),
+        );
     });
     it("reports write failures without pretending to save, and permits retry", async () => {
         const { root, input } = await fixture();

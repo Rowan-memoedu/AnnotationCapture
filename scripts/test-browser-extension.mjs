@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { academyQuestion } from "../browser/math-academy/question.mjs";
 import { siteAdapter, siteMatches } from "../browser/sites.mjs";
-import { mergeDraft } from "../browser/board-store.mjs";
+import { fingerprint, mergeDraft, privateDraft } from "../browser/board-store.mjs";
 import { activateBoard, documentAddress } from "../browser/whiteboard-worker.mjs";
 
 const manifest = JSON.parse(
@@ -60,6 +60,20 @@ test("revision guarded local autosave never overwrites a newer tab or an unknown
     const second=mergeDraft(first,{expected:1,keys:["b","a"],added:[{key:"b",item:{kind:"text"}}]});
     assert.deepEqual(second.objects.map(row=>row.item.kind),["text","pen"]);
     assert.equal(mergeDraft(second,{expected:2,keys:[],added:[]}).objects.length,0);
+});
+
+test("Academy draft preserves personal ink and positioning without raw question anchors", async () => {
+    const quote = "SYNTHETIC_QUESTION_42";
+    const original = mergeDraft(undefined,{expected:0,keys:["a"],added:[{key:"a",item:{kind:"pen"},anchor:{scale:2,x:3,y:4,block:{tag:"P",id:"step-q42",quote,staticQuote:quote,x:12,y:15,zoom:1}}}]});
+    const stored = await privateDraft(original);
+    assert.deepEqual(stored.objects[0].item, original.objects[0].item);
+    assert.equal(stored.objects[0].anchor.block.quoteHash,await fingerprint(quote));
+    assert.equal(stored.objects[0].anchor.block.idHash,await fingerprint("step-q42"));
+    assert.equal(stored.objects[0].anchor.block.x,12);
+    assert.ok(!JSON.stringify(stored).includes(quote));
+    assert.ok(!JSON.stringify(stored).includes("step-q42"));
+    assert.equal(original.objects[0].anchor.block.quote,quote);
+    assert.deepEqual(await privateDraft(stored),stored);
 });
 
 test("the site registry uses exactly the hosts granted by the shared manifest", () => {

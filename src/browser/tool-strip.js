@@ -5,7 +5,6 @@ import {toolIcon} from "../renderer/annotation/toolIcons";
 import {resultPreview} from "./result-card";
 export {toolIcon};
 export {recognitionFeedback} from "./recognition-feedback";
-export {diagnosticOutbox} from "../../browser/diagnostic-outbox.mjs";
 export {recognitionCard, recognitionRequest, resultPreview} from "./result-card";
 export {numericDisplay} from "../main/formulaOutput";
 export {submitTools};

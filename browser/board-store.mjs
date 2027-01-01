@@ -47,3 +47,34 @@ export async function fingerprint(value) {
     const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(value)));
     return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("");
 }
+
+// Legacy Academy drafts can still be opened without writing or deleting the
+// historical record. New saves carry only opaque anchor fingerprints and
+// geometry alongside the user's ink, including unchanged strokes.
+async function protectAnchor(anchor) {
+    if(!anchor) return anchor;
+    const protectBlock=async block=>{
+        if(!block) return undefined;
+        const {tag,x,y,zoom,id,quote,staticQuote,idHash,quoteHash,staticQuoteHash}=block;
+        const hash=/^[a-f0-9]{64}$/;
+        return {tag,x,y,zoom,
+            idHash:hash.test(idHash)?idHash:id?await fingerprint(id):undefined,
+            quoteHash:hash.test(quoteHash)?quoteHash:await fingerprint(quote??""),
+            staticQuoteHash:hash.test(staticQuoteHash)?staticQuoteHash:staticQuote?await fingerprint(staticQuote):undefined};
+    };
+    const {scale,x,y,sx,sy,block,parent}=anchor;
+    return {scale,x,y,sx,sy,block:await protectBlock(block),parent:await protectBlock(parent)};
+}
+export async function privateDraft(draft) {
+    if(!draft) return draft;
+    return {...draft,objects:await Promise.all(draft.objects.map(async row=>
+        ({...row,anchor:await protectAnchor(row.anchor)})))};
+}
+export async function savePrivateDraft(key,patch) {
+    const previous=await record("pages",key);
+    const next=await privateDraft(mergeDraft(previous,patch));
+    return record("pages",key,current=>{
+        if((current?.revision??0)!==patch.expected) throw Error("另一标签页修改了这份白板，请先导出本页笔迹");
+        return next;
+    });
+}

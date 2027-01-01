@@ -36,16 +36,13 @@ import {
     webAnswerModes,
 } from "../../lib/annotation";
 import { handle } from "../../lib/annotationIpc";
+import { diagnosticsPublicKey } from "../../lib/diagnosticsPublicKey";
 import { mainOn, mainSend } from "../../lib/ipc";
 import Store from "../../lib/store/store";
 import { whiteboardSettings } from "../../lib/whiteboard";
 import { ArchiveStore, decodePng } from "./annotationArchive";
 import { AnnotationAuth, serviceUrl } from "./annotationAuth";
 import { AnnotationConfig } from "./annotationConfig";
-import {
-    DiagnosticOutbox,
-    diagnosticsPublicKey,
-} from "./annotationDiagnostics";
 import { ArchiveRetention } from "./annotationRetention";
 import { AnnotationStartup } from "./annotationStartup";
 import { AnnotationUpdater, acknowledgeUpdate } from "./annotationUpdate";
@@ -59,6 +56,7 @@ import { derivationSuffix } from "./derivationCompletion";
 import { FormulaJobs, type PreparedFormula } from "./formulaJobs";
 import { FormulaTypesetter } from "./formulaTypeset";
 import { watchGraspWindow, yieldGraspShortcut } from "./graspShortcut";
+import { ManualRecognitionFeedback } from "./manualRecognitionFeedback";
 import { prepareFrameReader, withFrameFallback } from "./nativeFrames";
 import { clipboardDigest, ResultClipboard } from "./resultClipboard";
 import { screenshotSource } from "./screenshotSource";
@@ -137,7 +135,7 @@ let config: AnnotationConfig;
 let auth: AnnotationAuth;
 let recognitionSession: Electron.Session;
 let archive: ArchiveStore;
-let diagnostics: DiagnosticOutbox;
+let diagnostics: ManualRecognitionFeedback;
 let jobs: FormulaJobs;
 let pendingFormula:
     | {
@@ -196,7 +194,6 @@ function recordCaptureEvent(win: BrowserWindow, reason: string) {
             ? { memoryConstrained: captureMemoryConstrained(memory) }
             : {}),
     };
-    diagnostics?.event("logs")?.("capture-watchdog", entry);
     const file = join(dataRoot, "capture-events.jsonl");
     captureLog = captureLog
         .then(async () => {
@@ -701,7 +698,7 @@ function advanceQueuedWebAnswer() {
 }
 
 async function quitImmediately() {
-    await diagnostics?.stop();
+    diagnostics?.clear();
     stopGraspWatch?.();
     globalShortcut.unregisterAll();
     tray?.destroy();
@@ -1167,10 +1164,28 @@ ipcMain.handle(
             event.senderFrame !== panel.webContents.mainFrame
         )
             throw new Error("诊断上传只能在设置面板中更改");
-        const saved = config.setDiagnostics(categories);
-        diagnostics.preferencesChanged();
-        changed();
-        return saved;
+        return config.setDiagnostics(categories);
+    },
+);
+ipcMain.handle("annotation:manualFeedbackPreview", (event) => {
+    if (
+        !panel ||
+        event.sender !== panel.webContents ||
+        event.senderFrame !== panel.webContents.mainFrame
+    )
+        throw Error("Feedback is available only in the settings panel");
+    return diagnostics.preview();
+});
+ipcMain.handle(
+    "annotation:sendManualFeedback",
+    (event, id: string, image: boolean) => {
+        if (
+            !panel ||
+            event.sender !== panel.webContents ||
+            event.senderFrame !== panel.webContents.mainFrame
+        )
+            throw Error("Feedback is available only in the settings panel");
+        return diagnostics.send(id, image);
     },
 );
 handle("clipboardStatus", () => jobs.clipboardStatus());
@@ -1578,7 +1593,7 @@ handle("logout", () => {
     boardLink?.logout();
     cancelPreparedFormula();
     const state = auth.logout();
-    diagnostics.preferencesChanged();
+    diagnostics.clear();
     return state;
 });
 handle("refreshLogin", () => auth.refresh());
@@ -1651,16 +1666,13 @@ else {
             event.preventDefault();
             quitting = true;
             mainSend(captureWindow?.webContents, "annotation_finish", []);
-        } else if (diagnostics?.pendingWrites()) {
-            event.preventDefault();
-            void diagnostics.stop().then(() => app.quit());
         }
     });
     app.on("will-quit", () => {
         webAnswers.close();
         for (const reader of frameReaders.values()) reader.stop();
         updater?.dispose();
-        diagnostics?.stop();
+        diagnostics?.clear();
         retention?.dispose();
         stopGraspWatch?.();
         globalShortcut.unregisterAll();
@@ -1728,11 +1740,10 @@ else {
         recognitionSession = session.fromPartition("annotation-recognition", {
             cache: false,
         });
-        diagnostics = new DiagnosticOutbox({
-            directory: join(dataRoot, "DiagnosticsOutbox"),
+        diagnostics = new ManualRecognitionFeedback({
             version: app.getVersion(),
             publicKey: diagnosticsPublicKey,
-            consent: () => config.diagnostics(),
+            owner: () => config.session()?.accountId,
             changed,
             upload: async (id, body, signal) => {
                 const login = config.session();
@@ -1743,7 +1754,7 @@ else {
                 )
                     throw new Error("Diagnostic upload unavailable");
                 const response = await recognitionSession.fetch(
-                    `${serviceUrl}/diagnostics/${id}`,
+                    `${serviceUrl}/diagnostics/feedback/${id}`,
                     {
                         method: "POST",
                         redirect: "error",
@@ -1766,22 +1777,7 @@ else {
                 return id;
             },
         });
-        archive = new ArchiveStore(() => config.public().archiveRoot, {
-            archive: ({ id, capturedAt, rect, png, annotations }) => {
-                const metadata = { archiveId: id, capturedAt, rect };
-                if (annotations)
-                    diagnostics.event("annotations")?.("capture", {
-                        ...metadata,
-                        annotations,
-                    });
-                diagnostics.event("screenshots")?.("capture", {
-                    ...metadata,
-                    png,
-                });
-            },
-            log: (event, payload) =>
-                diagnostics.event("logs")?.(event, payload),
-        });
+        archive = new ArchiveStore(() => config.public().archiveRoot);
         auth = new AnnotationAuth(config, changed, serviceUrl, (input, init) =>
             diagnostics.recognition(
                 (url, options) => recognitionSession.fetch(url, options),
@@ -1789,7 +1785,6 @@ else {
                 init,
             ),
         );
-        diagnostics.start();
         if (
             !args.testMode &&
             (process.platform === "win32" || process.platform === "darwin")
@@ -1837,8 +1832,6 @@ else {
             busy: (manual) =>
                 updateWorkInProgress() || (!manual && !!panel?.isFocused()),
             changed,
-            diagnosticLog: (state) =>
-                diagnostics.event("logs")?.("update", state),
             quit: quitImmediately,
             disabled: !!args.testMode,
             testFeed:

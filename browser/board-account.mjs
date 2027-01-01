@@ -3,24 +3,18 @@ import {getPersonal} from "./board-provider-vault.mjs";
 
 const root = "https://124.221.144.155/annotationcapture/api/";
 export const current = () => record("accounts", "current");
-const diagnosticKey = id => "recognition-upload." + id;
-export async function diagnosticSettings(enabled) {
+export async function diagnosticSettings() {
     const session = await current();
-    if (!session?.accountId) return {enabled:false};
-    const key = diagnosticKey(session.accountId);
-    if (typeof enabled === "boolean") await chrome.storage.local.set({[key]:enabled?crypto.randomUUID():null});
-    const stored = await chrome.storage.local.get(key);
-    const consent=typeof stored[key]==="string"?stored[key]:undefined;
-    return {account:session.accountId, enabled:!!consent, consent};
+    return {account:session?.accountId, enabled:false};
 }
-export async function uploadDiagnostic({id, envelope, automatic, owner, consent}) {
+export async function uploadDiagnostic({id, envelope, automatic, owner}) {
     const session = await current();
     if (!session?.token || session.accountId !== owner) throw Error("白板账号已变化");
-    if (automatic && (!consent || (await diagnosticSettings()).consent!==consent)) throw Error("自动上传未开启");
+    if (automatic !== false) throw Error("识别日志仅支持手动反馈");
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
         typeof envelope !== "string" || envelope.length > 24 * 1024 * 1024 || typeof automatic !== "boolean") throw Error("无效的识别日志");
     if ((await current())?.token !== session.token) throw Error("白板账号已变化");
-    const response = await fetch(root + "diagnostics/" + id, {
+    const response = await fetch(root + "diagnostics/feedback/" + id, {
         method:"POST", credentials:"omit", cache:"no-store", redirect:"error",
         headers:{"Content-Type":"application/jose", Authorization:"Bearer " + session.token},
         body:envelope, signal:AbortSignal.timeout(120000),
