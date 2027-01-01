@@ -49,7 +49,12 @@ function resultData(value) {
 }
 
 export async function recognitionDiagnostic(record, id, mode, {image=true, result=true} = {}) {
+    if (mode !== "feedback") throw Error("Recognition logs require manual feedback");
     const {png, reads, output, source, scope, intent, format, decimalPlaces, elapsedMs, outcome, backgroundIncluded} = record;
+    // A context-aware MA result can echo the printed question or an option
+    // even when its input image contains only ink. Require the same explicit
+    // background/image authorization for those result fields.
+    result = result && (!record.protectedContent || (backgroundIncluded && image));
     const input=reads[0]?.png || png;
     const body = image ? {png:await imageData(input), ...recognitionRequest(format), formulaMode:"shared"} : undefined;
     return {schema:1, id, at:record.at, category:"recognition", event:"recognize", version:record.version,
@@ -62,7 +67,7 @@ export async function recognitionDiagnostic(record, id, mode, {image=true, resul
                 ...(result && read.output ? {output:read.output} : {})})))}};
 }
 
-export function recognitionFeedback({header, container, local, identity, upload, enqueue, source, version, reveal, report,
+export function recognitionFeedback({header, container, local, identity, upload, source, version, reveal, protectedContent=false,
     encrypt=encryptRecognitionDiagnostic}) {
     const trigger = document.createElement("button");
     trigger.type = "button";
@@ -88,34 +93,29 @@ export function recognitionFeedback({header, container, local, identity, upload,
         update();
         return state;
     }
-    async function send(record, mode, choices, cache) {
+    async function send(record, choices, cache) {
         const state = await identity();
-        if (state.owner !== record.owner || !state.owner || (mode === "automatic" && !state.auto)) return false;
+        if (state.owner !== record.owner || !state.owner) return false;
         cache.id ??= uuid();
-        cache.envelope ??= await encrypt(await recognitionDiagnostic(record, cache.id, mode, choices));
+        cache.envelope ??= await encrypt(await recognitionDiagnostic(record, cache.id, "feedback", choices));
         const current = await identity();
-        if (current.owner !== record.owner || (mode === "automatic" && !current.auto)) return false;
-        const receipt = await upload({id:cache.id, envelope:cache.envelope, automatic:mode === "automatic", owner:record.owner});
+        if (current.owner !== record.owner) return false;
+        const receipt = await upload({id:cache.id, envelope:cache.envelope, automatic:false, owner:record.owner});
         if (receipt?.id !== cache.id) throw Error(local("上传回执不匹配", "Upload receipt mismatch"));
         return true;
-    }
-    async function automatic(record) {
-        const state = await identity();
-        if (!state.auto || state.owner !== record.owner || !record.consent || state.consent!==record.consent) return;
-        const id = uuid();
-        const envelope = await encrypt(await recognitionDiagnostic(record,id,"automatic"));
-        await enqueue({id,envelope,automatic:true,owner:record.owner,consent:record.consent});
     }
     function begin(selection, intent) {
         const state = refresh().catch(() => ({}));
         const record = recognitionLog(selection, intent);
+        record.protectedContent = protectedContent;
+        const retainResult = !protectedContent || record.backgroundIncluded;
         const started = performance.now();
         const trace = {
             async read(png, execute, reviewPng) {
                 const start = performance.now();
                 try {
                     const value = await execute();
-                    record.reads.push({png, reviewPng, elapsedMs:Math.round(performance.now()-start), outcome:"ready", output:resultData(value)});
+                    record.reads.push({png, reviewPng, elapsedMs:Math.round(performance.now()-start), outcome:"ready", output:retainResult?resultData(value):undefined});
                     return value;
                 } catch (error) {
                     record.reads.push({png, reviewPng, elapsedMs:Math.round(performance.now()-start), outcome:"error"});
@@ -126,12 +126,11 @@ export function recognitionFeedback({header, container, local, identity, upload,
                 const elapsedMs = Math.round(performance.now()-started);
                 void state.then(current => {
                     if (!current.owner) return;
-                    Object.assign(record, {owner:current.owner, consent:current.consent, source, version, output:resultData(output), outcome, elapsedMs});
+                    Object.assign(record, {owner:current.owner, source, version, output:retainResult?resultData(output):undefined, outcome, elapsedMs});
                     recent.unshift(record);
                     if (recent.length > limit) recent.pop();
                     notify();
                     if (owner === current.owner) reveal();
-                    if (current.auto) void automatic(record).catch(()=>report?.(local("自动上传日志未能保存，可手动反馈。", "Could not save the automatic upload. You can send a report manually.")));
                 });
             },
         };
@@ -155,11 +154,11 @@ export function recognitionFeedback({header, container, local, identity, upload,
         const describe = record => local(record.intent === "submit" ? "提交" : "识别", record.intent === "submit" ? "Submit" : "Recognize") +
             " · " + new Date(record.at).toLocaleTimeString() + " · " + (record.backgroundIncluded
                 ? local("包含选中的网页背景", "Selected page background included") : local("仅笔迹", "Ink only"));
-        add(dialog, "p", local("是否提交上一次识别的日志记录？识别图片、结果和操作状态将加密发送。", "Send the last recognition log? The image, result and operation status will be encrypted."));
+        add(dialog, "p", local("请选择本次要发送的识别记录。仅主动确认后加密发送所选内容。", "Choose the recognition records to send. Selected content is encrypted and sent only after you confirm."));
         add(dialog, "p", describe(available[0]));
         const details = add(dialog, "div");
         details.className = "inkFeedbackDetails";
-        details.hidden = true;
+        details.hidden = !protectedContent;
         const checkbox = (parent, name, checked) => {
             const label = add(parent, "label");
             const input = add(label, "input");
@@ -168,10 +167,29 @@ export function recognitionFeedback({header, container, local, identity, upload,
             label.append(name);
             return input;
         };
-        const image = checkbox(details, local("识别图片（按当次背景选择）", "Recognition images (as originally selected)"), true);
-        const result = checkbox(details, local("识别结果", "Recognition results"), true);
+        const image = checkbox(details, local("识别图片（按当次背景选择）", "Recognition images (as originally selected)"), !protectedContent);
+        const result = checkbox(details, local("识别结果", "Recognition results"), !protectedContent);
+        if(protectedContent) add(details,"p",local("仅笔迹识别不会附带可能关联题面的识别结果。若纳入网页背景，需同时选择图片和结果才发送结果。", "Ink-only reports omit results that may contain question content. With page background, both image and result must be selected to send results."));
         add(details, "strong", local("选择识别记录", "Choose recognition records"));
-        const selected = available.map((record, i) => ({record, input:checkbox(details, describe(record), i === 0), caches:new Map()}));
+        const selected = available.map((record, i) => {
+            const input=checkbox(details, describe(record), i === 0);
+            if (protectedContent) {
+                const preview=add(details,"details");
+                add(preview,"summary",local("预览识别图片", "Preview recognition images"));
+                preview.addEventListener("toggle", async () => {
+                    if (!preview.open || preview.querySelector("img")) return;
+                    const images=[record.png,...record.reads.flatMap(read=>[read.png,read.reviewPng])].filter(Boolean);
+                    for(const png of new Set(images)) {
+                        const picture=add(preview,"img");
+                        picture.alt=local("当次识别选区", "Recognition selection");
+                        picture.style.maxWidth="100%";
+                        picture.style.maxHeight="25vh";
+                        picture.src=await imageData(png);
+                    }
+                });
+            }
+            return {record,input,caches:new Map()};
+        });
         const status = add(dialog, "output");
         status.setAttribute("role", "status");
         const controls = add(dialog, "div");
@@ -184,8 +202,8 @@ export function recognitionFeedback({header, container, local, identity, upload,
         more.onclick = () => { details.hidden = !details.hidden; more.textContent = details.hidden ? local("更多", "More") : local("收起", "Less"); };
         let sending = false;
         dialog.addEventListener("cancel", event => { if (sending) event.preventDefault(); });
-        submit.onclick = async () => {
-            if (sending) return;
+        submit.onclick = async event => {
+            if (sending || !event.isTrusted) return;
             const chosen = selected.filter(item => item.input.checked);
             if (!chosen.length) { status.textContent = local("请选择至少一条记录", "Select at least one record"); return; }
             const choices = {image:image.checked, result:result.checked};
@@ -198,7 +216,7 @@ export function recognitionFeedback({header, container, local, identity, upload,
                 for (const item of chosen) {
                     if (!item.caches.has(cacheKey)) item.caches.set(cacheKey, {});
                     const cache = item.caches.get(cacheKey);
-                    if (!cache.sent) cache.sent = await send(item.record, "feedback", choices, cache);
+                    if (!cache.sent) cache.sent = await send(item.record, choices, cache);
                     if (!cache.sent) throw Error(local("请登录原账号后重试", "Sign into the original account and retry"));
                 }
                 status.textContent = local("反馈已提交", "Report sent");

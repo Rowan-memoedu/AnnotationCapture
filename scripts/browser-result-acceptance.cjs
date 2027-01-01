@@ -52,11 +52,8 @@ async function check(browser) {
     assert.ok(!JSON.stringify(manual).includes('private context'));
     await feedbackDialog.getByRole('button',{name:'Close',exact:true}).click();
     await page.evaluate(async()=>{window.consent='explicit';await window.feedbackRecord(false,'data:image/png;base64,ink');});
-    await page.waitForFunction(()=>window.queued.length===1);
-    const automatic=await page.evaluate(()=>window.queued[0]);
-    assert.equal(automatic.payload.backgroundIncluded,false);
-    assert.equal(JSON.parse(automatic.payload.input).png,'data:image/png;base64,ink');
-    assert.equal(automatic.payload.mode,'automatic');
+    assert.deepEqual(await page.evaluate(()=>window.queued),[]);
+    assert.equal(await page.evaluate(()=>window.reports.length),2);
     await page.evaluate(()=>{window.consent=undefined;document.querySelector('header').remove();});
     const normalization=await page.evaluate(async()=>{
         const {prepareCalculationInk}=await import('/runtime.js');

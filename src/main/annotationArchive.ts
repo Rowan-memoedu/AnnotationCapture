@@ -301,7 +301,25 @@ export class ArchiveStore {
             original.plainImageSha256 !== log.plainImageSha256
         )
             throw new Error("识别记录与归档笔迹不匹配");
-        await atomicWrite(output, JSON.stringify(log, null, 2));
+        // Personal screenshots and ink remain in the archive; automatically
+        // read MA prompts, field values and gateway/readback content do not.
+        const persisted =
+            log.siteId === "math-academy"
+                ? {
+                      archiveId: log.archiveId,
+                      siteId: log.siteId,
+                      mode: log.mode,
+                      rect: log.rect,
+                      screenId: log.screenId,
+                      stage: log.stage,
+                      imageSha256: log.imageSha256,
+                      plainImageSha256: log.plainImageSha256,
+                      startedAt: log.startedAt,
+                      updatedAt: log.updatedAt,
+                      elapsedMs: log.elapsedMs,
+                  }
+                : log;
+        await atomicWrite(output, JSON.stringify(persisted, null, 2));
         this.diagnostics?.log("web-answer", {
             archiveId: log.archiveId,
             imageSha256: log.imageSha256,
@@ -322,9 +340,22 @@ export class ArchiveStore {
     }
 
     async saveResult(result: FormulaResult) {
+        const persisted = result.academyStudy
+            ? {
+                  id: result.id,
+                  archiveId: result.archiveId,
+                  academyStudy: true,
+                  path: result.path,
+                  rect: result.rect,
+                  status: result.status,
+                  outputFormat: result.outputFormat,
+                  durationMs: result.durationMs,
+                  resultStored: false,
+              }
+            : result;
         await atomicWrite(
             result.path.replace(/\.png$/, ".json"),
-            JSON.stringify(result, null, 2),
+            JSON.stringify(persisted, null, 2),
         );
         this.diagnostics?.log("formula", {
             archiveId: result.archiveId,

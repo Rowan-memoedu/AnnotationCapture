@@ -4186,6 +4186,8 @@ class Gateway(http.server.ThreadingHTTPServer):
         self.limiter = RateLimiter()
         self.board_lock = threading.Lock()
         self.board_results = {}
+        self.board_cache_stopping = threading.Event()
+        self.board_cache_worker = threading.Thread(target=self.expire_board_results, daemon=True)
         self.recognitions = threading.BoundedSemaphore(2)
         self.whitespace_slots = threading.BoundedSemaphore(1)
         self.update_mirror = WindowsUpdateMirror(store.directory / "windows-updates")
@@ -4196,16 +4198,30 @@ class Gateway(http.server.ThreadingHTTPServer):
         diagnostic_token = env.get("ANNOTATION_DIAGNOSTICS_GITHUB_TOKEN", "").strip()
         self.diagnostics = GitHubDiagnostics(store.directory, diagnostic_token) if diagnostic_token else None
         super().__init__(address, Handler)
+        self.board_cache_worker.start()
         if self.diagnostics:
             self.diagnostics.worker.start()
 
     def server_close(self):
+        self.board_cache_stopping.set()
+        with self.board_lock:
+            self.board_results.clear()
         if self.diagnostics:
             self.diagnostics.stopping.set()
         for provider in {self.provider, *self.ocr_providers.values()}:
             if provider.connections is not None:
                 provider.connections.close()
         super().server_close()
+
+    def expire_board_results(self):
+        # Retain transient responses only for the receipt retry window, even
+        # when no subsequent client request arrives to prune them.
+        while not self.board_cache_stopping.wait(5):
+            with self.board_lock:
+                now = time.monotonic()
+                for key, (created, _, _) in list(self.board_results.items()):
+                    if now - created > 180:
+                        del self.board_results[key]
 
     def provider_status(self):
         return {"providerReady": self.provider.ready, "ocrProviders": list(self.ocr_providers)}
@@ -4414,7 +4430,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.send_json(200, receipt)
 
     def do_POST(self):
-        diagnostic = re.fullmatch(r"/diagnostics/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
+        # The retired endpoint accepted automatic and manual encrypted records
+        # indistinguishably. Older clients must never drain their old queues.
+        if re.fullmatch(r"/diagnostics/[a-f0-9-]{36}", self.path):
+            return self.send_json(410, {"error": "manual_feedback_required"})
+        diagnostic = re.fullmatch(r"/diagnostics/feedback/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
         if diagnostic:
             return self.upload_diagnostics(diagnostic[1])
         trace = None

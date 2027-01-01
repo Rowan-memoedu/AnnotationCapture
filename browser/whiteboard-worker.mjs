@@ -1,15 +1,9 @@
 import {graspRoot, openPageAnnotation} from "./grasp-annotation.js";
 import {allWebOrigins, siteAdapter, siteMatches} from "./sites.mjs";
 import {getShortcutMode} from "./shortcut-mode.mjs";
-import {fingerprint,mergeDraft,record} from "./board-store.mjs";
+import {fingerprint,mergeDraft,privateDraft,savePrivateDraft,record} from "./board-store.mjs";
 import {current,settings,updatePreferences,authorize,signOut,recognize,requestPanel,diagnosticSettings,uploadDiagnostic} from "./board-account.mjs";
 import {getPersonal,personalSettings,savePersonal} from "./board-provider-vault.mjs";
-import {diagnosticOutbox} from "./diagnostic-outbox.mjs";
-
-const diagnostics=diagnosticOutbox({identity:async()=>{
-    const state=await diagnosticSettings();
-    return {owner:state.account,auto:state.enabled,consent:state.consent};
-},upload:uploadDiagnostic});
 
 const hostFile = "host.js";
 // After an update, existing Academy tabs have lost their isolated world.
@@ -168,9 +162,9 @@ export async function openBoard(tab,mode,until,documentId,preferActive=false) {
 const active=new Map();
 let websiteRecognition=false;
 export function installWhiteboard(writeQuestion,nativePort,personalRecognize,encryptDiagnostic) {
-    chrome.alarms.create("recognition-diagnostic-upload", {periodInMinutes:1});
-    chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="recognition-diagnostic-upload") void diagnostics.drain();});
-    void diagnostics.drain();
+    // Keep the historical encrypted outbox intact for the owner's separate
+    // data review, but do not create or drain automatic records.
+    void chrome.alarms.clear("recognition-diagnostic-upload");
     chrome.runtime.onMessageExternal.addListener((message,sender,respond)=>{
         if(sender.frameId!==0 || !sender.url?.startsWith(graspRoot) || sender.tab?.incognito ||
            message?.board!==1) return;
@@ -224,11 +218,6 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize,enc
         const options=sender.url?.split("?")[0]===chrome.runtime.getURL("options.html");
         if(options) {
             if(msg.action==="diagnostic-status") return diagnosticSettings();
-            if(msg.action==="diagnostic-setting" && typeof msg.enabled==="boolean") {
-                const state=await diagnosticSettings(msg.enabled);
-                void diagnostics.drain();
-                return state;
-            }
             if(msg.action==="desktop" && nativePort()) return requestPanel();
             if(msg.action==="login") return authorize({inviteCode:msg.code,source:"invite"},true);
             if(msg.action==="logout") return signOut();
@@ -247,21 +236,13 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize,enc
         }
         checkedTab(sender);
         if(msg.action==="diagnostic-status") {
-            const state=await diagnosticSettings();
-            return {...state,enabled:state.enabled && !sender.tab.incognito};
+            return diagnosticSettings();
         }
         if(msg.action==="diagnostic-upload") {
-            if(msg.automatic && sender.tab.incognito) throw Error("无痕窗口不自动上传");
             return uploadDiagnostic(msg);
         }
         if(msg.action==="diagnostic-encrypt") {
             return encryptDiagnostic(msg.record);
-        }
-        if(msg.action==="diagnostic-queue") {
-            if(sender.tab.incognito || msg.automatic!==true || typeof msg.envelope!=="string" || msg.envelope.length>24*1024*1024 ||
-                !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(msg.id)) throw Error("无效的识别日志");
-            const {id,envelope,owner,consent}=msg;
-            return diagnostics.enqueue({id,envelope,owner,consent,automatic:true});
         }
         if(msg.action==="academy-board-mode" && siteAdapter(sender.url)) {
             const key="academy-board-mode-"+sender.tab.id;
@@ -290,8 +271,12 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize,enc
             if(!/^[a-f0-9]{64}$/.test(msg.page) || !["page","paper"].includes(msg.mode)) throw Error("白板身份无效");
             const key=msg.page+"."+msg.mode;
             if(sender.tab.incognito) throw Error("无痕窗口不保存白板，请使用普通窗口");
-            if(msg.action==="load") return record("pages",key);
-            const draft=await record("pages",key,old=>mergeDraft(old,msg.patch));
+            const academy=!!siteAdapter(sender.url);
+            if(msg.action==="load") {
+                const draft=await record("pages",key);
+                return academy?privateDraft(draft):draft;
+            }
+            const draft=academy?await savePrivateDraft(key,msg.patch):await record("pages",key,old=>mergeDraft(old,msg.patch));
             return draft.revision;
         }
         const tab=await foreground(sender);
@@ -333,7 +318,7 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize,enc
             }
             return {ticket};
         }
-        if(msg.action==="receipt") return record("receipts",msg.ticket);
+        if(msg.action==="receipt") return (await chrome.storage.session.get("board-receipt-"+msg.ticket))["board-receipt-"+msg.ticket];
         const op=active.get(doc);
         if(!op || op.ticket!==msg.ticket || op.account!==account?.accountId || op.page!==(await context(sender)).page || active.get(doc)!==op)
             throw Error("题目、标签页或白板账号已经变化，请重新识别");
@@ -378,7 +363,7 @@ export function installWhiteboard(writeQuestion,nativePort,personalRecognize,enc
                         if(confirmed.has(field.id)) field.current=confirmed.get(field.id);
                     const nextIdentity=await fingerprint(next);
                     result.nextIdentity=nextIdentity;
-                    await record("receipts",op.ticket,()=>({filled:result.filled,nextIdentity,at:Date.now()}));
+                    await chrome.storage.session.set({["board-receipt-"+op.ticket]:{filled:result.filled,nextIdentity,at:Date.now()}});
                 }
                 return result;
             } finally {op.writing=false;}

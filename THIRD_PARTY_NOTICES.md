@@ -38,6 +38,8 @@ Electron is MIT licensed; Fabric.js is MIT licensed; erase2d is MIT licensed; dk
 
 perfect-freehand 1.2.3, Copyright Steve Ruiz, is distributed under MIT. Its license is included in THIRD_PARTY_LICENSES.txt. Upstream: https://github.com/steveruizok/perfect-freehand. Pen input uses the device's actual pressure; mouse input does not simulate pressure.
 
+The browser anchor fingerprints use @noble/hashes 2.2.0 under MIT, already present in the locked dependency graph. The extension includes its license in THIRD_PARTY_NOTICES.txt. Upstream: https://github.com/paulmillr/noble-hashes.
+
 ## Formula typesetting
 
 MathJax 4.1.3 and the MathJax STIX2 / New Computer Modern SVG font packages 4.1.3 are distributed under Apache-2.0. MathJax's license is included in `out/renderer/mathjax/LICENSE-MathJax`. Font package metadata declares Apache-2.0; no operating-system fonts or remotely hosted font resources are used at runtime. Upstream: https://github.com/mathjax/MathJax and https://github.com/mathjax/MathJax-fonts.

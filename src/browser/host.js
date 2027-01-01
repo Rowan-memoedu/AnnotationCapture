@@ -206,9 +206,9 @@ async function mount() {
     const formula=tool("识别","ocr",()=>actions.start("recognize"),"识别 · Ctrl+Shift+Enter");
     if(!academy) formula.classList.add("primary");
     const feedback=recognitionFeedback({header:tools,container:root,local:(zh,en)=>english()?en:zh,
-        identity:async()=>{const state=await rpc("diagnostic-status");return {owner:state.account||"local",auto:state.enabled,consent:state.consent};},
+        identity:async()=>{const state=await rpc("diagnostic-status");return {owner:state.account||"local"};},
         encrypt:record=>rpc("diagnostic-encrypt",{record}),
-        upload:body=>rpc("diagnostic-upload",body),enqueue:body=>rpc("diagnostic-queue",body),report:message,
+        upload:body=>rpc("diagnostic-upload",body),protectedContent:academy,
         source:"browser-extension",version:chrome.runtime.getManifest().version,
         reveal:()=>{if(mode) tray.near(true);}});
     const extra=tool("更多","setting",()=>{});
